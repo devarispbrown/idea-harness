@@ -10,6 +10,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/blob"
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/fsdiff"
+	"github.com/devarispbrown/idea-harness/internal/gotest"
 	"github.com/devarispbrown/idea-harness/internal/store"
 )
 
@@ -61,98 +62,19 @@ var (
 // in either format (C2: "an agent-printed fake --- PASS cannot flip a real
 // FAIL").
 func ParseTestOutput(output string) []TestResult {
-	if looksLikeGoTestJSON(output) {
+	if gotest.LooksLikeJSON(output) {
 		return parseGoTestJSON(output)
 	}
 	return parseTestOutputText(output)
 }
 
-// looksLikeGoTestJSON reports whether output contains a `go test -json`
-// event stream: some line is a JSON object naming a recognized test2json
-// Action. It scans every line rather than requiring the FIRST non-blank line
-// to be JSON (the previous rule) because checkCommand's own stored evidence
-// (execute.go's imagePrefix) always prepends at least one human-readable
-// "image: <image>\n" line -- and sometimes a second "<config> not
-// configured; detected ..." line -- before the JSON stream actually starts.
-// Requiring the first line to be JSON meant a real check's evidence, from
-// the sandbox that produced it, was NEVER detected as go test -json: every
-// tier of ComputeEvidenceTests fell through to the free-text parser, which
-// finds nothing in a stream of `{"Action":...}` lines (none of them start
-// with "=== RUN" or "--- PASS"), so evidence_tests read null even when every
-// test in the run passed. Requiring a recognized Action value (not just a
-// leading "{") keeps this from false-positiving on an unrelated line that
-// happens to contain a brace.
-func looksLikeGoTestJSON(output string) bool {
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || line[0] != '{' {
-			continue
-		}
-		var ev goTestEvent
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			continue
-		}
-		switch ev.Action {
-		case "start", "run", "pause", "cont", "pass", "fail", "output", "skip", "bench":
-			return true
-		}
-	}
-	return false
-}
-
-// goTestEvent is one line of `go test -json`'s test2json event stream. Only
-// the fields ParseTestOutput needs are kept.
-type goTestEvent struct {
-	Action  string `json:"Action"`
-	Package string `json:"Package"`
-	Test    string `json:"Test"`
-}
-
-// parseGoTestJSON parses a `go test -json` stream: only "pass"/"fail" events
-// naming a specific Test count as a result (a package-level pass/fail with no
-// Test, or any "run"/"output"/"start"/"pause"/"cont" event, is ignored) --
-// nothing here is inferred from an "output" event's free-text payload, so
-// text an agent's own test prints to stdout cannot forge an event that never
-// happened the way it could scraping `-v` text directly.
+// parseGoTestJSON converts the shared test2json parser's results
+// (internal/gotest, also used by the workflow's check feedback).
 func parseGoTestJSON(output string) []TestResult {
-	type key struct{ pkg, name string }
-	byKey := map[key]string{}
-	order := make([]key, 0)
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var ev goTestEvent
-		if err := json.Unmarshal([]byte(line), &ev); err != nil {
-			continue
-		}
-		if ev.Test == "" {
-			continue
-		}
-		var status string
-		switch ev.Action {
-		case "pass":
-			status = "passed"
-		case "fail":
-			status = "failed"
-		default:
-			continue
-		}
-		k := key{ev.Package, ev.Test}
-		prev, ok := byKey[k]
-		if !ok {
-			order = append(order, k)
-			byKey[k] = status
-			continue
-		}
-		if prev != "failed" && status == "failed" {
-			byKey[k] = "failed"
-		}
-	}
-	out := make([]TestResult, 0, len(order))
-	for _, k := range order {
-		out = append(out, TestResult{Package: k.pkg, Name: k.name, Status: byKey[k]})
+	rs := gotest.Results(output)
+	out := make([]TestResult, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, TestResult{Package: r.Package, Name: r.Name, Status: r.Status})
 	}
 	return out
 }
