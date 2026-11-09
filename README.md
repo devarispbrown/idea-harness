@@ -36,7 +36,7 @@ objectives and outcome metrics — and you hold every decision in between.
 | **Outcomes** | objectives + metrics, with drift and regressions flagged | — | — | — |
 | **Agent** | drives Hermes, Claude Code, Codex (ACP), OMP, or OpenHands — swap without rewriting | is the agent | is the agent | fixed model |
 | **Runs on** | your machine, your keys | your machine | cloud | cloud |
-| **Guardrails** | hard-deny, secret/PII sweep, no-network sandbox, spending caps, byte-for-byte revert | partial | partial | none |
+| **Guardrails** | hard-deny, secret/PII sweep, no-network sandbox, spending caps (on measured spend), byte-for-byte revert | partial | partial | none |
 | **Try first** | built-in demo provider, no key | key or subscription | cloud account | cloud account |
 
 ## Install
@@ -196,7 +196,10 @@ objective is failing. See [configuration → objectives & outcomes](docs/configu
 
 **Guardrails.** Hard deny rules, protected paths, credential and PII sweeps, a no-network check
 sandbox, redacted logs and per-initiative spending caps. See [`docs/security.md`](docs/security.md)
-and [`docs/security-model.md`](docs/security-model.md).
+and [`docs/security-model.md`](docs/security-model.md). A cap counts only spend the harness can
+measure: its own model calls, plus an agent's spend when the agent prints a cost or token counts.
+Hermes and OMP usually print neither, so with them the cap does not bound the coding agent's spend
+([details](docs/agents.md#agent-spend)).
 
 **Your own material.** Attach a PRD, spec or mockup and every later stage works from it:
 `idea new "…" --doc prd.md`, or `idea docs add spec.pdf` afterwards. Text is swept for credentials
