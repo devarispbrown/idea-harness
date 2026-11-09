@@ -398,6 +398,15 @@ export function buildHeaderMeta(executorKind: string): string {
     : `${executorKind} executor`;
 }
 
+// setupOpensForBudget says Build's collapsed "Setup & details" row must open
+// itself: the initiative is stopped at its spending cap, and the budget card
+// with the "Raise cap" control lives inside that row. Every phase's "Raise
+// the cap" link lands here; with the row shut the control it promised was
+// hidden, so a person (or a test) could not raise the cap at all.
+export function setupOpensForBudget(ini: { status?: string; judgment_reason?: string } | null | undefined): boolean {
+  return ini?.status === "needs_human_judgment" && ini?.judgment_reason === "budget_exceeded";
+}
+
 // sortFindingsForCard puts what explains the card's state first: why it
 // conflicted (stale_base), then blocking severities, then the rest. The
 // stale-base finding was the last of nine rows on the card it explained.

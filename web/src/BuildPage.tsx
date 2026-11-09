@@ -35,6 +35,7 @@ import {
   reviewNeverCompleted,
   revertRefusalMessage,
   runButtonState,
+  setupOpensForBudget,
   stripWorkflowPrefix,
   type NextTask,
   type PartialWork,
@@ -168,6 +169,8 @@ interface DiffFile {
 // them yet -- `next_task` null/absent just means nothing to run, and an empty
 // `run_blocked_reason` just means running isn't blocked.
 interface Initiative {
+  status?: string;
+  judgment_reason?: string;
   next_task?: NextTask | null;
   run_blocked_reason?: string;
   // C3: what a stopped run left for the next run of its task to continue
@@ -212,6 +215,16 @@ export default function BuildPage({
   const revertCancelRef = useRef<HTMLButtonElement>(null);
   const [executorName, setExecutorName] = useState("internal");
   const [initiative, setInitiative] = useState<Initiative | null>(null);
+  // "Setup & details" is collapsed by default, but opens on its own while the
+  // initiative is stopped at its cap: the budget card inside it is where the
+  // cap is raised. Latched, not derived -- once the cap is raised the card's
+  // "back where it stopped" confirmation must stay on screen, and a person's
+  // own toggle is kept.
+  const [setupOpen, setSetupOpen] = useState(false);
+  const budgetStopped = setupOpensForBudget(initiative);
+  useEffect(() => {
+    if (budgetStopped) setSetupOpen(true);
+  }, [budgetStopped]);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [runBusy, setRunBusy] = useState(false);
   // Set when a run is accepted, cleared once the running card has had a poll
@@ -591,7 +604,11 @@ export default function BuildPage({
       {/* P2.2: budget, env variables and git are secondary to "run" and "needs
           your review" — collapsed behind one summary row so the change-set
           cards surface first, with the env count surfaced in the summary. */}
-      <details className="build-details">
+      <details
+        className="build-details"
+        open={setupOpen}
+        onToggle={(e) => setSetupOpen((e.currentTarget as HTMLDetailsElement).open)}
+      >
         <summary>
           Setup &amp; details
           {requiredEnvVars.length > 0
