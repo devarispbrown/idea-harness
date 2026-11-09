@@ -1,6 +1,13 @@
 .PHONY: build test lint vet e2e web web-build embed-web web-deps-update check-embed docs docs-check api-check api-docs-dist clean api-docs api-docs-check docs-lint claims-check ledger-check enum-check version-check
 .PHONY: ci ci-fast ci-no-node ci-test ci-smoke ci-web-test web-size-check
 
+# Serial, always. Several targets read what another one writes without saying
+# so as a prerequisite -- web-size-check and check-embed read embed-web's
+# web/dist, e2e and ci-smoke start daemons -- so `make -j ci` would race them.
+# The whole-file form, because the per-target form needs GNU make 4.4 and
+# macOS ships 3.81. It also governs the $(MAKE) sub-invocations below.
+.NOTPARALLEL:
+
 BINARY := bin/idea
 MODULE := github.com/devarispbrown/idea-harness
 

@@ -56,9 +56,12 @@ fails at `ci-no-node` unless `CI_ALLOW_NO_DOCKER=1`. It warns when the hook is n
 What it does not run, and says so every time: `release`, `agent-contract` (a 5.4 GB image), the
 real-model `agent` tier, and the Intel macOS leg. Those run on the tag. Nothing checks `main`
 between releases except this gate, so `git push --no-verify` (which skips the hook) is for
-emergencies, and the tag run is where a skipped check surfaces. The hook also refuses a push with
-uncommitted changes to tracked files, or of a ref other than the checked-out commit, because
-`make ci` tests the working tree.
+emergencies, and the tag run is where a skipped check surfaces. The hook checks each pushed commit
+itself: in place when it is the checked-out commit and the tree has no changes and no untracked
+files outside `.gitignore`, otherwise in a throwaway `git worktree` checkout of that commit
+(slower: a fresh `pnpm install`). An untracked `.go` file would otherwise be compiled into a run
+the pushed commit never had. A commit that passed once is not checked again, so tagging it, or
+`git push --tags`, is free; deleting a remote ref checks nothing.
 
 `make ci` is these, in order. Each runs on its own too:
 
