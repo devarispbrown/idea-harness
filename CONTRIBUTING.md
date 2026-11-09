@@ -66,6 +66,7 @@ uncommitted changes to tracked files, or of a ref other than the checked-out com
 make docs-check api-check api-docs-check docs-lint
 make claims-check ledger-check enum-check version-check
 make embed-web check-embed build                       # rebuilds web/dist; check-embed fails on a stale commit
+make web-size-check                                    # web bundle budget; run after a build
 make vet ci-test                                       # ci-test: go test -json, every skipped test named
 make ci-smoke                                          # scripts/smoke.sh, end-to-end; ~1 minute
 make ci-web-test                                       # the web unit tests (pnpm test)

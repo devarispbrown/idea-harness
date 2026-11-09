@@ -282,6 +282,11 @@ jobs:
         working-directory: web
         run: pnpm build
 
+      # Here rather than in a job of its own, so it inherits the web job's place
+      # in the release's `needs`. compile-no-node cannot run it: it has no Node.
+      - name: Web bundle within its size budget
+        run: make web-size-check
+
       - name: Unit test
         working-directory: web
         run: pnpm test

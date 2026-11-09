@@ -1,5 +1,5 @@
 .PHONY: build test lint vet e2e web web-build embed-web web-deps-update check-embed docs docs-check api-check api-docs-dist clean api-docs api-docs-check docs-lint claims-check ledger-check enum-check version-check
-.PHONY: ci ci-fast ci-no-node ci-test ci-smoke ci-web-test
+.PHONY: ci ci-fast ci-no-node ci-test ci-smoke ci-web-test web-size-check
 
 BINARY := bin/idea
 MODULE := github.com/devarispbrown/idea-harness
@@ -31,6 +31,14 @@ build: embed-web
 embed-web:
 	cd web && CI=true pnpm install --frozen-lockfile && pnpm build
 	rm -rf internal/web/dist && cp -r web/dist internal/web/dist
+
+# The web UI's size budget (web/scripts/check-build-size.mjs): raw and gzip -9
+# bytes per page and group, the whole embedded dist, and the rule that the app
+# never loads the API reference's code. It does not build -- run it after
+# `make embed-web` or `pnpm build`, as check-embed runs after embed-web. Raise a
+# budget only with a fresh measurement in the commit (the script's header).
+web-size-check:
+	node web/scripts/check-build-size.mjs web/dist
 
 # Resolve new dependency versions on purpose, updating pnpm-lock.yaml.
 web-deps-update:
@@ -161,7 +169,7 @@ clean:
 # tests and ci-no-node then skip, by name); CI_ALLOW_TOOL_DRIFT=1 accepts a
 # Go, Node or pnpm version other than ci.yml's pins.
 CI_DOCS_GATES := docs-check api-check api-docs-check docs-lint claims-check ledger-check enum-check version-check
-CI_GATES := $(CI_DOCS_GATES) embed-web check-embed vet build ci-test ci-smoke ci-web-test e2e ci-no-node
+CI_GATES := $(CI_DOCS_GATES) embed-web check-embed web-size-check vet build ci-test ci-smoke ci-web-test e2e ci-no-node
 
 ci:
 	@bash scripts/ci-preflight.sh

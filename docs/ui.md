@@ -771,6 +771,15 @@ intercept those requests: no product data is ever stored on the device.
   Accepted exceptions, each with its reason, live in `web/e2e/a11y.ts` (none today).
   `IDEA_E2E_A11Y=report` logs violations instead of failing, and `IDEA_E2E_SHOTS=<dir>` keeps a
   screenshot of each checked page in each scheme.
+- **Bundle size budget** — `make web-size-check` (`web/scripts/check-build-size.mjs`, run by
+  `make ci` and by the tag workflow's `web` job after a build) walks each page's chunk graph and
+  fails when the app's or the API reference's initial JS, deferred JS or CSS passes its raw or
+  gzip -9 budget, or the whole embedded `dist/` passes its raw budget. It also fails when the app
+  shares any chunk with the API reference but Vite's modulepreload polyfill, so Scalar's Vue code
+  can never enter the app, and when Scalar's AgentScalar chunk becomes initial on either page. The
+  budgets and the measurement they rest on are in the script's header: raise a budget only with a
+  fresh measurement in the commit. `web/scripts/check-build-size.test.mjs` tests the graph walker
+  on small fixture dists, under `pnpm test`.
 - **Keyboard tests** — `web/src/keyboard.test.tsx` (jsdom) covers ⌘/Ctrl+Enter, Escape and focus
   return, the `?` and ⌘K dialogs, the live region, and the objective/metric edits and unlink.
 - **Remote use** — `web/e2e/remote.e2e.ts` adds a second project and checks the switcher (canonical
