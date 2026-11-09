@@ -261,7 +261,35 @@ const FINDING_CATEGORY_LABEL: Record<string, string> = {
   // C3: the finding a resumed run adds, listing what it carried in from the
   // run that was stopped before it produced a change set.
   carried_over: "carried over",
+  // A skipped, focused or removed test, an edited check command, or (as an
+  // advisory) a type/lint suppression -- docs/security-model.md.
+  suppression: "hidden failure",
 };
+
+// SuppressionFindingLike is the slice of a finding flaggedSuppressionLines reads.
+export interface SuppressionFindingLike {
+  category: string;
+  evidence?: string;
+  disposition?: string;
+  advisory?: boolean;
+}
+
+// flaggedSuppressionLines is what the change-set card lists right above
+// Approve: each flagged line (`path:line: class (marker): line`) of the open,
+// blocking `suppression` finding. Approving with its findings accepted signs
+// these off, so they are shown where that click happens, not only further up
+// the card. Advisory suppression findings (type/lint suppressions) and one a
+// human already dispositioned contribute nothing.
+export function flaggedSuppressionLines(findings: SuppressionFindingLike[]): string[] {
+  const out: string[] = [];
+  for (const f of findings) {
+    if (f.category !== "suppression" || f.advisory || f.disposition || !f.evidence) continue;
+    for (const line of f.evidence.split("\n")) {
+      if (line.trim()) out.push(line);
+    }
+  }
+  return out;
+}
 
 // findingCategoryLabel (H6) is the display label for a change-set finding's
 // category. BuildPage used to hard-code a workspace_copy/agent_output-only

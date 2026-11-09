@@ -21,6 +21,16 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `idea env` lists them (deduplicated across tasks), and `idea env set <NAME>` prints the
   instructions and URL, prompts, and writes the value to `.env` — never shown back, never written to
   `harness.yaml`. The Build page lists the required variables with their URLs before the agent runs.
+- **A change set that hides a failing check needs an explicit sign-off.** At Execute, the added
+  lines of every produced file are compared with its raw base. An added test skip or focus
+  (`t.Skip`, `it.skip`, `it.only`, `@pytest.mark.skip`, `#[ignore]`, …), a removed Go test, or an
+  edited `package.json` build/test script raises one blocking `suppression` finding (high, no deny
+  code) listing each flagged line. A plain approve is refused; `--accept-findings` signs it off.
+  Type and lint suppressions (`@ts-expect-error`, `//nolint`, `# noqa`, …) and JS/Python test
+  removal are advisory, and a file whose base cannot be read is reported as not checked. The Build
+  page lists the flagged lines next to Approve, and the implementer brief now tells the agent to fix
+  the cause of a failing check instead of skipping, deleting or weakening tests. Details:
+  [`security-model.md`](docs/security-model.md#suppression-markers-need-an-explicit-sign-off).
 
 ### Changed
 

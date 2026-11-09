@@ -3032,6 +3032,11 @@ button.idchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   overflow-wrap: anywhere;
 }
 .cs-finding-rec { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+/* The blocking suppression finding's lines, right above Approve. Capped so a
+   long list cannot push the buttons out of a phone's sticky decision bar. */
+.cs-flagged-lines { margin: 10px 0 8px; }
+.cs-flagged-lines-head { display: block; font-size: 12px; font-weight: 600; }
+.cs-flagged-lines .cs-finding-evidence { max-height: 30vh; overflow-y: auto; }
 
 /* ---- run experience (S3/L3/C3) ---- */
 /* S3: Settings → Executor's smoke-test controls. */

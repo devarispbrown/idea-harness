@@ -393,7 +393,21 @@ func (e *Engine) runPlanner(ctx context.Context, initiativeID string, task domai
 	// one. This is deliberately the only addition this defect makes to the
 	// brief; it does not touch the rest of runPlanner's assembly above.
 	b.WriteString(checkCommandsBriefNote(e.cfg, e.workspaceRoot))
+	// Deterministic like its neighbour: the rule the suppression finding
+	// (deny.go, recordSuppressionFindings) enforces after the run.
+	b.WriteString(testIntegrityBriefNote())
 	return b.String(), nil
+}
+
+// testIntegrityBriefNote tells the implementer to fix a failing check's cause
+// rather than hide it. The harness detects the hiding (a skipped, focused or
+// removed test, an edited check command) and holds the change set for a
+// human, so this is the warning before the gate, not the gate.
+func testIntegrityBriefNote() string {
+	return "If a build or test check fails, fix the cause. Do not skip, delete, focus, or weaken tests or checks, " +
+		"and do not add lint/type-check suppressions to make a check pass. The harness detects these and holds the " +
+		"change set for a human. If a test is wrong or obsolete because of this task, say so in your final message, " +
+		"and change it only as part of the task.\n"
 }
 
 // checkCommandsBriefNote tells the implementer which build/test commands the
@@ -1068,16 +1082,21 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		return domain.ChangeSet{}, err
 	}
 
-	// A protected (auto-executing) path and personal data in the produced
-	// content: neither rejects the change set, both block its approval until
-	// a human has looked (deny.go). Read from the work root, like the
-	// credential sweep above, so a change set the sweep denied is covered too.
+	// A protected (auto-executing) path, personal data, and a suppressed or
+	// removed test in the produced content: none rejects the change set; each
+	// blocks its approval until a human has looked (deny.go). Read from the
+	// work root, like the credential sweep above, so a change set the sweep
+	// denied is covered too. The base is read raw (rawBaseContent), never
+	// through the redactor.
 	if err := e.recordProducedContentFindings(ctx, cs, files, func(fc domain.FileChange) (string, bool) {
 		content, err := os.ReadFile(filepath.Join(req.WorkRoot, filepath.FromSlash(fc.Path)))
 		if err != nil {
 			return "", false
 		}
 		return string(content), true
+	}, func(fc domain.FileChange) (string, bool) {
+		data, ok := e.rawBaseContent(fc)
+		return string(data), ok
 	}); err != nil {
 		return domain.ChangeSet{}, err
 	}
@@ -1840,21 +1859,8 @@ type StructuredFile struct {
 // otherwise be diffed as the base, and the user's own edits would appear,
 // reversed, as the agent's.
 func (e *Engine) baseContent(fc domain.FileChange) (string, bool) {
-	if fc.BaseDigest == "" {
-		return "", true
-	}
-	var data []byte
-	if e.contentBlobs() != nil {
-		if d, err := e.contentBlobs().Get(fc.BaseDigest); err == nil {
-			data = d
-		}
-	}
-	if data == nil && e.workspaceRoot != "" {
-		if d, err := os.ReadFile(filepath.Join(e.workspaceRoot, filepath.FromSlash(fc.Path))); err == nil && blob.Digest(d) == fc.BaseDigest {
-			data = d
-		}
-	}
-	if data == nil {
+	data, ok := e.rawBaseContent(fc)
+	if !ok {
 		return "", false
 	}
 	raw := string(data)
@@ -1862,6 +1868,30 @@ func (e *Engine) baseContent(fc domain.FileChange) (string, bool) {
 		return e.redactor.RedactString(raw), true
 	}
 	return security.Redact(raw), true
+}
+
+// rawBaseContent returns fc's pre-change bytes UNREDACTED, from the same two
+// sources as baseContent and under the same digest check; nil and true for
+// a file with no base (an added file). It exists for comparisons against a
+// raw post-image -- the suppression check -- where a masked span in a
+// redacted base would read as a changed line. Never show or store what it
+// returns without redacting it first.
+func (e *Engine) rawBaseContent(fc domain.FileChange) ([]byte, bool) {
+	if fc.BaseDigest == "" {
+		return nil, true
+	}
+	if e.contentBlobs() != nil {
+		// The blob store is content-addressed by this digest.
+		if d, err := e.contentBlobs().Get(fc.BaseDigest); err == nil {
+			return d, true
+		}
+	}
+	if e.workspaceRoot != "" {
+		if d, err := os.ReadFile(filepath.Join(e.workspaceRoot, filepath.FromSlash(fc.Path))); err == nil && blob.Digest(d) == fc.BaseDigest {
+			return d, true
+		}
+	}
+	return nil, false
 }
 
 // patchFor renders fc's diff against its base as hunks, or explains why it

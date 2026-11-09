@@ -332,6 +332,13 @@ an adversarial reviewer's blocking finding stops **Approve**, and **Approve, acc
 findings** is `idea review <CHG-n> approve --accept-findings`. A finding from the credential sweep
 carries a deny code and is not acceptable either way.
 
+When the change set skips, focuses or removes a test, or edits its check command (the blocking
+`suppression` finding, [security-model.md](security-model.md#suppression-markers-need-an-explicit-sign-off)),
+the flagged lines are listed directly above the buttons, under "Flagged lines — approving accepts
+these", as `path:line: class (marker): line`, so they are read where the sign-off is clicked. The
+finding itself, in the list above, shows its text and recommendation without repeating them. Type
+and lint suppressions are advisory and stay in the collapsed backlog.
+
 **Request changes…** opens "What should change in CHG-n?"; **Send back with this note** records the
 verdict with the note (`POST …/review {"verdict":"changes_requested","note"}`, `idea review <CHG-n>
 changes_requested --note`). The card then shows "You asked: …", and the task's next run gets the

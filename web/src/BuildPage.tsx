@@ -9,6 +9,7 @@ import BudgetMeter from "./BudgetMeter";
 import { denyFromError } from "./denyCodes";
 import {
   acceptableFindingCount,
+  flaggedSuppressionLines,
   advisoryBacklogLabel,
   approveErrorMessage,
   buildFailure,
@@ -878,6 +879,7 @@ export default function BuildPage({
         const noFiles = hasNoFilesChanged(csFindings);
         const chip = changeSetChip(cs, noFiles);
         const acceptable = acceptableFindingCount(csFindings);
+        const flaggedLines = flaggedSuppressionLines(csFindings);
         const requestNote = requesting[cs.id];
         return (
           <section key={cs.id} className="cs-card">
@@ -1027,6 +1029,7 @@ export default function BuildPage({
                           the file names are in the evidence. Short evidence
                           shows inline; long (agent output) folds. */}
                       {f.evidence &&
+                        !(f.category === "suppression" && cs.status === "review_required" && flaggedLines.length > 0) &&
                         (f.evidence.length <= 400 ? (
                           <pre className="cs-finding-evidence">{f.evidence}</pre>
                         ) : (
@@ -1079,6 +1082,16 @@ export default function BuildPage({
                 stick to the bottom of the screen while the diff scrolls
                 (styles.css, "Remote use and phones"). */}
             <div className={cs.status === "review_required" ? "cs-decision-bar" : undefined}>
+            {/* The blocking suppression finding's flagged lines (a skipped,
+                focused or removed test, an edited check command), next to the
+                button that signs them off -- not only up in the findings list,
+                where a one-click "accept" never makes anyone read them. */}
+            {cs.status === "review_required" && flaggedLines.length > 0 && (
+              <div className="cs-flagged-lines" role="group" aria-label="Flagged lines">
+                <span className="cs-flagged-lines-head">Flagged lines — approving accepts these</span>
+                <pre className="cs-finding-evidence">{flaggedLines.join("\n")}</pre>
+              </div>
+            )}
             <div className="cs-actions">
               {cs.status === "review_required" &&
                 (reviewNeverCompleted(cs) ? (
