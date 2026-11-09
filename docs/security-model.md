@@ -112,6 +112,40 @@ scripts), `setup.py`, `build.gradle`, `Dockerfile` and other build definitions.
 They run code too, but only when someone builds, and a large share of ordinary
 tasks edit them; a finding on every one would teach the reviewer to dismiss it.
 
+### Check output in the next run's brief
+
+When a `build` or `tests` check fails, the next run's implementer brief carries an excerpt of the
+failure ([agents.md](agents.md#what-the-next-run-is-told-when-a-check-failed)). That excerpt goes to a
+coding agent that may have network egress, so it crosses the boundary the checks otherwise sit
+behind. Three rules keep that from becoming a way to move data out:
+
+- **The source is the swept, redacted finding.** The excerpt is cut from the check finding's stored
+  Evidence. The raw output was swept for credentials first and redacted before it was stored
+  (`secret_sweep` above, "in the output of <check>"; the sweep reads the complete output, not the
+  capped evidence, so a credential cut in half by the cap is still seen), and the brief redacts it
+  once more. Only findings the harness wrote for its own check count: a finding from the adversarial
+  reviewer is never reported as a verified check result, whatever category and text it claims. It never
+  carries more than the finding stores, which for a build check is the first 2000 bytes.
+- **A check that ran with the project mounted contributes nothing.** The build and tests checks used
+  to mount the real workspace read-only at `/repo` ("so checks can read the real project"), but they
+  run in `/work`, a copy of the project plus the agent's changes, and nothing the harness runs reads
+  `/repo` (`idea verify` runs the same commands with no `/repo`). What the mount added was a way for
+  the agent's own test code to print files the agent was never given, such as `.env` or anything the
+  work-root copy withholds, possibly encoded in a form the output sweep does not recognize. The checks
+  now run with the work root only. Every check's evidence records the mounts it ran with, written
+  by the harness before the output, and the brief takes output only from evidence that says "no
+  project mount". Evidence without it (a change set from before this rule, or a run that did mount
+  the project) gets "Output withheld: check ran with the project mounted". The metric `command`
+  source still mounts `/repo`; its output goes to a metric reading, never to an agent.
+- **A credential in the output stops it.** If the sweep matched the raw output, advisory or not,
+  the change set is already rejected as `secret_sweep` and the brief says the output is withheld.
+  The sweep recognizes credential shapes and the project's own secret values; it cannot recognize a
+  file's contents in an arbitrary encoding, which is why the mount rule above comes first.
+
+What this does not cover: output the agent's own code produced from files it already had, and
+non-credential content in a test's output, are passed on. The brief marks the output as data, not
+instructions, but a prompt-injection string in test output reaches an agent that reads it.
+
 ### Vocabulary markers are advisory, not a deny code
 
 `internal/risk.RiskSignals` scans produced content for whole-word markers — `auth`, `secret`,
@@ -363,7 +397,7 @@ below is the actual `docker run` argv, not a summary of intent.
 | `omp`, `hermes` | `SandboxedAgentExecutor` | **unrestricted** | `/work`, **read-write** | **yes**, via `--env-file` |
 | `acp` | `ACPExecutor` | **unrestricted** | `/work`, **read-write** | **yes**, via `-e NAME` (value from the docker CLI's environment) |
 | `openhands` | `OpenHandsExecutor` | **whatever the Agent Server allows** — no container here | a **copy** of the work root, uploaded to the server | **yes, sent to the server** in the conversation request, unless `withhold_provider_key` |
-| (deterministic checks) | `ContainerSandbox` | `--network none` | `/work` + `/repo:ro` | no |
+| (deterministic checks) | `ContainerSandbox` | `--network none` | `/work` only — **no `/repo`** (see [check output in the next run's brief](#check-output-in-the-next-runs-brief)) | no |
 | (verify quality dimensions) | `ContainerSandbox` | `--network none`; **bridge only for `verify.setup.prepare` and scanners marked `network: true`** | `/work` (a fresh copy) | no |
 | (outcome metric `command` sources) | `ContainerSandbox` | `--network none` | empty `/work` + `/repo:ro` | no |
 
@@ -374,8 +408,9 @@ documented setup/build/test commands, performance budgets and security scanners
 against a private copy of the workspace's committable files (no `.env`, no
 `.idea-harness/`); and a metric's `command` source in
 `internal/workflow/measure.go` (`idea metric measure`, never automatic). Its
-`--network none` and read-only `/repo` mount are real, and they apply to those
-commands, not to the executors that run model-generated code. A metric command
+`--network none` is real for all three, and its read-only `/repo` mount is real for the
+metric command, which is the only one that gets it; both apply to those commands, not to the
+executors that run model-generated code. A metric command
 never falls back to the host: no Docker, no measurement. A metric's `url` source
 is not a command at all — the daemon fetches it through the research fetcher's
 public-address guard, and only once `outcomes.allow_url_sources` is set.
@@ -405,7 +440,7 @@ daemon (`internal/executor/containeruser.go`):
 - **A non-root daemon** passes its own `uid:gid`, so what a container writes into `/work` is the
   daemon's to read, diff and delete.
 - **A root daemon** passes the `uid:gid` that owns the project root (it `stat`s it), so a
-  container runs as the user whose files these are. A check reads a `0600` file in the read-only
+  container runs as the user whose files these are. A metric command reads a `0600` file in the read-only
   `/repo` mount as that user would, and nothing a container leaves behind is owned by root. When
   the project root is owned by root, cannot be read, or the container has no project (the setup
   probes), it passes a fixed unprivileged `65532:65532` (the `nonroot` user of distroless images)

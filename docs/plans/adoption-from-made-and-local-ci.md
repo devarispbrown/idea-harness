@@ -56,7 +56,7 @@ conflict.
 | 11 | #12 web bundle budget | dev-tooling | S | done (`4aa12a3`) |
 | 4 | 5a go/no-go: one real ACP smoke run that records whether usage arrives (needs maintainer approval: paid call) | agent-cost-accuracy | S | next |
 | 5 | 5a: count reported spend, manifests on every terminal path, token-only stays unmeasured | agent-cost-accuracy | M | after 4 |
-| 8 | F3.1 + F3.3: verified check results in the next run's brief, run with no `/repo` mount (autopilot review P0) | honest-change-sets | S–M | ready |
+| 8 | F3.1 + F3.3: verified check results in the next run's brief, run with no `/repo` mount (autopilot review P0) | honest-change-sets | S–M | done (`0e79acf`) |
 | AP | Autopilot v1: worktree release branch, automatic loop, allowlist triage, minute and round caps, notifications, review page | autopilot-mode (Review outcome) | 4–6 weeks | after 5 and 8 |
 | 9 | E4.1–E4.3 behaviour-eval rubric, plus one manual real-model run | honest-change-sets | M | later |
 | 10 | #1 cache-aware pricing, rates verified against provider sources | agent-cost-accuracy | M | later |

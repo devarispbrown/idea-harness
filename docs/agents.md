@@ -747,6 +747,38 @@ and not skip, delete, focus or weaken tests or checks, or add lint/type-check su
 one pass. That is the warning; the gate is the `suppression` finding the harness raises when a
 change set does it anyway ([security-model.md](security-model.md#suppression-markers-need-an-explicit-sign-off)).
 
+### What the next run is told when a check failed
+
+When a change set is rejected because its `build` or `tests` check failed, the task's next run gets
+the failure in its brief, so the agent can fix it without you relaying it. The brief gains one
+section, "Result of the previous attempt (CHG-n), verified by the harness", after the plan and
+before any `--note` (`priorCheckFeedback`, `internal/workflow/checkfeedback.go`). It is separate
+from the note: the run's recorded note is still only what a person wrote. The run view shows it as
+one harness message, "Check results from CHG-n". Per failed check it has:
+
+- the verdict, `build: FAIL (exit code 1)`, followed by "Baseline not measured", because the
+  harness does not run the check on the code before the change (an opt-in baseline run is
+  deferred), so it cannot say whether the failure is new;
+- an excerpt that starts at the root cause: for `go test -json`, the failing tests' own output
+  (build failures first); otherwise the first compiler, `tsc`, `FAIL`, `●`, `panic:` or
+  `Traceback` line with the lines around it, then later matches; with no match, the start of the
+  output. At most 3 KiB per check and 6 KiB in all, shown as fenced data the agent is told is not
+  an instruction;
+- "The previous attempt added <kinds>; do not do that again." when that change set also has
+  `suppression` findings.
+
+The excerpt is cut from the finding's stored Evidence, which has already passed the credential
+sweep and the redactor, so the brief never carries more than the finding stores. That evidence is
+capped when it is written: a build check keeps the first 2000 bytes of its output, so a build
+excerpt can be no better than that, and a tests check keeps the first 2 MiB. Only the newest
+change set counts, and a change set rejected for blast radius or a secret in its content ran no
+checks and adds no section.
+
+Output is passed on only if the check ran with no `/repo` mount and the credential sweep found
+nothing in it; otherwise the section says the check failed and why the output is withheld. The
+reasons are in [security-model.md](security-model.md#check-output-in-the-next-runs-brief) and the
+recovery in [failure-modes.md](failure-modes.md#6-a-build-or-tests-check-failed).
+
 ## Security / trust tradeoff — read this before wiring an agent
 
 The coding-agent container is sandboxed for **filesystem and process** isolation. The argv below is a summary; [`security-model.md`](security-model.md) is the canonical table of every executor kind against what each one actually passes:

@@ -112,6 +112,9 @@ func (e *Engine) selectExecutor() (executor.Executor, error) {
 func (e *Engine) selectExecutorResolved(ctx context.Context) (executor.Executor, ExecutorResolution, error) {
 	res := e.ResolveExecutor(ctx)
 	ex, err := e.executorFor(config.ExecutorKind(res.Resolved), res.Image)
+	if err == nil && e.testWrapExecutor != nil {
+		ex = e.testWrapExecutor(ex)
+	}
 	return ex, res, err
 }
 
@@ -633,6 +636,13 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if held := e.takePendingNotes(ctx, initiativeID, task.ID); len(held) > 0 {
 		note = strings.TrimSpace(note + "\n\n" + strings.Join(held, "\n\n"))
 	}
+	// What the harness verified about the check that rejected the task's
+	// previous change set (checkfeedback.go). A section of its own, not part of
+	// the note: the run's recorded note stays what a human wrote.
+	checkFeedback := e.priorCheckFeedback(ctx, prior)
+	if checkFeedback.Text != "" {
+		brief += "\n\n" + checkFeedback.Text
+	}
 	if note != "" {
 		brief += "\n\nNote from the human, for this run only:\n" + note
 	}
@@ -687,6 +697,10 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if note != "" {
 		rec.Emit(domain.RunEvent{Kind: domain.RunEventMessage, Source: domain.RunEventSourceUser, Status: domain.SteeringQueued,
 			Title: "Note for this run", Detail: note})
+	}
+	if checkFeedback.Text != "" {
+		rec.Emit(domain.RunEvent{Kind: domain.RunEventMessage, Source: domain.RunEventSourceHarness,
+			Title: "Check results from " + checkFeedback.HumanID, Detail: checkFeedback.Text})
 	}
 
 	// Snapshot the isolated work root BEFORE the executor runs, so the
@@ -944,7 +958,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	checksBlocked := false
 	if !sweepBlocked && !tooManyFiles {
 		e.setStage(ctx, initiativeID, "Running checks")
-		checks, blocked := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
+		checks, blocked, fullOutput := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
 		checksBlocked = blocked
 		for _, f := range checks {
 			f := f
@@ -961,10 +975,16 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			// false, kept for the same mutation-check reason as its other call
 			// sites.
 			checkOutputPath := "output of " + f.Category
-			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, f.Evidence), allowlist)
+			// The whole output, not the capped evidence (runDeterministicChecks);
+			// a check that stored nothing of its own (patch_applies) has none.
+			swept := f.Evidence
+			if full, ok := fullOutput[f.Category]; ok && full != "" {
+				swept = full
+			}
+			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, swept), allowlist)
 			rawBlocking, rawAdvisory := splitCredentialMatches(rawMatches)
 			rawCred := len(rawBlocking) > 0
-			rawSignals := risk.RiskSignals(ctx, "", f.Evidence)
+			rawSignals := risk.RiskSignals(ctx, "", swept)
 			if rawCred || hasBlockingRiskSignal(rawSignals) {
 				f.Code = sweepDenyCode(rawCred)
 				f.Severity = domain.SeverityHigh
@@ -2282,8 +2302,14 @@ func (e *Engine) withAgentOutput(ctx context.Context, exec executor.Executor, at
 // command is configured). Each produces a Finding; a fail is a blocking
 // (critical/high) finding that flips `blocked`. Commands are config-supplied,
 // never model/agent output.
-func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool) {
+//
+// The third result is each command check's complete output, by category, before
+// the evidence cap cut it. The credential sweep reads that, not the stored
+// evidence: a credential that straddles the cap would otherwise be cut into a
+// prefix no pattern matches and go unseen.
+func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool, map[string]string) {
 	out := make([]domain.Finding, 0, 3)
+	raw := map[string]string{}
 	blocked := false
 	appendFinding := func(f domain.Finding) {
 		out = append(out, f)
@@ -2299,9 +2325,20 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 	// (review #5, ICP re-run).
 	detectedBuild, detectedTest := detectCheckCommands(e.workspaceRoot)
 	appendFinding(e.checkPatchApplies(cs, files))
-	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", "build/type-check passes", e.cfg.BuildCmd, detectedBuild))
-	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", "tests pass", e.cfg.TestCmd, detectedTest))
-	return out, blocked
+	var fullBuild, fullTests string
+	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", checkDescriptions["build"], e.cfg.BuildCmd, detectedBuild, &fullBuild))
+	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", checkDescriptions["tests"], e.cfg.TestCmd, detectedTest, &fullTests))
+	raw["build"], raw["tests"] = fullBuild, fullTests
+	return out, blocked, raw
+}
+
+// checkDescriptions is the description checkCommand writes into each
+// command check's finding ("<description> — FAIL"). failedCheck matches on it
+// to tell the harness's own check findings from any other finding that merely
+// uses the same category.
+var checkDescriptions = map[string]string{
+	"build": "build/type-check passes",
+	"tests": "tests pass",
 }
 
 // checkPatchApplies verifies every collected file blob is retrievable and
@@ -2356,7 +2393,7 @@ func (e *Engine) checkPatchApplies(cs *domain.ChangeSet, files []domain.FileChan
 // from the other printed `set tests_cmd in harness.yaml`, and following that
 // advice literally makes `idea config validate` exit 1 with
 // `additional properties 'tests_cmd' not allowed`.
-func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand) domain.Finding {
+func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand, fullOutput *string) domain.Finding {
 	base := domain.Finding{
 		InitiativeID: cs.InitiativeID,
 		TargetType:   "change_set",
@@ -2425,12 +2462,12 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 
 	// Run inside an isolated container (no network, read-only root, dropped
 	// capabilities) with only the work root mounted.
-	sandbox := executor.NewContainerSandbox(image)
-	stdout, stderr, exitCode, runErr := sandbox.Run(checkCtx, executor.RunOptions{
-		WorkRoot: workRoot,
-		RepoRoot: e.workspaceRoot, // read-only /repo mount so checks can read the real project
-		Cmd:      []string{"sh", "-c", runCmd},
-	})
+	opts := e.checkRunOptions(workRoot, runCmd)
+	var sandbox sandboxRunner = executor.NewContainerSandbox(image)
+	if e.checkSandbox != nil {
+		sandbox = e.checkSandbox(image)
+	}
+	stdout, stderr, exitCode, runErr := sandbox.Run(checkCtx, opts)
 	// imagePrefix shows the image every non-skipped finding below carries
 	// (review C5: "show the derived image in the check finding"), and notes
 	// when it was derived rather than configured. cmdNote does the same for a
@@ -2440,7 +2477,7 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	if imageNote != "" {
 		imagePrefix += " (" + imageNote + ")"
 	}
-	imagePrefix += "\n"
+	imagePrefix += "\n" + checkMountsLine(opts) + "\n"
 	if cmdNote != "" {
 		imagePrefix += cmdNote + "\n"
 	}
@@ -2456,6 +2493,9 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 		return base
 	}
 	out := stdout + stderr
+	if fullOutput != nil {
+		*fullOutput = out // before the evidence cap below cuts it: the sweep reads this
+	}
 	// cap is the byte cap applied to this check's stored evidence. "tests"
 	// gets a far larger cap than the general 2000 bytes (review C1 fix:
 	// "parse before truncating output" -- truncating a real suite's output
@@ -2487,6 +2527,28 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	return base
 }
 
+// checkRunOptions is how a build or tests check runs: the work root at /work
+// and nothing else. The real workspace is deliberately NOT mounted at /repo.
+//
+// It was (e27a4c6, "so checks can read the real project"), but the command runs
+// in /work, which is a copy of the project plus the agent's changes, so nothing
+// the harness runs reads /repo (`idea verify` runs the same commands with no
+// /repo, quality_dims.go). What the mount did add was a way for the agent's own
+// test code to print files the agent was never given -- `.env`, anything the
+// work-root copy withheld (seed.go) -- possibly encoded past the output sweep.
+// Check output now goes to the next run's brief (checkfeedback.go), so that
+// would be a path to an agent that may have network egress. ProjectRoot, not
+// RepoRoot, says whose files these are for the container's user under a root
+// daemon (executor.RunOptions.ProjectRoot). The mounts the check really ran
+// with are recorded on its evidence (checkMountsLine), from these options.
+func (e *Engine) checkRunOptions(workRoot, runCmd string) executor.RunOptions {
+	return executor.RunOptions{
+		WorkRoot:    workRoot,
+		ProjectRoot: e.workspaceRoot,
+		Cmd:         []string{"sh", "-c", runCmd},
+	}
+}
+
 // testsOutputCap is the byte cap for a "tests" check's stored evidence --
 // see the comment above its use in checkCommand.
 const testsOutputCap = 2 << 20 // 2 MiB
@@ -2508,9 +2570,21 @@ func truncateOutput(s string) string {
 }
 
 // truncateOutputN is truncateOutput with an explicit cap.
+//
+// A cut that lands inside a word backs up to the start of that word, when it is
+// within 128 bytes: the stored text then does not end in the first half of a
+// token, which the redactor could not recognize as a credential. (The sweep
+// does not depend on this: it reads the whole output, see runDeterministicChecks.)
 func truncateOutputN(s string, n int) string {
 	if len(s) > n {
-		return s[:n] + "…"
+		cut := n
+		for cut > 0 && n-cut < 128 && !isOutputSpace(s[cut-1]) && !isOutputSpace(s[cut]) {
+			cut--
+		}
+		if n-cut >= 128 || cut == 0 {
+			cut = n
+		}
+		return s[:cut] + "…"
 	}
 	return s
 }
@@ -4087,14 +4161,9 @@ func renderChangeSet(cs *domain.ChangeSet, patch string) string {
 // prior is read before Execute supersedes a changes_requested change set, but
 // superseded is accepted too so a caller holding a fresher list still finds it.
 func priorReviewNote(prior []domain.ChangeSet) string {
-	if len(prior) == 0 {
+	latest, ok := newestChangeSet(prior)
+	if !ok {
 		return ""
-	}
-	latest := prior[0]
-	for _, p := range prior[1:] {
-		if p.CreatedAt.After(latest.CreatedAt) {
-			latest = p
-		}
 	}
 	switch latest.Status {
 	case domain.ChangeSetChangesRequested, domain.ChangeSetSuperseded, domain.ChangeSetRejected:
@@ -4107,3 +4176,5 @@ func priorReviewNote(prior []domain.ChangeSet) string {
 	}
 	return "Changes requested on " + latest.HumanID + ": " + n
 }
+
+func isOutputSpace(b byte) bool { return b == ' ' || b == '\n' || b == '\t' || b == '\r' }
