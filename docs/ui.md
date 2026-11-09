@@ -19,6 +19,15 @@ Two things to know before reading the rest:
   still re-fetch on a **2.5-second timer** (`setInterval(load, 2500)`), so a change made elsewhere
   shows up there within a few seconds, not instantly.
 
+  **Updates delayed.** When the shell's own lists (initiatives and the attention queue) have not
+  been fetched successfully for **2 minutes**, a notice above the page reads "Updates delayed —
+  showing data from 14:02." with a **Refresh** button. That covers what the daemon-lost banner does
+  not: a daemon that answers with errors (a `500` from one list), or a tab that has just woken from
+  sleep. It is checked every 15 s and at once when the tab comes back into view, is never shown in
+  a hidden tab, and never together with the daemon-lost banner. One successful refresh clears it
+  (`web/src/freshness.ts`). Freshness is measured from the last successful fetch, not from the
+  last stream message: a message only says something changed.
+
   **The other screens do not poll** and go stale until you reload: Health, What changed, Decision,
   the doc reader, the artifact diff, and the Product Graph pages (lineage, Gaps, Outcomes,
   Quality). Each loads once on mount. Settings loads once too, and polls only while a smoke test it
