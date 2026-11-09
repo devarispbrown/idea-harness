@@ -1,0 +1,18 @@
+
+> shop-web@1.4.0 build
+> tsc --noEmit -p tsconfig.json
+
+src/cart/total.ts(14,7): error TS2322: Type 'string' is not assignable to type 'number'.
+  14       total: item.price.toFixed(2),
+           ~~~~~
+src/cart/total.ts(22,31): error TS2345: Argument of type 'number | undefined' is not assignable to parameter of type 'number'.
+  Type 'undefined' is not assignable to type 'number'.
+src/pages/Checkout.tsx(88,12): error TS2304: Cannot find name 'formatMoney'.
+
+Found 3 errors in 2 files.
+
+Errors  Files
+     2  src/cart/total.ts:14
+     1  src/pages/Checkout.tsx:88
+npm ERR! Lifecycle script `build` failed with error:
+npm ERR! Error: command failed

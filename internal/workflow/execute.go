@@ -112,6 +112,9 @@ func (e *Engine) selectExecutor() (executor.Executor, error) {
 func (e *Engine) selectExecutorResolved(ctx context.Context) (executor.Executor, ExecutorResolution, error) {
 	res := e.ResolveExecutor(ctx)
 	ex, err := e.executorFor(config.ExecutorKind(res.Resolved), res.Image)
+	if err == nil && e.testWrapExecutor != nil {
+		ex = e.testWrapExecutor(ex)
+	}
 	return ex, res, err
 }
 
@@ -633,6 +636,13 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if held := e.takePendingNotes(ctx, initiativeID, task.ID); len(held) > 0 {
 		note = strings.TrimSpace(note + "\n\n" + strings.Join(held, "\n\n"))
 	}
+	// What the harness verified about the check that rejected the task's
+	// previous change set (checkfeedback.go). A section of its own, not part of
+	// the note: the run's recorded note stays what a human wrote.
+	checkFeedback := e.priorCheckFeedback(ctx, prior)
+	if checkFeedback.Text != "" {
+		brief += "\n\n" + checkFeedback.Text
+	}
 	if note != "" {
 		brief += "\n\nNote from the human, for this run only:\n" + note
 	}
@@ -687,6 +697,10 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if note != "" {
 		rec.Emit(domain.RunEvent{Kind: domain.RunEventMessage, Source: domain.RunEventSourceUser, Status: domain.SteeringQueued,
 			Title: "Note for this run", Detail: note})
+	}
+	if checkFeedback.Text != "" {
+		rec.Emit(domain.RunEvent{Kind: domain.RunEventMessage, Source: domain.RunEventSourceHarness,
+			Title: "Check results from " + checkFeedback.HumanID, Detail: checkFeedback.Text})
 	}
 
 	// Snapshot the isolated work root BEFORE the executor runs, so the
@@ -2425,12 +2439,12 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 
 	// Run inside an isolated container (no network, read-only root, dropped
 	// capabilities) with only the work root mounted.
-	sandbox := executor.NewContainerSandbox(image)
-	stdout, stderr, exitCode, runErr := sandbox.Run(checkCtx, executor.RunOptions{
-		WorkRoot: workRoot,
-		RepoRoot: e.workspaceRoot, // read-only /repo mount so checks can read the real project
-		Cmd:      []string{"sh", "-c", runCmd},
-	})
+	opts := e.checkRunOptions(workRoot, runCmd)
+	var sandbox sandboxRunner = executor.NewContainerSandbox(image)
+	if e.checkSandbox != nil {
+		sandbox = e.checkSandbox(image)
+	}
+	stdout, stderr, exitCode, runErr := sandbox.Run(checkCtx, opts)
 	// imagePrefix shows the image every non-skipped finding below carries
 	// (review C5: "show the derived image in the check finding"), and notes
 	// when it was derived rather than configured. cmdNote does the same for a
@@ -2440,7 +2454,7 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	if imageNote != "" {
 		imagePrefix += " (" + imageNote + ")"
 	}
-	imagePrefix += "\n"
+	imagePrefix += "\n" + checkMountsLine(opts) + "\n"
 	if cmdNote != "" {
 		imagePrefix += cmdNote + "\n"
 	}
@@ -2485,6 +2499,28 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	base.Evidence = imagePrefix + truncateOutputN(out, outputCap)
 	base.Impact = "deterministic check passed"
 	return base
+}
+
+// checkRunOptions is how a build or tests check runs: the work root at /work
+// and nothing else. The real workspace is deliberately NOT mounted at /repo.
+//
+// It was (e27a4c6, "so checks can read the real project"), but the command runs
+// in /work, which is a copy of the project plus the agent's changes, so nothing
+// the harness runs reads /repo (`idea verify` runs the same commands with no
+// /repo, quality_dims.go). What the mount did add was a way for the agent's own
+// test code to print files the agent was never given -- `.env`, anything the
+// work-root copy withheld (seed.go) -- possibly encoded past the output sweep.
+// Check output now goes to the next run's brief (checkfeedback.go), so that
+// would be a path to an agent that may have network egress. ProjectRoot, not
+// RepoRoot, says whose files these are for the container's user under a root
+// daemon (executor.RunOptions.ProjectRoot). The mounts the check really ran
+// with are recorded on its evidence (checkMountsLine), from these options.
+func (e *Engine) checkRunOptions(workRoot, runCmd string) executor.RunOptions {
+	return executor.RunOptions{
+		WorkRoot:    workRoot,
+		ProjectRoot: e.workspaceRoot,
+		Cmd:         []string{"sh", "-c", runCmd},
+	}
 }
 
 // testsOutputCap is the byte cap for a "tests" check's stored evidence --
@@ -4087,14 +4123,9 @@ func renderChangeSet(cs *domain.ChangeSet, patch string) string {
 // prior is read before Execute supersedes a changes_requested change set, but
 // superseded is accepted too so a caller holding a fresher list still finds it.
 func priorReviewNote(prior []domain.ChangeSet) string {
-	if len(prior) == 0 {
+	latest, ok := newestChangeSet(prior)
+	if !ok {
 		return ""
-	}
-	latest := prior[0]
-	for _, p := range prior[1:] {
-		if p.CreatedAt.After(latest.CreatedAt) {
-			latest = p
-		}
 	}
 	switch latest.Status {
 	case domain.ChangeSetChangesRequested, domain.ChangeSetSuperseded, domain.ChangeSetRejected:

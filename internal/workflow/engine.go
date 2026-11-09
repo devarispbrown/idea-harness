@@ -91,6 +91,11 @@ type Engine struct {
 	// C's blast-radius guard fixtures): see executor.Request.ExtraFiles' doc
 	// comment. Always empty outside a test; no production code path sets it.
 	testExtraFiles []string
+	// testWrapExecutor, also for this package's tests only, wraps the selected
+	// executor (to read the request, and so the brief, it was started with).
+	// The wrapper keeps the wrapped executor's Name, so the trust gate still
+	// judges the real kind. Nil outside tests.
+	testWrapExecutor func(executor.Executor) executor.Executor
 
 	// mu serializes the state-mutating operations (execute/apply/revert) so two
 	// concurrent invocations cannot race on the same task or workspace.
@@ -138,6 +143,10 @@ type Engine struct {
 	// real no-network container sandbox and the SSRF-guarded fetcher; tests
 	// substitute both.
 	metricSandbox func(image string) sandboxRunner
+	// checkSandbox runs the build/tests checks in place of the container
+	// sandbox. Nil outside tests: checkCommand then uses
+	// executor.NewContainerSandbox.
+	checkSandbox  func(image string) sandboxRunner
 	metricFetcher jsonFetcher
 }
 

@@ -32,8 +32,29 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   the cause of a failing check instead of skipping, deleting or weakening tests. Details:
   [`security-model.md`](docs/security-model.md#suppression-markers-need-an-explicit-sign-off).
 
+- **A rerun after a failed check is told what failed.** When a change set is rejected because its
+  `build` or `tests` check failed, the task's next implementer brief carries a section "Result of
+  the previous attempt (CHG-n), verified by the harness": the verdict and an excerpt that starts at
+  the root cause (a failing test's own output for `go test -json`, the first compiler or `tsc`
+  error, or the first `FAIL`/`●`/`panic:`/`Traceback` match), at most 3 KiB per check and 6 KiB in
+  all, plus "The previous attempt added <kinds>; do not do that again." when it also raised
+  `suppression` findings. The run view shows it as one harness message, "Check results from CHG-n".
+  It is separate from your `--note`. There is no baseline run yet, so the verdict says "Baseline not
+  measured". A change set rejected for blast radius or a secret in its content adds nothing, and
+  output the credential sweep matched is withheld. A build excerpt is limited by the 2000 bytes a
+  build check stores. Details: [`agents.md`](docs/agents.md#what-the-next-run-is-told-when-a-check-failed),
+  [`failure-modes.md`](docs/failure-modes.md#6-a-build-or-tests-check-failed).
+
 ### Changed
 
+- **Build and tests checks no longer mount the project at `/repo`.** They run in `/work`, a copy of
+  the project plus the agent's changes, and nothing the harness runs reads `/repo`; the mount only
+  let the agent's own test code print files the agent was never given, such as `.env`, possibly
+  encoded past the output sweep. Because check output now goes to the next run's brief, a check's
+  output reaches the agent only when its evidence records that it ran with the work root alone
+  (new `mounts:` line in the check evidence). A project whose test command read `/repo/...` must
+  read `/work` (its working directory) instead. The metric `command` source still mounts `/repo`.
+  See [`security-model.md`](docs/security-model.md#check-output-in-the-next-runs-brief).
 - **`GET …/tasks` returns `env_vars`** on each task (the declared environment variables), and the
   tasks table gained an `env_vars` column (migration 53).
 

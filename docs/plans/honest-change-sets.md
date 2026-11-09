@@ -31,6 +31,14 @@ below where they conflict.
 - **P2 (CTO): when E4.4 is built, define a Go-only executor override in the eval hook**, since
   config must keep rejecting `eval-scripted`.
 - **Order:** #2 (narrowed) → E4.1–E4.3 → F3.1 + F3.3.
+- **Built (2026-11-09): F3.1 and F3.3, with F3.2 and `execute.baseline_checks` deferred.** The P0 rule
+  below was met by dropping the `/repo` mount from build/tests checks instead of recording it
+  (`checkRunOptions`, `internal/workflow/execute.go`). The mount came from a "close follow-ups"
+  commit (`e27a4c6`) with no test or doc that depends on it, the checks run in `/work`, and
+  `idea verify` runs the same commands without it. Each check's evidence now records its mounts,
+  and output from evidence without the no-mount record is withheld (change sets stored before).
+  The verdict always reads "Baseline not measured". Go 1.24+ reports compiler output as
+  `build-output` events, which `internal/gotest` handles beside the older package-level output.
 - **P0 (autopilot CTO review, 2026-11-08): check output fed to the agent leaves the boundary.** The
   deterministic checks mount the real workspace read-only at `/repo` (`internal/workflow/execute.go`,
   `ContainerSandbox`), so a test can print files withheld from the agent, such as `.env`, possibly
