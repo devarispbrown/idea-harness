@@ -31,6 +31,12 @@ below where they conflict.
 - **P2 (CTO): when E4.4 is built, define a Go-only executor override in the eval hook**, since
   config must keep rejecting `eval-scripted`.
 - **Order:** #2 (narrowed) → E4.1–E4.3 → F3.1 + F3.3.
+- **P0 (autopilot CTO review, 2026-11-08): check output fed to the agent leaves the boundary.** The
+  deterministic checks mount the real workspace read-only at `/repo` (`internal/workflow/execute.go`,
+  `ContainerSandbox`), so a test can print files withheld from the agent, such as `.env`, possibly
+  encoded past the output sweep. F3.1 must take its excerpt only from checks run with no `/repo`
+  mount, and a credential found in that output escalates as `secret_sweep` instead of being
+  redacted and passed on. #2 (suppression findings) is merged at `7c92143`.
 
 ## 0. What the code does today (verified)
 

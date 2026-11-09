@@ -20,7 +20,7 @@ conflict.
 | [notifications-and-cli-events.md](notifications-and-cli-events.md) | #8 push gaps, #11 CLI events | Approve with changes (N2, N1, N5 only) |
 | [dev-tooling.md](dev-tooling.md) | #10 local CI, #12 bundle budget, #13 docs screenshots | #10 revised; #12 chore; #13 deferred |
 | [change-set-preview.md](change-set-preview.md) | #6 preview, #7 screenshot evidence, #9 local-ci in verify | Rework; deferred. #6 and #7 superseded by autopilot staging |
-| [autopilot-mode.md](autopilot-mode.md) | agent self-check, automatic review loop, release gate, staging deploy, spend caps (maintainer decision, 2026-11-08) | Proposed; high impact, review pending |
+| [autopilot-mode.md](autopilot-mode.md) | agent self-check, automatic review loop, release gate, staging deploy, spend caps (maintainer decision, 2026-11-08) | Proposed; high impact; reviewed, v1 narrowed |
 
 ## Decisions
 
@@ -46,21 +46,20 @@ conflict.
 
 ## Build order
 
-| # | Work | Plan | Effort |
-|---|---|---|---|
-| 1 | README caveat: spending caps do not count Hermes/OMP agent spend | agent-cost-accuracy (review) | XS |
-| 2 | `make ci`, pre-push hook, `ci.yml` on tags only, ciguard and docs | dev-tooling #10 | S–M |
-| 3 | #2 suppression findings, narrowed to four blocking classes, flagged lines next to approve (merged at `7c92143`) | honest-change-sets | M |
-| 4 | 5a go/no-go: one real ACP smoke run that records whether usage arrives | agent-cost-accuracy | S |
-| 5 | 5a: count reported spend, manifests on every terminal path, token-only stays unmeasured | agent-cost-accuracy | M |
-| A0–A2 | Autopilot spikes, `run_checks` for ACP, release candidate (after steps 3 and 4; A1 also needs step 8's extractor) | autopilot-mode | S + M + L |
-| A3–A5 | Autopilot loop and caps (after 5 and 8), staging deploy, token work (caching after 10) | autopilot-mode | L + M + S–M |
-| 6 | N2, N1, N5 notification gaps | notifications-and-cli-events | M + S + S |
-| 7 | Check whether `ui-ux-optimization-plan.md` P1.3 (agent status) and P1.4 (CLI/UI parity) are unfinished; schedule them ahead of 8–11 if so | ui-ux-optimization-plan | S to check |
-| 8 | F3.1 + F3.3: verified check results in the next run's brief, no baseline run | honest-change-sets | S–M |
-| 9 | E4.1–E4.3 behaviour-eval rubric, plus one manual real-model run | honest-change-sets | M |
-| 10 | #1 cache-aware pricing, rates verified against provider sources | agent-cost-accuracy | M |
-| 11 | #12 web bundle budget | dev-tooling | S |
+| # | Work | Plan | Effort | Status |
+|---|---|---|---|---|
+| 1 | README caveat: spending caps do not count Hermes/OMP agent spend | agent-cost-accuracy (review) | XS | done (`02a28e9`) |
+| 2 | `make ci`, pre-push hook, `ci.yml` on tags only, ciguard and docs | dev-tooling #10 | S–M | done (`08974ce`) |
+| 3 | #2 suppression findings, four blocking classes, flagged lines next to approve | honest-change-sets | M | done (`7c92143`) |
+| 6 | N2, N1, N5 notification gaps | notifications-and-cli-events | M + S + S | done (`b60b794`, `046d395`, `d9726c7`) |
+| 7 | Check UI/UX P1.3 and P1.4: P1.3 done; P1.4 missing only `env set` in the UI (needs a secrets decision) | ui-ux-optimization-plan | S | done (`4537226`) |
+| 11 | #12 web bundle budget | dev-tooling | S | done (`4aa12a3`) |
+| 4 | 5a go/no-go: one real ACP smoke run that records whether usage arrives (needs maintainer approval: paid call) | agent-cost-accuracy | S | next |
+| 5 | 5a: count reported spend, manifests on every terminal path, token-only stays unmeasured | agent-cost-accuracy | M | after 4 |
+| 8 | F3.1 + F3.3: verified check results in the next run's brief, run with no `/repo` mount (autopilot review P0) | honest-change-sets | S–M | ready |
+| AP | Autopilot v1: worktree release branch, automatic loop, allowlist triage, minute and round caps, notifications, review page | autopilot-mode (Review outcome) | 4–6 weeks | after 5 and 8 |
+| 9 | E4.1–E4.3 behaviour-eval rubric, plus one manual real-model run | honest-change-sets | M | later |
+| 10 | #1 cache-aware pricing, rates verified against provider sources | agent-cost-accuracy | M | later |
 
 Deferred, with the trigger to revisit:
 
@@ -68,8 +67,10 @@ Deferred, with the trigger to revisit:
 - **E4.4 full scripted eval fixture:** after E4.1–E4.3 prove useful.
 - **#5 session-log spend (5b):** the step-4 go/no-go passes and 5a leaves a gap.
 - **N3 subscription retirement, C1 + C2 CLI events:** real demand appears.
-- **#6 preview and #7 screenshot evidence: superseded** by autopilot's staging deploy
-  (`autopilot-mode.md` §3.4), which deploys a release candidate to the user's own staging.
+- **#6 preview and #7 screenshot evidence: superseded** by autopilot's release review. Autopilot's
+  own staging deploy (A4) is deferred from its v1 too, after review.
+- **Autopilot A1 `run_checks`, A4 staging deploy, A5 token work:** see `autopilot-mode.md` Review
+  outcome for the conditions.
 - **Origin hardening:** ship with any future preview work, as before.
 - **#9 local-ci in verify, #13 docs screenshots:** no trigger; revisit only on request.
 

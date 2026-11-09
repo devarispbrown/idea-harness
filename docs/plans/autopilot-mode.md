@@ -10,11 +10,72 @@ product; the human should review individually testable releases, ideally on stag
 and model spend kept in check. This plan designs an opt-in **autopilot** mode in five parts and
 challenges the brief where the code disagrees.
 
-## Review outcome (pending)
+## Review outcome (2026-11-08)
 
-No independent review has run. When the CTO and CPO adversarial reviews land, their verdict and
-findings go here and override the body where they conflict, as in `honest-change-sets.md` and
-`change-set-preview.md`. Section 10 lists what the reviews must try to disprove.
+CTO and CPO adversarial reviews. **CTO verdict: rework. CPO verdict: approve with changes.** The
+direction stands (maintainer decision). The v1 scope below replaces Phases A1–A5 in §8 where they
+conflict; the body is kept for the deferred phases.
+
+### Revised v1 (target 4–6 weeks after its prerequisites)
+
+1. **The release candidate is the workspace.** Run the initiative with its workspace root set to a
+   harness-made git worktree on a branch such as `idea/rel-<n>`. Autopilot approves and applies each
+   change set there through the existing per-change-set flow, so `ApplyChangeSet`, byte-for-byte
+   revert and the product graph work unchanged. No `staged` status, no replay-on-approve, no new
+   tables (CPO P1; also avoids CTO P2 on the 54 `workspaceRoot` call sites and the up-only
+   migrations). "Applied" means applied to the branch; `idea why` and the UI say so. Release
+   approval is the user merging the branch or opening a PR.
+2. **Refuse a dirty workspace at start** (CTO P1): the worktree comes from `HEAD`, while seeding
+   uses `ls-files -co`, so uncommitted or untracked work would be missing. Ignored dependencies such
+   as `node_modules` are prepared by the existing `verify.setup.prepare` step, not assumed.
+3. **Automatic loop** (A3): implementer, checks, adversarial review, implementer, with structured
+   handoffs. Triage uses an **allowlist**: only listed finding codes are sent back to the agent;
+   everything else, including existing blocking `protected_path` and `review_open_blocking`,
+   escalates by default (CTO P2). Retry once automatically before escalating on: an apply conflict
+   on the release branch (rebuild), `review_unavailable` (backoff), `blast_radius` (one re-plan).
+   One escalated task does not stop independent tasks (CPO P2).
+4. **Check output sent to the agent is data leaving the boundary** (CTO P0). Any check whose output
+   reaches the agent runs with no `/repo` mount (today `execute.go:2431` mounts the real workspace
+   read-only, so a test can print withheld files such as `.env`). A credential found in that output
+   escalates as `secret_sweep`; it is not just redacted. **This also applies to F3.1** in
+   `honest-change-sets.md`, which feeds check output into the next run's brief.
+5. **Bounds.** Dollar caps count only measured spend; ACP token-only usage stays unmeasured until
+   cache-aware pricing lands (`agent-cost-accuracy.md` review). So every v1 run is also bounded by
+   rounds and agent minutes. The minute cap is sized by task count and confirmed once at
+   `idea autopilot start`, with an estimated cost per minute, instead of a config-only refusal (CPO
+   P1). One `max_rounds_per_release` default, `3 × tasks, at most 30`, in both §3.2 and the config
+   sketch. Overspend can reach one full round (agent turn plus review), not one call (CTO P2).
+6. **Notifications for a hands-off user** (CPO P1): events for ready for review, escalated, paused
+   (including a daemon restart, which must resume or notify, never stall silently), cap hit, and a
+   no-progress watchdog; added to the default push, email and Slack event lists. Per-change-set
+   `ready_for_review` pings are off under autopilot.
+7. **Review page** from `git diff base..branch` plus verify, grouped by requirement, with hotspots
+   (suppression findings, test-count delta, protected paths) ranked first and a cap on tasks per
+   release (CPO P2).
+8. **Metric** (CPO P2): human decisions per task, target `2 + escalations` per release (PRD and
+   release), plus release-review time from local timestamps. Not decisions per release, which
+   larger releases game.
+
+### Deferred from v1
+
+- **A1 `run_checks`** (CTO P0/P1): it gives an agent with egress a fast read of check output; the
+  fresh copy follows agent-controlled symlinks on the host (`makeFreshCopy`,
+  `internal/workflow/quality.go:415`); and host Unix sockets through Docker Desktop bind mounts are
+  unproven. Revisit with a no-`/repo` check sandbox, a copy made inside a container from a `:ro`
+  mount, and a tested transport (or a file mailbox in the agent home).
+- **A4 staging deploy** (CTO P1): source-mode deploys run agent-edited build hooks with
+  often org-scoped tokens, and artifact mode does not fit the `fly deploy` example. If revived:
+  artifact-only, or deploy only on a human click from the review page.
+- **A5 token work**, the `staged` status and replay, partial release approval.
+
+### Other corrections
+
+- README: "you hold every decision in between" and the Guardrails row change when autopilot ships;
+  autopilot on Hermes has no dollar cap and the README must say so (CPO P2).
+- §9's "down migration" does not exist (`internal/store/migrate.go` is up-only); v1 adds no tables,
+  and rollback is turning autopilot off and deleting the branch.
+- Effort: the original A1–A5 estimate of 7–9 weeks was optimistic (CTO: 10–12). The revised v1 is
+  4–6 weeks after 5a and F3.1.
 
 ## 0. Decision record
 
