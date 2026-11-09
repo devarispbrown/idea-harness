@@ -8,6 +8,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/executor"
 	"github.com/devarispbrown/idea-harness/internal/fsdiff"
+	"github.com/devarispbrown/idea-harness/internal/review"
 	"github.com/devarispbrown/idea-harness/internal/security"
 	"github.com/devarispbrown/idea-harness/internal/store"
 )
@@ -50,14 +51,146 @@ func authorizeExecutorWrite(kind string) error {
 
 // recordProducedContentFindings raises the findings about WHAT a change set
 // touches and contains that are not credential matches: a protected
-// (auto-executing) path, and personal data. Neither rejects the change set;
-// both block its approval until a human has looked (docs/security-model.md).
-// read returns a produced file's content, false when it is unavailable.
-func (e *Engine) recordProducedContentFindings(ctx context.Context, cs *domain.ChangeSet, files []domain.FileChange, read func(domain.FileChange) (string, bool)) error {
+// (auto-executing) path, personal data, and a suppressed or removed test.
+// None rejects the change set; each blocks its approval until a human has
+// looked (docs/security-model.md). read returns a produced file's content,
+// readBase its RAW pre-change content; either returns false when it is
+// unavailable.
+func (e *Engine) recordProducedContentFindings(ctx context.Context, cs *domain.ChangeSet, files []domain.FileChange, read, readBase func(domain.FileChange) (string, bool)) error {
 	if err := e.recordProtectedPathFinding(ctx, cs, files); err != nil {
 		return err
 	}
-	return e.recordPIIFindings(ctx, cs, files, read)
+	if err := e.recordPIIFindings(ctx, cs, files, read); err != nil {
+		return err
+	}
+	return e.recordSuppressionFindings(ctx, cs, files, read, readBase)
+}
+
+// maxSuppressionEvidenceLines caps the flagged lines one finding lists.
+const maxSuppressionEvidenceLines = 50
+
+// recordSuppressionFindings raises the `suppression` findings: a change set
+// that makes a check quiet instead of making it pass (review.DetectSuppression
+// has the marker list).
+//
+// Gating hits -- an added test skip or focus, a removed Go test, an edited
+// package.json build/test script -- make ONE high-severity finding with no
+// DenyCode, listing every hit, so twenty skips are one decision. Like
+// protected_path it never rejects (removing a test with the feature it
+// covers is legitimate) and a plain approve is refused; `--accept-findings`
+// or a disposition signs it off. Everything else -- type and lint
+// suppressions, JS/Python test removal, and files whose base or post-image
+// could not be read ("unknown", never "every marker added") -- goes in one
+// advisory finding: shown, never gating.
+//
+// The comparison is raw base against raw post-image; only the Evidence lines
+// are redacted.
+func (e *Engine) recordSuppressionFindings(ctx context.Context, cs *domain.ChangeSet, files []domain.FileChange, read, readBase func(domain.FileChange) (string, bool)) error {
+	in := make([]review.SuppressionFile, 0, len(files))
+	for _, fc := range files {
+		sf := review.SuppressionFile{Path: fc.Path, Deleted: fc.IsDelete(), HasBase: fc.BaseDigest != ""}
+		if sf.HasBase {
+			sf.Base, sf.BaseKnown = readBase(fc)
+		}
+		if !sf.Deleted {
+			sf.Post, sf.PostKnown = read(fc)
+		}
+		in = append(in, sf)
+	}
+	rep := review.DetectSuppression(in)
+	var gating, advisory []review.SuppressionHit
+	for _, h := range rep.Hits {
+		if h.Gating {
+			gating = append(gating, h)
+		} else {
+			advisory = append(advisory, h)
+		}
+	}
+	if len(gating) > 0 {
+		if err := e.db.CreateFinding(ctx, &domain.Finding{
+			InitiativeID: cs.InitiativeID,
+			TargetType:   "change_set",
+			TargetID:     cs.ID,
+			Severity:     domain.SeverityHigh,
+			Confidence:   domain.ConfidenceHigh,
+			Category:     "suppression",
+			Finding: fmt.Sprintf("This change set skips, focuses or removes tests, or edits the check command (%s): %d flagged line(s).",
+				suppressionKinds(gating), len(gating)),
+			Evidence: e.suppressionEvidence(gating),
+			Impact: "A build or test check that passes because a test was skipped, focused away or deleted, or because the " +
+				"check command changed, is not evidence the code works.",
+			Recommendation: fmt.Sprintf("Read the flagged lines. If the agent hid a failure, reject and run the task again "+
+				"with a note to fix the cause instead. If the change is intended (for example, the feature the test covered "+
+				"was removed), approve with `idea review %s approve --accept-findings` to sign this off -- intended removals only.", cs.HumanID),
+		}); err != nil {
+			return err
+		}
+	}
+	if len(advisory) == 0 && len(rep.Unknown) == 0 {
+		return nil
+	}
+	var summary []string
+	if len(advisory) > 0 {
+		summary = append(summary, fmt.Sprintf("adds type/lint suppressions or removes JS/Python tests (%s): %d flagged line(s)",
+			suppressionKinds(advisory), len(advisory)))
+	}
+	evidence := e.suppressionEvidence(advisory)
+	if len(rep.Unknown) > 0 {
+		summary = append(summary, fmt.Sprintf("%d file(s) could not be checked because their base or new content could not be read", len(rep.Unknown)))
+		unknown := "not checked (base or content unreadable): " + e.redact(strings.Join(rep.Unknown, ", "))
+		if evidence != "" {
+			evidence += "\n"
+		}
+		evidence += unknown
+	}
+	return e.db.CreateFinding(ctx, &domain.Finding{
+		InitiativeID:   cs.InitiativeID,
+		TargetType:     "change_set",
+		TargetID:       cs.ID,
+		Severity:       domain.SeverityMedium,
+		Confidence:     domain.ConfidenceMedium,
+		Category:       "suppression",
+		Advisory:       true,
+		Finding:        "This change set " + strings.Join(summary, "; ") + " (advisory).",
+		Evidence:       evidence,
+		Impact:         "shown for review; does not block approval",
+		Recommendation: "Check that each suppression is justified; none of these change what the harness's own build/test checks report on their own.",
+	})
+}
+
+// suppressionKinds names the distinct classes in hits, in first-seen order.
+func suppressionKinds(hits []review.SuppressionHit) string {
+	seen := map[review.SuppressionClass]bool{}
+	var out []string
+	for _, h := range hits {
+		if !seen[h.Class] {
+			seen[h.Class] = true
+			out = append(out, string(h.Class))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// suppressionEvidence renders one redacted `path:line: class (kind): text`
+// line per hit, capped at maxSuppressionEvidenceLines plus "and N more".
+func (e *Engine) suppressionEvidence(hits []review.SuppressionHit) string {
+	var lines []string
+	for i, h := range hits {
+		if i == maxSuppressionEvidenceLines {
+			lines = append(lines, fmt.Sprintf("and %d more", len(hits)-i))
+			break
+		}
+		loc := h.Path
+		if h.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", h.Path, h.Line)
+		}
+		text := strings.TrimSpace(h.Text)
+		if r := []rune(text); len(r) > 200 {
+			text = string(r[:200]) + "…"
+		}
+		lines = append(lines, fmt.Sprintf("%s: %s (%s): %s", loc, h.Class, h.Kind, text))
+	}
+	return security.Redact(e.redact(strings.Join(lines, "\n")))
 }
 
 // recordProtectedPathFinding raises one blocking `protected_path` finding when

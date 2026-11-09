@@ -1795,6 +1795,37 @@ func TestRunPlannerBriefTellsTheAgentNotToInstallAToolchain(t *testing.T) {
 	})
 }
 
+// TestRunPlannerBriefCarriesTheTestIntegrityRule: every implementer brief
+// tells the agent to fix a failing check's cause, not skip, delete or weaken
+// tests -- exactly once, with or without detected check commands.
+func TestRunPlannerBriefCarriesTheTestIntegrityRule(t *testing.T) {
+	for _, withGoMod := range []bool{false, true} {
+		eng, db, iniID := newExecuteFixture(t)
+		if withGoMod {
+			if err := os.WriteFile(filepath.Join(eng.workspaceRoot, "go.mod"), []byte("module example.com/x\n\ngo 1.25\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx := context.Background()
+		task := &domain.Task{InitiativeID: iniID, Title: "t", Statement: "s", Priority: domain.PriorityMust}
+		if err := db.CreateTask(ctx, task, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		brief, err := eng.runPlanner(ctx, iniID, *task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(brief, testIntegrityBriefNote()); n != 1 {
+			t.Errorf("go.mod=%v: the test-integrity rule appears %d times, want exactly once: %q", withGoMod, n, brief)
+		}
+		for _, want := range []string{"fix the cause", "Do not skip, delete, focus, or weaken tests or checks"} {
+			if !strings.Contains(brief, want) {
+				t.Errorf("go.mod=%v: brief is missing %q", withGoMod, want)
+			}
+		}
+	}
+}
+
 // TestBlastRadiusMessageNamesCountLimitAndNextSteps pins review C's exact
 // refusal wording -- the one requirement the plan review called out by name:
 // "the refusal message is the product here". It must name the real count,

@@ -11,6 +11,7 @@ import {
   errMessage,
   executeRequestBody,
   findingCategoryLabel,
+  flaggedSuppressionLines,
   gitPrErrorMessage,
   hasNoFilesChanged,
   isOperationInFlight,
@@ -32,6 +33,29 @@ import {
   stoppedMessage,
   stripWorkflowPrefix,
 } from "./buildLogic";
+
+describe("flaggedSuppressionLines", () => {
+  const evidence = "p/a_test.go:6: test_skip (.Skip(): t.Skip(\"flaky\")\npackage.json:5: check_cmd_edited (scripts.test): x";
+  it("lists the open blocking suppression finding's lines", () => {
+    expect(flaggedSuppressionLines([{ category: "suppression", evidence }])).toEqual([
+      'p/a_test.go:6: test_skip (.Skip(): t.Skip("flaky")',
+      "package.json:5: check_cmd_edited (scripts.test): x",
+    ]);
+  });
+  it("ignores advisory, dispositioned and other findings", () => {
+    expect(
+      flaggedSuppressionLines([
+        { category: "suppression", evidence, advisory: true },
+        { category: "suppression", evidence, disposition: "accepted_risk" },
+        { category: "protected_path", evidence },
+        { category: "suppression" },
+      ]),
+    ).toEqual([]);
+  });
+  it("has a display label", () => {
+    expect(findingCategoryLabel("suppression")).toBe("hidden failure");
+  });
+});
 
 describe("isOperationInFlight", () => {
   it("is in flight while running or pending", () => {

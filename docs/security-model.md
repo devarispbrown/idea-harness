@@ -49,6 +49,59 @@ off explicitly — `idea review <CHG-n> approve --accept-findings` records
 dispositioned on its own. What it removes is the silent path: a workflow edit
 riding along in a change set about something else.
 
+### Suppression markers need an explicit sign-off
+
+A coding agent can make a failing check pass without fixing anything: skip the
+failing test, focus the run on the tests that pass, delete the test, or change
+the check command. At Execute, the harness compares each produced file with its
+**raw** base (read from the workspace and checked against its recorded digest,
+never through the redactor, so a masked span is not read as a changed line)
+and looks at the **added lines only** (`review.DetectSuppression`,
+`internal/review/suppression.go`). Markers are matched per language by file
+extension; files under `testdata/`, `vendor/` and `node_modules/` are not
+checked.
+
+| Class | Markers (added lines only) | Blocks approval |
+|---|---|---|
+| `test_skip` | Go `t.Skip(`/`Skipf(`/`SkipNow()` and `//go:build ignore` (or `// +build ignore`) in a `_test.go` file; JS/TS `it.skip`/`test.skip`/`describe.skip` (and `.skipIf`), `xit(`/`xtest(`/`xdescribe(`, `it.todo`; Python `@pytest.mark.skip`/`skipif`/`xfail`, `pytest.skip(`/`pytest.xfail(`, `@unittest.skip…`/`expectedFailure`, `.skipTest(`; Rust `#[ignore]` | yes |
+| `test_focus` | `it.only`/`test.only`/`describe.only`, `fit(`, `fdescribe(`, `ftest(` | yes |
+| `test_removed` | a test present in the base of a changed file and absent from every post-image in the change set: Go `func TestX`/`BenchmarkX`/`FuzzX` (methods too); JS/TS `it('…')`/`test('…')` titles; Python `def test_…`. A deleted test file whose contents cannot be read is reported as deleted | Go: yes. JS/TS and Python: advisory (best effort) |
+| `check_cmd_edited` | a changed `package.json` `scripts.build`, `scripts.test` or one of their `pre`/`post` hooks, compared as JSON values (reformatting is not an edit; a new `package.json` has nothing to edit) | yes |
+| `type_suppress` | `@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `# type: ignore`, `# pyright: ignore` | advisory |
+| `lint_suppress` | `//nolint`, `eslint-disable` (every form), `# noqa`, `# pylint: disable`, `@SuppressWarnings` | advisory |
+
+Blocking is decided by the marker class (and, for `test_removed`, the
+language), never by which build/test command the project runs. All blocking
+hits make **one** finding, `category: suppression`, severity `high`, no deny
+code, whose evidence lists each hit as `path:line: class (marker): line`
+(redacted, at most 50 lines, then "and N more"). It never rejects the change
+set — removing a test together with the feature it covers is legitimate — but
+a plain `approve` is refused with `review_open_blocking`, and
+`idea review <CHG-n> approve --accept-findings` (or a disposition of that
+finding) signs it off as `accepted_risk` under the human actor. A test moved
+from one file to another in the same change set, or a renamed test file, is
+not `test_removed`.
+
+Every advisory hit goes into one `suppression` finding of severity `medium`
+with `advisory: true`: shown, never gating. So do files that could not be
+checked because their base or produced content could not be read: those are
+listed as "not checked", never treated as new files whose every marker is
+added. Past the diff budget (`textdiff.MaxDiffCells`) a file is checked by
+counting markers in the base and the post-image, and the hit carries no line
+number.
+
+The false-positive policy: `type_suppress`, `lint_suppress` and JS/Python
+`test_removed` stay advisory until their false-positive rate is measured,
+because a frequent false positive teaches reviewers to click through the
+one-click sign-off. A marker inside a string literal or a comment still
+matches; that is accepted, and the finding can be signed off. Configuration
+outside `package.json` (jest/vitest/pytest config files, `.golangci.yml`, a
+`Makefile`) is not inspected. Residual risk: `--accept-findings` signs off
+every finding with no deny code at once, so a reviewer who uses it by habit
+signs this off unread, exactly as with `protected_path`. The implementer brief
+also tells the agent, up front, to fix the cause of a failing check and not
+to skip, delete, focus or weaken tests ([agents.md](agents.md)).
+
 Deliberately not on the list: `Makefile`, `package.json` (npm lifecycle
 scripts), `setup.py`, `build.gradle`, `Dockerfile` and other build definitions.
 They run code too, but only when someone builds, and a large share of ordinary
@@ -721,6 +774,10 @@ page had was an unscoped generalisation, not a typo.
   human must sign off (above). A file outside the list — a `Makefile`, an npm
   `postinstall` script — gets no such finding, and the defence there is the
   ordinary human review gate.
+- **The suppression check reads markers, not intent.** It catches the listed
+  markers on added lines and removed tests (above). A test weakened some other
+  way — an assertion deleted, a tolerance widened, a skip in a config file —
+  is left to the human review gate.
 - **Daemon logs are redacted twice, by pattern and by known value — not by
   anything smarter.** The daemon's `slog` handler is wrapped
   (`security.NewRedactingHandler`, installed in `daemon.NewRuntime`) so the

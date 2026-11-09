@@ -742,6 +742,11 @@ sandbox" split that this section exists to preserve. The primary mitigation stan
 implementation brief names the harness's own build/test commands and tells the agent not to install
 a toolchain. Revisit only if a real run shows the agent still installing one despite the brief.
 
+The same brief also tells the agent that when a build or test check fails it must fix the cause,
+and not skip, delete, focus or weaken tests or checks, or add lint/type-check suppressions to make
+one pass. That is the warning; the gate is the `suppression` finding the harness raises when a
+change set does it anyway ([security-model.md](security-model.md#suppression-markers-need-an-explicit-sign-off)).
+
 ## Security / trust tradeoff — read this before wiring an agent
 
 The coding-agent container is sandboxed for **filesystem and process** isolation. The argv below is a summary; [`security-model.md`](security-model.md) is the canonical table of every executor kind against what each one actually passes:
