@@ -1,4 +1,5 @@
 .PHONY: build test lint vet e2e web web-build embed-web web-deps-update check-embed docs docs-check api-check api-docs-dist clean api-docs api-docs-check docs-lint claims-check ledger-check enum-check version-check
+.PHONY: ci ci-fast ci-no-node ci-test ci-smoke ci-web-test
 
 BINARY := bin/idea
 MODULE := github.com/devarispbrown/idea-harness
@@ -83,7 +84,7 @@ ledger-check:
 
 # Two checks in one target. Without VERSION it runs the staleness half only --
 # info.version must not be older than the newest released CHANGELOG heading --
-# which is cheap enough for every push. With VERSION (the release job passes the
+# which is cheap enough for every `make ci`. With VERSION (the release job passes the
 # tag) it additionally requires an exact match.
 #
 # VERSION is already defined above from `git describe --exact-match`, which is
@@ -142,4 +143,55 @@ web:
 web-build: embed-web
 
 clean:
-	rm -rf bin/ .smoke/
+	rm -rf bin/ .smoke/ .ci/
+
+# ---------------------------------------------------------------------------
+# Local CI. GitHub Actions runs .github/workflows/ci.yml only on release tags
+# (and workflow_dispatch), so `make ci` is the everyday gate, run by the
+# pre-push hook in .githooks/ (install once: git config core.hooksPath .githooks).
+#
+# It runs what the tag workflow runs, natively, fastest first, stopping at the
+# first failure. internal/ciguard fails when a ci.yml step has no counterpart
+# in CI_GATES, so the two lists cannot drift. One make invocation, so
+# embed-web runs once even though build and e2e depend on it.
+#
+# Not run here, and printed by scripts/ci-preflight.sh every time: release,
+# agent-contract (a 5.4 GB image), the real-model agent tier, and the Intel
+# macOS leg. CI_ALLOW_NO_DOCKER=1 accepts a run without Docker (the sandbox
+# tests and ci-no-node then skip, by name); CI_ALLOW_TOOL_DRIFT=1 accepts a
+# Go, Node or pnpm version other than ci.yml's pins.
+CI_DOCS_GATES := docs-check api-check api-docs-check docs-lint claims-check ledger-check enum-check version-check
+CI_GATES := $(CI_DOCS_GATES) embed-web check-embed vet build ci-test ci-smoke ci-web-test e2e ci-no-node
+
+ci:
+	@bash scripts/ci-preflight.sh
+	@$(MAKE) --no-print-directory $(CI_GATES)
+	@bash scripts/ci-preflight.sh --summary
+
+# For quick iterations: the docs/contract gates, vet and the Go suite. Not the
+# gate -- no web build, no smoke, no browser suite, no ci-no-node.
+ci-fast:
+	@$(MAKE) --no-print-directory $(CI_DOCS_GATES) vet test
+
+# ci.yml's compile-no-node job: build, vet and test with no Node on PATH, then
+# serve the UI from the installed binary, in the job's own golang image.
+ci-no-node:
+	@bash scripts/ci-no-node.sh
+
+# `go test` through scripts/ci-test-summary.py, as the macOS job runs it: go
+# test prints nothing for a skipped test, and without Docker the sandbox tests
+# skip. The summary names every one.
+ci-test:
+	@mkdir -p .ci
+	@status=0; go test -json ./... > .ci/gotest.json || status=$$?; \
+		python3 scripts/ci-test-summary.py .ci/gotest.json $$status
+
+# smoke.sh defaults its Go caches into the repository; point them at this
+# machine's own, or every run re-downloads the module graph.
+ci-smoke:
+	GOPATH="$$(go env GOPATH)" GOCACHE="$$(go env GOCACHE)" GOMODCACHE="$$(go env GOMODCACHE)" bash scripts/smoke.sh
+
+# ci.yml's web job runs `pnpm build` and `pnpm test`; embed-web above already
+# ran the install and the build on this tree.
+ci-web-test:
+	cd web && pnpm test

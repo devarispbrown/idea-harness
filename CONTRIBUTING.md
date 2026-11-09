@@ -32,15 +32,45 @@ make embed-web # rebuild web/dist and copy into internal/web/dist
 Go toolchain requires a workspace-local module cache in the sandboxed environment; the scripts
 honor `GOPATH`/`GOCACHE`/`GOMODCACHE` relative to the repo (the Makefile does not set them).
 
-**CI gates on ten more targets than those four**, and following the list above alone produces a
-red PR. Run them before pushing:
+## CI runs on your machine
+
+GitHub Actions does **not** run on pushes or pull requests. `.github/workflows/ci.yml` runs only on
+a `v*` tag (and on a manual `workflow_dispatch`), where it runs every job before `release`
+publishes. Everyday CI is `make ci`, and a pre-push hook runs it. Install the hook once per clone:
 
 ```bash
-make check-embed docs-check api-check api-docs-check docs-lint
+git config core.hooksPath .githooks
+```
+
+```bash
+make ci        # the gate: everything the tag workflow runs that this machine can
+make ci-fast   # docs/contract gates + vet + go test, for quick iterations; not the gate
+```
+
+`make ci` prints the toolchain it found, then runs the gates fastest first and stops at the first
+failure. It needs Go, Node, pnpm, python3 and a running Docker. It fails when your Go minor, Node
+major or pnpm major differs from what `ci.yml` pins (`CI_ALLOW_TOOL_DRIFT=1` runs anyway, at your
+own risk). Without Docker, the container-backed Go tests skip, and `make ci` names each one and
+fails at `ci-no-node` unless `CI_ALLOW_NO_DOCKER=1`. It warns when the hook is not installed.
+
+What it does not run, and says so every time: `release`, `agent-contract` (a 5.4 GB image), the
+real-model `agent` tier, and the Intel macOS leg. Those run on the tag. Nothing checks `main`
+between releases except this gate, so `git push --no-verify` (which skips the hook) is for
+emergencies, and the tag run is where a skipped check surfaces. The hook also refuses a push with
+uncommitted changes to tracked files, or of a ref other than the checked-out commit, because
+`make ci` tests the working tree.
+
+`make ci` is these, in order. Each runs on its own too:
+
+```bash
+make docs-check api-check api-docs-check docs-lint
 make claims-check ledger-check enum-check version-check
-bash scripts/smoke.sh                                  # end-to-end; ~1 minute
-(cd web && pnpm install --frozen-lockfile && pnpm build && pnpm test)
+make embed-web check-embed build                       # rebuilds web/dist; check-embed fails on a stale commit
+make vet ci-test                                       # ci-test: go test -json, every skipped test named
+make ci-smoke                                          # scripts/smoke.sh, end-to-end; ~1 minute
+make ci-web-test                                       # the web unit tests (pnpm test)
 make e2e                                               # browser suite + axe; ~1 minute
+make ci-no-node                                        # compile-no-node: build/vet/test in golang:1.25, no Node
 ```
 
 `make e2e` needs Playwright's Chromium once (`cd web && pnpm exec playwright install chromium`).
@@ -48,10 +78,10 @@ It starts its own demo daemon on port 19590 with an isolated state dir under `we
 every provider key unset, so it never touches your own daemon or the network beyond localhost.
 `web/src/components.test.tsx` holds the jsdom component tests; they run with `pnpm test`.
 
-The `web` line matters and is easy to miss: CI's `web` job runs `pnpm build` and `pnpm test`, and
-**no Makefile target reaches them** — `make web` starts a dev server and `web-build` is
-`embed-web`. A list that stopped at the make targets would still let you push a red PR, which is
-the defect this section exists to fix.
+The tag workflow's `web` job runs `pnpm build` and `pnpm test`; locally `embed-web` does the build
+and `ci-web-test` the tests (`make web` starts a dev server, and `web-build` is `embed-web`).
+`internal/ciguard` fails when a `ci.yml` step has no counterpart in `make ci`, so a guard added to
+the tag workflow cannot be missing from the everyday gate.
 
 Each guard exists because a specific defect shipped past the ones before it; the comments in
 `.github/workflows/ci.yml` say which. Releasing is `RELEASING.md`.

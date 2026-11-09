@@ -1,9 +1,20 @@
 name: ci
 
+# Release tags and manual runs only. Everyday CI is local: `make ci`, run by
+# the pre-push hook in .githooks/ (CONTRIBUTING.md). A tag is therefore the
+# first cloud run a commit gets, and it runs every job below but the opt-in
+# agent tier -- including the Intel macOS leg no local machine reproduces --
+# before `release` publishes.
+# internal/ciguard fails when a step here has no counterpart in `make ci`.
+#
+# Rollback: restore the unfiltered `push:` and `pull_request:` triggers.
 on:
   push:
-  pull_request:
-  workflow_dispatch: # manual trigger (used for the opt-in agent tier)
+    tags: ["v*"]
+  # A dry run of the tag workflow before tagging (`gh workflow run ci.yml
+  # --ref main`), and the trigger for the opt-in agent tier. It never
+  # publishes: `release` also requires a push event.
+  workflow_dispatch:
 
 # Least privilege by default. Every job here is read-only except `release`,
 # which declares `contents: write` for itself in order to create the GitHub
@@ -57,22 +68,10 @@ jobs:
 
       # The gate this job exists for (BROKEN_CANONICAL_INSTALL): the binary a
       # clean checkout produces must actually run and serve the UI route, not
-      # merely compile.
+      # merely compile. A script rather than inline, because `make ci-no-node`
+      # runs the same check in this same image and the two must not drift.
       - name: Installed binary serves the UI
-        run: |
-          go install ./cmd/idea
-          IDEA_HARNESS_STATE="$(mktemp -d)"
-          export IDEA_HARNESS_STATE
-          export IDEA_HARNESS_ADDR=127.0.0.1:18787
-          "$(go env GOPATH)/bin/idea" daemon >"$IDEA_HARNESS_STATE/daemon.log" 2>&1 &
-          for _ in $(seq 1 50); do
-            curl -fsS -o /dev/null "http://$IDEA_HARNESS_ADDR/" && break
-            sleep 0.2
-          done
-          code=$(curl -s -o /tmp/index.html -w '%{http_code}' "http://$IDEA_HARNESS_ADDR/")
-          test "$code" = "200" || { echo "GET / returned $code"; cat "$IDEA_HARNESS_STATE/daemon.log"; exit 1; }
-          grep -q 'id="root"' /tmp/index.html || { echo "served page has no app root"; exit 1; }
-          grep -q 'name="idea-token"' /tmp/index.html || { echo "token was not injected"; exit 1; }
+        run: bash scripts/ci-serves-ui.sh
 
       # Cheap: the generator is a `go run` against packages this job has already
       # compiled, and it needs no daemon, no network and no Node.
@@ -362,8 +361,8 @@ jobs:
   # tag on `go vet` and `go test` on one OS -- none of the eight guards, no
   # smoke, no macOS, no web tests -- and the report's own suggested fix ("two
   # lines: needs: [...]") would not have worked for exactly that reason. The
-  # jobs above already ran on every tag push, since `on: push:` is unfiltered;
-  # they simply did not gate. Now they do.
+  # jobs above already ran on every tag push, since `on: push:` was unfiltered
+  # then; they simply did not gate. Now they do, and a tag push is what runs them.
   #
   # Copying the guard steps into a separate release workflow was the alternative
   # and was rejected: a ninth guard added above would not reach the copy, and
@@ -387,10 +386,10 @@ jobs:
       # Scoped to this job only: the agent tier must never be able to mint one.
       id-token: write
       attestations: write # store the build-provenance attestation
-    # No cancel-in-progress, deliberately. Nothing races today, but this
-    # workflow now runs on every push, which makes a workflow-level
-    # `concurrency: { cancel-in-progress: true }` a tempting future addition --
-    # and it would cancel a running release. Do not add one.
+    # No cancel-in-progress, deliberately. Nothing races today, but a tag push
+    # and a workflow_dispatch dry run of the same ref can overlap, which makes a
+    # workflow-level `concurrency: { cancel-in-progress: true }` a tempting
+    # future addition -- and it would cancel a running release. Do not add one.
     concurrency:
       group: release-${{ github.ref }}
     steps:
@@ -478,11 +477,13 @@ jobs:
   # run. This one runs the REAL executor against the pinned image with a
   # refused endpoint and asserts Hermes accepted the query.
   #
-  # Push-only rather than every PR because the image is 5.4 GB. It gates the
-  # release, so a tag cannot ship an agent path that does not start.
+  # It gates the release, so a tag cannot ship an agent path that does not
+  # start. It used to be push-only, to keep the 5.4 GB pull off every pull
+  # request; this workflow no longer runs on pull requests or branch pushes, so
+  # it runs on every trigger -- including the workflow_dispatch dry run before a
+  # tag, which would otherwise skip the one job `make ci` cannot reproduce.
   agent-contract:
     name: Agent contract (pinned Hermes image, no key)
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
