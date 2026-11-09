@@ -37,6 +37,12 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **`GET …/tasks` returns `env_vars`** on each task (the declared environment variables), and the
   tasks table gained an `env_vars` column (migration 53).
 
+### Fixed
+
+- **"Raise the cap" now lands on a visible cap control.** Build's collapsed "Setup & details" row
+  hid the budget card, so following the link from a cap-stopped initiative showed no way to raise
+  the cap. The row now opens itself while the initiative is stopped at its spending cap.
+
 ## [0.7.2] - 2026-10-20
 
 ### Changed
