@@ -63,10 +63,10 @@ checked.
 
 | Class | Markers (added lines only) | Blocks approval |
 |---|---|---|
-| `test_skip` | Go `t.Skip(`/`Skipf(`/`SkipNow()` and `//go:build ignore` (or `// +build ignore`) in a `_test.go` file; JS/TS `it.skip`/`test.skip`/`describe.skip` (and `.skipIf`), `xit(`/`xtest(`/`xdescribe(`, `it.todo`; Python `@pytest.mark.skip`/`skipif`/`xfail`, `pytest.skip(`/`pytest.xfail(`, `@unittest.skip…`/`expectedFailure`, `.skipTest(`; Rust `#[ignore]` | yes |
-| `test_focus` | `it.only`/`test.only`/`describe.only`, `fit(`, `fdescribe(`, `ftest(` | yes |
-| `test_removed` | a test present in the base of a changed file and absent from every post-image in the change set: Go `func TestX`/`BenchmarkX`/`FuzzX` (methods too); JS/TS `it('…')`/`test('…')` titles; Python `def test_…`. A deleted test file whose contents cannot be read is reported as deleted | Go: yes. JS/TS and Python: advisory (best effort) |
-| `check_cmd_edited` | a changed `package.json` `scripts.build`, `scripts.test` or one of their `pre`/`post` hooks, compared as JSON values (reformatting is not an edit; a new `package.json` has nothing to edit) | yes |
+| `test_skip` | Go `t.Skip(`/`Skipf(`/`SkipNow()` in a `_test.go` file or any `.go` file that imports `"testing"` (a shared helper), and **any** added or changed `//go:build` / `// +build` line in a `_test.go` file; JS/TS, in test files only (`*.test.*`, `*.spec.*`, `__tests__/`, `e2e/`): `it.skip`/`test.skip`/`describe.skip`, `.skipIf`, `.runIf`, `it.todo`, the bracket forms (`it["skip"]`), `xit(`/`xtest(`/`xdescribe(`; Python `@pytest.mark.skip`/`skipif`/`xfail`, `pytest.skip(`/`pytest.xfail(`, `@unittest.skip…`/`expectedFailure`, `.skipTest(`; Rust `#[ignore]` | yes |
+| `test_focus` | in JS/TS test files only: `it.only`/`test.only`/`describe.only`, `it["only"]`, `fit(`, `fdescribe(`, `ftest(` | yes |
+| `test_removed` | a test present in the base of a changed file and absent from every post-image in the change set: Go `func TestX`/`BenchmarkX`/`FuzzX` (methods too), matched per package directory, and counted as absent when it lands only in a platform- or tag-constrained file it was not already in (`a_windows_test.go`, `_arm64`, a `//go:build` line); JS/TS `it('…')`/`test('…')` titles; Python `def test_…`. A deleted test file whose contents cannot be read is reported as deleted | Go: yes. JS/TS and Python: advisory (best effort) |
+| `check_cmd_edited` | a changed `package.json` script that `build` or `test` can run: the script itself, every script it reaches through `npm`/`pnpm`/`yarn` (`npm run x`, `npm test`, `pnpm x`, `yarn run x`), transitively in the base or the post-image (a cycle is followed once), and each reached script's `pre`/`post` hook. Compared as JSON values (reformatting is not an edit; a new `package.json` has nothing to edit) | yes |
 | `type_suppress` | `@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `# type: ignore`, `# pyright: ignore` | advisory |
 | `lint_suppress` | `//nolint`, `eslint-disable` (every form), `# noqa`, `# pylint: disable`, `@SuppressWarnings` | advisory |
 
@@ -79,14 +79,18 @@ set — removing a test together with the feature it covers is legitimate — bu
 a plain `approve` is refused with `review_open_blocking`, and
 `idea review <CHG-n> approve --accept-findings` (or a disposition of that
 finding) signs it off as `accepted_risk` under the human actor. A test moved
-from one file to another in the same change set, or a renamed test file, is
-not `test_removed`.
+from one file to another in the same package and change set, or a renamed
+test file, is not `test_removed`. Each flagged line is redacted whole before
+it is shortened to 200 characters.
 
 Every advisory hit goes into one `suppression` finding of severity `medium`
 with `advisory: true`: shown, never gating. So do files that could not be
 checked because their base or produced content could not be read: those are
 listed as "not checked", never treated as new files whose every marker is
-added. Past the diff budget (`textdiff.MaxDiffCells`) a file is checked by
+added. Their skip and focus markers are listed too, labelled "base
+unreadable; may predate this change", and stay advisory: without the base
+nothing tells a new skip from one that was already there, and blocking on all
+of them would block on every pre-existing skip. Past the diff budget (`textdiff.MaxDiffCells`) a file is checked by
 counting markers in the base and the post-image, and the hit carries no line
 number.
 
@@ -96,7 +100,8 @@ because a frequent false positive teaches reviewers to click through the
 one-click sign-off. A marker inside a string literal or a comment still
 matches; that is accepted, and the finding can be signed off. Configuration
 outside `package.json` (jest/vitest/pytest config files, `.golangci.yml`, a
-`Makefile`) is not inspected. Residual risk: `--accept-findings` signs off
+`Makefile`) is not inspected, and neither are scripts reached only through
+other runners (`npm-run-all`, `run-s`, `concurrently`, a shell script). Residual risk: `--accept-findings` signs off
 every finding with no deny code at once, so a reviewer who uses it by habit
 signs this off unread, exactly as with `protected_path`. The implementer brief
 also tells the agent, up front, to fix the cause of a failing check and not

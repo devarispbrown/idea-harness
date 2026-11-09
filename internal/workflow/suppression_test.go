@@ -138,6 +138,29 @@ func TestSuppressionAddedSkipComparesRawBase(t *testing.T) {
 	}
 }
 
+// TestSuppressionEvidenceRedactsBeforeTruncating (review P2): a credential
+// that crosses the 200-rune cut must be masked whole, not cut first and left
+// as an unmatched prefix.
+func TestSuppressionEvidenceRedactsBeforeTruncating(t *testing.T) {
+	eng, db, iniID := newExecuteFixture(t)
+	cs := executedChangeSet(t, eng, db, iniID)
+	secret := "ghp_" + strings.Repeat("Zq9Wx8Vy", 5)
+	skipLine := "\tt.Skip(\"" + strings.Repeat("x", 184) + " " + secret + "\")"
+	post := strings.Replace(parseTestBase, "\tif Parse", skipLine+"\n\tif Parse", 1)
+	postDir := t.TempDir()
+	fc := seedBase(t, eng, postDir, "p/parse_test.go", parseTestBase, post)
+	if err := eng.recordSuppressionFindings(context.Background(), &cs, []domain.FileChange{fc}, postReader(postDir), eng.testRawBase); err != nil {
+		t.Fatal(err)
+	}
+	got := findingsOfCategory(t, db, cs.ID, "suppression")
+	if len(got) != 1 {
+		t.Fatalf("want one finding, got %+v", got)
+	}
+	if strings.Contains(got[0].Evidence, "ghp_Z") || strings.Contains(got[0].Evidence, "Zq9W") {
+		t.Fatalf("a token crossing the truncation point leaked its prefix: %q", got[0].Evidence)
+	}
+}
+
 // TestSuppressionLintOnlyIsAdvisoryAndApprovable: a change set that only
 // adds //nolint and @ts-expect-error gets one medium advisory finding and a
 // plain approve passes.
@@ -186,8 +209,9 @@ func TestSuppressionBaseReadFailureIsUnknownNotBlocking(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := findingsOfCategory(t, db, cs.ID, "suppression")
-	if len(got) != 1 || !got[0].Advisory || !strings.Contains(got[0].Evidence, "not checked") || strings.Contains(got[0].Evidence, "test_skip") {
-		t.Fatalf("want one advisory 'not checked' finding and no test_skip, got %+v", got)
+	// The skip is listed, advisory and labelled as possibly pre-existing.
+	if len(got) != 1 || !got[0].Advisory || !strings.Contains(got[0].Evidence, "not checked") || !strings.Contains(got[0].Evidence, "may predate") {
+		t.Fatalf("want one advisory 'not checked' finding, got %+v", got)
 	}
 	if err := eng.ReviewChangeSet(ctx, iniID, cs.ID, "approved"); err != nil {
 		t.Fatalf("an unknown base must not block: %v", err)
