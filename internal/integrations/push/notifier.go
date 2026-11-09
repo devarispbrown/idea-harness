@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -58,6 +59,15 @@ type Notifier struct {
 	// OnGone is called when the push service says the subscription no
 	// longer exists; the caller deletes it.
 	OnGone func(ctx context.Context)
+	// Current, when set, is asked just before each send whether ev still
+	// describes the item as it is now. A row can wait out a backoff, or a
+	// daemon restart, while the initiative moves on; a push that says "needs
+	// you" about something that no longer does is a wasted trip to the
+	// screen. false skips the send and the row counts as delivered. An error
+	// sends anyway: a failed lookup must not lose a notification.
+	Current func(ctx context.Context, ev integrations.Event) (bool, error)
+	// Log receives the skip and lookup-failure lines. nil uses slog.Default.
+	Log *slog.Logger
 }
 
 // Name implements integrations.Subscriber.
@@ -135,6 +145,9 @@ func BuildPayload(ev integrations.Event, redact func(string) string) Payload {
 // (and deleted), a 429's Retry-After is honoured, a 4xx that retrying cannot
 // fix is permanent, anything else is retried with backoff.
 func (n *Notifier) Deliver(ctx context.Context, ev integrations.Event) error {
+	if n.superseded(ctx, ev) {
+		return nil
+	}
 	body, err := json.Marshal(BuildPayload(ev, n.Redact))
 	if err != nil {
 		return integrations.Permanent(err)
@@ -164,6 +177,30 @@ func (n *Notifier) Deliver(ctx context.Context, ev integrations.Event) error {
 		}
 	}
 	return err
+}
+
+// superseded reports whether Current says ev no longer holds. It fails open:
+// no predicate, or a predicate that errors, means "send".
+func (n *Notifier) superseded(ctx context.Context, ev integrations.Event) bool {
+	if n.Current == nil {
+		return false
+	}
+	log := n.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	ok, err := n.Current(ctx, ev)
+	if err != nil {
+		log.Warn("push: could not check whether a notification is still current; sending it",
+			"subscriber", n.Name(), "kind", ev.Kind, "initiative", ev.InitiativeID, "err", err)
+		return false
+	}
+	if !ok {
+		log.Info("push: skipped superseded notification",
+			"subscriber", n.Name(), "kind", ev.Kind, "initiative", ev.InitiativeID)
+		return true
+	}
+	return false
 }
 
 func (n *Notifier) record(ctx context.Context, err error) {

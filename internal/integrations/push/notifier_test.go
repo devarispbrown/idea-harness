@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -123,5 +124,54 @@ func TestDeliverErrorMapping(t *testing.T) {
 	}
 	if len(results) != 5 || results[0] != "" || results[1] == "" {
 		t.Fatalf("results recorded: %q", results)
+	}
+}
+
+// A superseded notification is not sent and counts as delivered; a current
+// one is sent; a lookup that fails sends anyway.
+func TestDeliverSkipsSupersededNotifications(t *testing.T) {
+	sends := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sends++
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	keys, _ := webpush.GenerateKeys()
+	var current bool
+	var lookupErr error
+	var results []string
+	n := &Notifier{
+		SubscriptionID: "s1", Subscription: testSub(t, srv.URL+"/x"),
+		Events:   map[integrations.Kind]bool{integrations.KindNeedsJudgment: true},
+		Sender:   &webpush.Sender{Keys: keys, Subject: "mailto:a@b.c", AllowInsecure: true},
+		OnResult: func(_ context.Context, e string) { results = append(results, e) },
+		Current: func(context.Context, integrations.Event) (bool, error) {
+			return current, lookupErr
+		},
+	}
+	ev := integrations.Event{Kind: integrations.KindNeedsJudgment, ProjectID: "p", InitiativeID: "i"}
+	ctx := context.Background()
+
+	cases := []struct {
+		name      string
+		current   bool
+		lookupErr error
+		wantSends int
+	}{
+		{"current", true, nil, 1},
+		{"superseded", false, nil, 1},
+		{"lookup error sends anyway", false, errors.New("database is locked"), 2},
+	}
+	for _, tc := range cases {
+		current, lookupErr = tc.current, tc.lookupErr
+		if err := n.Deliver(ctx, ev); err != nil {
+			t.Fatalf("%s: Deliver = %v, want nil (delivered)", tc.name, err)
+		}
+		if sends != tc.wantSends {
+			t.Fatalf("%s: %d sends, want %d", tc.name, sends, tc.wantSends)
+		}
+	}
+	if len(results) != 2 {
+		t.Fatalf("a skipped notification must not record a delivery attempt: %q", results)
 	}
 }
