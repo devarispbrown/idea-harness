@@ -990,7 +990,11 @@ true: the initiative still needs your judgment, the change set still awaits revi
 is still failed. One that has gone stale while it waited (a backoff, a daemon restart) is dropped,
 counted as delivered, and logged as `push: skipped superseded notification`; if that check itself
 fails, the notification is sent anyway. Outcome-drift notifications are always sent, since each
-drift is its own fact. It needs a secure context (HTTPS or `localhost`) and a browser that can reach
+drift is its own fact. While a device is offline, its push service holds notifications for up to
+24 hours; each one carries a Web Push `Topic` (a hash of the item it is about, never the id
+itself), so a newer notification about the same initiative or change set replaces an undelivered
+older one instead of queueing behind it. Drift notifications carry no topic. It needs a secure
+context (HTTPS or `localhost`) and a browser that can reach
 its push service (Google's, Mozilla's or Apple's); a plain-HTTP Tailscale IP is neither. The
 daemon's VAPID key is generated on first use in `<state root>/push/vapid.json`; deleting it orphans
 every subscription.

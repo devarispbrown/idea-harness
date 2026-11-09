@@ -12,6 +12,8 @@ package push
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,15 +150,18 @@ func (n *Notifier) Deliver(ctx context.Context, ev integrations.Event) error {
 	if n.superseded(ctx, ev) {
 		return nil
 	}
-	body, err := json.Marshal(BuildPayload(ev, n.Redact))
+	payload := BuildPayload(ev, n.Redact)
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return integrations.Permanent(err)
 	}
-	urgency := "high"
+	msg := webpush.Message{Payload: body, Urgency: "high", Topic: Topic(payload.Tag)}
 	if ev.Kind == integrations.KindOutcomeDrifted {
-		urgency = "normal"
+		// Each drift is its own fact: no topic, so a newer one never
+		// replaces an undelivered older one.
+		msg.Urgency, msg.Topic = "normal", ""
 	}
-	err = n.Sender.Send(ctx, n.Subscription, webpush.Message{Payload: body, Urgency: urgency})
+	err = n.Sender.Send(ctx, n.Subscription, msg)
 	n.record(ctx, err)
 	if err == nil {
 		return nil
@@ -177,6 +182,22 @@ func (n *Notifier) Deliver(ctx context.Context, ev integrations.Event) error {
 		}
 	}
 	return err
+}
+
+// Topic derives the Web Push Topic header (RFC 8030 section 5.4) from a
+// notification tag, so the push service replaces an undelivered older
+// message about the same item with the newer one -- a phone that was offline
+// gets one notification per item, not the whole backlog. The header must be
+// at most 32 characters of the URL- and filename-safe base64 alphabet; a tag
+// is neither bounded nor in that alphabet, so the topic is the first 24 bytes
+// of the tag's SHA-256, base64url without padding: always exactly 32
+// characters. An empty tag has no topic.
+func Topic(tag string) string {
+	if tag == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(tag))
+	return base64.RawURLEncoding.EncodeToString(sum[:24])
 }
 
 // superseded reports whether Current says ev no longer holds. It fails open:
