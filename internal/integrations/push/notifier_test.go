@@ -5,8 +5,10 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -123,5 +125,124 @@ func TestDeliverErrorMapping(t *testing.T) {
 	}
 	if len(results) != 5 || results[0] != "" || results[1] == "" {
 		t.Fatalf("results recorded: %q", results)
+	}
+}
+
+// The topic is always a valid RFC 8030 Topic -- at most 32 characters of the
+// URL-safe base64 alphabet -- whatever the tag holds, and stable per tag.
+func TestTopic(t *testing.T) {
+	valid := regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	tags := []string{
+		"initiative.needs_judgment:01JABCDEF",
+		"change_set.ready_for_review:7f9c2ba4-e88f-11ee-9f2e-0242ac120002",
+		"verify.failed:i1",
+		"x",
+		strings.Repeat("é/+= ", 200),
+		"initiative.needs_judgment:",
+	}
+	seen := map[string]string{}
+	for _, tag := range tags {
+		got := Topic(tag)
+		if !valid.MatchString(got) {
+			t.Errorf("Topic(%q) = %q: not 1-32 base64url characters", tag, got)
+		}
+		if got != Topic(tag) {
+			t.Errorf("Topic(%q) is not stable", tag)
+		}
+		if prev, dup := seen[got]; dup {
+			t.Errorf("Topic(%q) collides with Topic(%q)", tag, prev)
+		}
+		seen[got] = tag
+	}
+	if Topic("") != "" {
+		t.Error("an empty tag must have no topic")
+	}
+}
+
+// Deliver sends the Topic header: the same for two events about one item,
+// different across items, and absent for outcome drift.
+func TestDeliverSetsTopic(t *testing.T) {
+	var topics []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		topics = append(topics, r.Header.Get("Topic"))
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	keys, _ := webpush.GenerateKeys()
+	n := &Notifier{
+		SubscriptionID: "s1", Subscription: testSub(t, srv.URL+"/x"),
+		Sender: &webpush.Sender{Keys: keys, Subject: "mailto:a@b.c", AllowInsecure: true},
+	}
+	ctx := context.Background()
+	for _, ev := range []integrations.Event{
+		{Kind: integrations.KindNeedsJudgment, ProjectID: "p", InitiativeID: "i1", Reason: "prd_review"},
+		{Kind: integrations.KindNeedsJudgment, ProjectID: "p", InitiativeID: "i1", Reason: "plan_review"},
+		{Kind: integrations.KindNeedsJudgment, ProjectID: "p", InitiativeID: "i2"},
+		{Kind: integrations.KindOutcomeDrifted, ProjectID: "p", InitiativeID: "i1", MetricCode: "MET-1", Status: "off_track"},
+	} {
+		if err := n.Deliver(ctx, ev); err != nil {
+			t.Fatalf("%s %s: %v", ev.Kind, ev.InitiativeID, err)
+		}
+	}
+	if len(topics) != 4 {
+		t.Fatalf("%d sends, want 4", len(topics))
+	}
+	if topics[0] == "" || topics[0] != topics[1] {
+		t.Errorf("same initiative, topics %q and %q: want equal and set", topics[0], topics[1])
+	}
+	if topics[2] == "" || topics[2] == topics[0] {
+		t.Errorf("different initiatives share topic %q", topics[2])
+	}
+	if topics[3] != "" {
+		t.Errorf("outcome drift sent topic %q, want none", topics[3])
+	}
+}
+
+// A superseded notification is not sent and counts as delivered; a current
+// one is sent; a lookup that fails sends anyway.
+func TestDeliverSkipsSupersededNotifications(t *testing.T) {
+	sends := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sends++
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	keys, _ := webpush.GenerateKeys()
+	var current bool
+	var lookupErr error
+	var results []string
+	n := &Notifier{
+		SubscriptionID: "s1", Subscription: testSub(t, srv.URL+"/x"),
+		Events:   map[integrations.Kind]bool{integrations.KindNeedsJudgment: true},
+		Sender:   &webpush.Sender{Keys: keys, Subject: "mailto:a@b.c", AllowInsecure: true},
+		OnResult: func(_ context.Context, e string) { results = append(results, e) },
+		Current: func(context.Context, integrations.Event) (bool, error) {
+			return current, lookupErr
+		},
+	}
+	ev := integrations.Event{Kind: integrations.KindNeedsJudgment, ProjectID: "p", InitiativeID: "i"}
+	ctx := context.Background()
+
+	cases := []struct {
+		name      string
+		current   bool
+		lookupErr error
+		wantSends int
+	}{
+		{"current", true, nil, 1},
+		{"superseded", false, nil, 1},
+		{"lookup error sends anyway", false, errors.New("database is locked"), 2},
+	}
+	for _, tc := range cases {
+		current, lookupErr = tc.current, tc.lookupErr
+		if err := n.Deliver(ctx, ev); err != nil {
+			t.Fatalf("%s: Deliver = %v, want nil (delivered)", tc.name, err)
+		}
+		if sends != tc.wantSends {
+			t.Fatalf("%s: %d sends, want %d", tc.name, sends, tc.wantSends)
+		}
+	}
+	if len(results) != 2 {
+		t.Fatalf("a skipped notification must not record a delivery attempt: %q", results)
 	}
 }

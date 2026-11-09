@@ -64,12 +64,17 @@ import LoginPage from "./LoginPage";
 import ProjectSwitcher from "./ProjectSwitcher";
 import { pickProject, rememberProject, rememberedProject } from "./projectSwitch";
 import { daemonDownAfterPoll, daemonLostMessage } from "./daemonStatus";
+import { FRESHNESS_CHECK_MS, freshAt, updatesDelayed, updatesDelayedText } from "./freshness";
 import { verifiedRequirementCount } from "./verify";
 import type { StaleItemRef } from "./staleItems";
 import type { CostsView } from "./cost";
 import type { TimelineEntry } from "./timeline";
 import { setLastVisit } from "./lastVisit";
 import { useProjectChanges } from "./useEventStream";
+
+// The shell's own lists, refetched on every refresh: the data on screen is as
+// fresh as the older of the two (freshness.ts).
+const FRESH_REQUIRED = ["initiatives", "attention"];
 
 interface Project {
   id: string;
@@ -198,6 +203,16 @@ export default function App() {
       daemonDownAfterPoll(Object.values(outcomesRef.current).map((networkError) => ({ networkError }))),
     );
   }, []);
+  // Freshness (freshness.ts): when the shell's own lists were last fetched
+  // successfully. The daemon-lost banner only covers "no response at all";
+  // this is what tells the person that the page is old when the daemon is
+  // answering with errors, or the tab has just woken from sleep.
+  const successesRef = useRef<Record<string, number>>({});
+  const [lastFreshAt, setLastFreshAt] = useState<number | null>(null);
+  const markFresh = useCallback((key: string) => {
+    successesRef.current = { ...successesRef.current, [key]: Date.now() };
+    setLastFreshAt(freshAt(successesRef.current, FRESH_REQUIRED));
+  }, []);
   const forgetOutcome = useCallback((key: string) => {
     const { [key]: _gone, ...rest } = outcomesRef.current;
     outcomesRef.current = rest;
@@ -234,20 +249,22 @@ export default function App() {
       setInitiatives(list);
       setInitiativesLoaded(true);
       reportOutcome("initiatives", false);
+      markFresh("initiatives");
     } catch (e) {
       reportOutcome("initiatives", e instanceof NetworkError);
     }
-  }, [reportOutcome]);
+  }, [reportOutcome, markFresh]);
 
   const loadAttention = useCallback(async (pid: string) => {
     try {
       const res = await get<{ items: InitiativeRollup[] }>(`/projects/${pid}/attention`);
       setAttention(res.items ?? []);
       reportOutcome("attention", false);
+      markFresh("attention");
     } catch (e) {
       reportOutcome("attention", e instanceof NetworkError);
     }
-  }, [reportOutcome]);
+  }, [reportOutcome, markFresh]);
 
   const loadInitiativeData = useCallback(async (pid: string, iniId: string) => {
     const settled = await Promise.allSettled([
@@ -446,6 +463,26 @@ export default function App() {
     return () => clearInterval(id);
   }, [projectId, refresh, projectStreamLive]);
 
+  // The Updates delayed check: every 15 s, and at once when the tab comes
+  // back into view, so a laptop that wakes from sleep shows the notice until
+  // its first refresh succeeds rather than up to 15 s later.
+  const [freshNow, setFreshNow] = useState(() => Date.now());
+  const [tabVisible, setTabVisible] = useState(() => typeof document === "undefined" || !document.hidden);
+  useEffect(() => {
+    const tick = () => setFreshNow(Date.now());
+    const id = setInterval(tick, FRESHNESS_CHECK_MS);
+    const onVisibility = () => {
+      setTabVisible(!document.hidden);
+      tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  const delayed = updatesDelayed({ daemonDown, visible: tabVisible, lastFreshAt, now: freshNow });
+
   const phaseSource: PhaseSource = {
     status: currentInitiative?.status ?? "",
     judgmentReason: currentInitiative?.judgment_reason,
@@ -621,6 +658,14 @@ export default function App() {
         <div className="daemon-down-banner" role="alert">
           {daemonLostMessage(window.location.host)} Nothing will update until it's back — run{" "}
           <code>idea daemon</code> to restart it.
+        </div>
+      )}
+      {delayed && lastFreshAt !== null && (
+        <div className="updates-delayed-banner" role="status">
+          {updatesDelayedText(lastFreshAt)}{" "}
+          <button className="ghost" onClick={refresh}>
+            Refresh
+          </button>
         </div>
       )}
       {demo && (

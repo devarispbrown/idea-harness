@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
+	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/integrations"
 	"github.com/devarispbrown/idea-harness/internal/integrations/push"
 	"github.com/devarispbrown/idea-harness/internal/store"
@@ -109,6 +110,8 @@ func (r *Runtime) pushNotifiers(projectID string, pr *projectRuntime, list []sto
 			Events:         events,
 			Sender:         sender,
 			Redact:         pr.redactor.RedactString,
+			Current:        pushCurrent(db),
+			Log:            r.log,
 			OnResult: func(ctx context.Context, errText string) {
 				_ = db.RecordPushResult(ctx, subID, errText)
 			},
@@ -121,6 +124,62 @@ func (r *Runtime) pushNotifiers(projectID string, pr *projectRuntime, list []sto
 		})
 	}
 	return out
+}
+
+// pushCurrent is the push notifier's "is this still true?" check, asked just
+// before a send (internal/integrations/push Notifier.Current). Each kind is
+// current while the item is still in the state the notification announces:
+//
+//   - initiative.needs_judgment: the initiative is still needs_human_judgment;
+//   - change_set.ready_for_review: the change set still awaits review;
+//   - verify.failed: the requirement is still failed;
+//   - outcome.drifted: always, since each drift is its own fact.
+//
+// An item that no longer exists is not current. Any other lookup error is
+// returned, and the notifier sends anyway. Push only: Slack threads need every
+// message, in order, so the dispatcher itself does not filter.
+func pushCurrent(db *store.DB) func(context.Context, integrations.Event) (bool, error) {
+	return func(ctx context.Context, ev integrations.Event) (bool, error) {
+		switch ev.Kind {
+		case integrations.KindNeedsJudgment:
+			if ev.InitiativeID == "" {
+				return true, nil
+			}
+			ini, err := db.GetInitiative(ctx, ev.InitiativeID)
+			if err != nil {
+				return goneOrErr(err)
+			}
+			return ini.Status == domain.InitiativeNeedsHumanJudgment, nil
+		case integrations.KindChangeSetReady:
+			if ev.ChangeSetID == "" {
+				return true, nil
+			}
+			cs, err := db.GetChangeSet(ctx, ev.ChangeSetID)
+			if err != nil {
+				return goneOrErr(err)
+			}
+			return cs.Status == domain.ChangeSetReviewRequired, nil
+		case integrations.KindVerifyFailed:
+			if ev.InitiativeID == "" || ev.RequirementCode == "" {
+				return true, nil
+			}
+			req, err := db.GetRequirementByRef(ctx, ev.InitiativeID, ev.RequirementCode)
+			if err != nil {
+				return goneOrErr(err)
+			}
+			return req.Status == domain.RequirementFailed, nil
+		}
+		return true, nil
+	}
+}
+
+// goneOrErr maps a lookup failure: a missing row means the notification is
+// superseded; anything else is an error, which the notifier sends through.
+func goneOrErr(err error) (bool, error) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return true, err
 }
 
 func (r *Runtime) removePushSubscription(projectID, subID string) {
