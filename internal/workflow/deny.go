@@ -184,13 +184,21 @@ func (e *Engine) suppressionEvidence(hits []review.SuppressionHit) string {
 		if h.Line > 0 {
 			loc = fmt.Sprintf("%s:%d", h.Path, h.Line)
 		}
-		text := strings.TrimSpace(h.Text)
+		// Redact the whole line BEFORE truncating it: a cut through a
+		// credential would leave a prefix the pattern no longer matches.
+		text := e.redactEvidence(strings.TrimSpace(h.Text))
 		if r := []rune(text); len(r) > 200 {
 			text = string(r[:200]) + "…"
 		}
-		lines = append(lines, fmt.Sprintf("%s: %s (%s): %s", loc, h.Class, h.Kind, text))
+		lines = append(lines, fmt.Sprintf("%s: %s (%s): %s", e.redactEvidence(loc), h.Class, e.redactEvidence(h.Kind), text))
 	}
-	return security.Redact(e.redact(strings.Join(lines, "\n")))
+	return strings.Join(lines, "\n")
+}
+
+// redactEvidence masks credentials with the engine's redactor (known
+// values included) and the pattern catalog.
+func (e *Engine) redactEvidence(s string) string {
+	return security.Redact(e.redact(s))
 }
 
 // recordProtectedPathFinding raises one blocking `protected_path` finding when

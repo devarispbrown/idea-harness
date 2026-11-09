@@ -117,15 +117,23 @@ func langOf(p string) lang {
 }
 
 // isTestFile is the per-language test-source rule: Go _test.go; JS/TS
-// *.test.* / *.spec.* or under __tests__/; Python test_*.py or *_test.py.
+// *.test.* / *.spec.* or under __tests__/ or e2e/; Python test_*.py or
+// *_test.py.
 func isTestFile(p string) bool {
 	base := path.Base(p)
 	switch langOf(p) {
 	case langGo:
 		return strings.HasSuffix(base, "_test.go")
 	case langJS:
-		return strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
-			strings.HasPrefix(p, "__tests__/") || strings.Contains(p, "/__tests__/")
+		if strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") {
+			return true
+		}
+		for _, seg := range strings.Split(path.Dir(p), "/") {
+			if seg == "__tests__" || seg == "e2e" {
+				return true
+			}
+		}
+		return false
 	case langPy:
 		return strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py")
 	}
@@ -144,44 +152,110 @@ func excludedPath(p string) bool {
 	return false
 }
 
+// markerScope restricts where a marker is looked for.
+type markerScope int
+
+const (
+	// anyFile: every file of the marker's language.
+	anyFile markerScope = iota
+	// testFileOnly: only isTestFile paths. Go's build constraints matter only
+	// on a _test.go file here, and a JS `.only`/`fit(` outside a test file is
+	// far more likely an ordinary identifier than a focused test.
+	testFileOnly
+	// goTestingCode: a _test.go file, or any Go file that imports "testing"
+	// (a shared test helper can skip every caller's test). Go's `.Skip(` is
+	// also an io reader method, so plain non-test code is left out.
+	goTestingCode
+)
+
 type marker struct {
 	class SuppressionClass
 	// re's first capture group is the Kind.
-	re *regexp.Regexp
-	// testFileOnly restricts a marker too generic for non-test code (Go's
-	// `.Skip(` is also a reader method).
-	testFileOnly bool
+	re    *regexp.Regexp
+	scope markerScope
 }
 
 var markers = map[lang][]marker{
 	langGo: {
-		{SuppressTestSkip, regexp.MustCompile(`(\.Skip(?:Now|f)?\()`), true},
-		{SuppressTestSkip, regexp.MustCompile(`^\s*(//\s*(?:go:build|\+build)\s+ignore)\b`), true},
-		{SuppressLintSuppress, regexp.MustCompile(`(//\s*nolint)\b`), false},
+		{SuppressTestSkip, regexp.MustCompile(`(\.Skip(?:Now|f)?\()`), goTestingCode},
+		// ANY build constraint added or changed on a test file: `ignore` is
+		// only one of the tags no build sets (`never`, `linux && !linux`, ...).
+		{SuppressTestSkip, regexp.MustCompile(`^\s*(//\s*(?:go:build|\+build)\s.*)$`), testFileOnly},
+		{SuppressLintSuppress, regexp.MustCompile(`(//\s*nolint)\b`), anyFile},
 	},
 	langJS: {
-		{SuppressTestSkip, regexp.MustCompile(`\b((?:it|test|describe|context|suite)(?:\.\w+)*?\.(?:skip|skipIf|todo))\b`), false},
-		{SuppressTestSkip, regexp.MustCompile(`(?:^|[^\w.$])((?:xit|xtest|xdescribe|xcontext)\s*\()`), false},
-		{SuppressTestFocus, regexp.MustCompile(`\b((?:it|test|describe|context|suite)(?:\.\w+)*?\.only)\b`), false},
-		{SuppressTestFocus, regexp.MustCompile(`(?:^|[^\w.$])((?:fit|fdescribe|ftest)\s*\()`), false},
-		{SuppressTypeSuppress, regexp.MustCompile(`(@ts-(?:ignore|nocheck|expect-error))\b`), false},
-		{SuppressLintSuppress, regexp.MustCompile(`(eslint-disable(?:-next-line|-line)?)`), false},
+		{SuppressTestSkip, regexp.MustCompile(`\b((?:it|test|describe|context|suite)(?:\.\w+)*?\.(?:skip|skipIf|runIf|todo))\b`), testFileOnly},
+		{SuppressTestSkip, regexp.MustCompile(`\b((?:it|test|describe|context|suite)\s*\[\s*['"\x60](?:skip|skipIf|runIf|todo)['"\x60]\s*\])`), testFileOnly},
+		{SuppressTestSkip, regexp.MustCompile(`(?:^|[^\w.$])((?:xit|xtest|xdescribe|xcontext)\s*\()`), testFileOnly},
+		{SuppressTestFocus, regexp.MustCompile(`\b((?:it|test|describe|context|suite)(?:\.\w+)*?\.only)\b`), testFileOnly},
+		{SuppressTestFocus, regexp.MustCompile(`\b((?:it|test|describe|context|suite)\s*\[\s*['"\x60]only['"\x60]\s*\])`), testFileOnly},
+		{SuppressTestFocus, regexp.MustCompile(`(?:^|[^\w.$])((?:fit|fdescribe|ftest)\s*\()`), testFileOnly},
+		{SuppressTypeSuppress, regexp.MustCompile(`(@ts-(?:ignore|nocheck|expect-error))\b`), anyFile},
+		{SuppressLintSuppress, regexp.MustCompile(`(eslint-disable(?:-next-line|-line)?)`), anyFile},
 	},
 	langPy: {
-		{SuppressTestSkip, regexp.MustCompile(`(@pytest\.mark\.(?:skip|skipif|xfail))\b`), false},
-		{SuppressTestSkip, regexp.MustCompile(`\b(pytest\.(?:skip|xfail)\s*\()`), false},
-		{SuppressTestSkip, regexp.MustCompile(`(@unittest\.(?:skip|skipIf|skipUnless|expectedFailure))\b`), false},
-		{SuppressTestSkip, regexp.MustCompile(`(\.skipTest\s*\()`), false},
-		{SuppressTypeSuppress, regexp.MustCompile(`(#\s*(?:type|pyright):\s*ignore)\b`), false},
-		{SuppressLintSuppress, regexp.MustCompile(`(#\s*noqa)\b`), false},
-		{SuppressLintSuppress, regexp.MustCompile(`(#\s*pylint:\s*disable)\b`), false},
+		{SuppressTestSkip, regexp.MustCompile(`(@pytest\.mark\.(?:skip|skipif|xfail))\b`), anyFile},
+		{SuppressTestSkip, regexp.MustCompile(`\b(pytest\.(?:skip|xfail)\s*\()`), anyFile},
+		{SuppressTestSkip, regexp.MustCompile(`(@unittest\.(?:skip|skipIf|skipUnless|expectedFailure))\b`), anyFile},
+		{SuppressTestSkip, regexp.MustCompile(`(\.skipTest\s*\()`), anyFile},
+		{SuppressTypeSuppress, regexp.MustCompile(`(#\s*(?:type|pyright):\s*ignore)\b`), anyFile},
+		{SuppressLintSuppress, regexp.MustCompile(`(#\s*noqa)\b`), anyFile},
+		{SuppressLintSuppress, regexp.MustCompile(`(#\s*pylint:\s*disable)\b`), anyFile},
 	},
 	langRust: {
-		{SuppressTestSkip, regexp.MustCompile(`(#\[ignore)\b`), false},
+		{SuppressTestSkip, regexp.MustCompile(`(#\[ignore)\b`), anyFile},
 	},
 	langJVM: {
-		{SuppressLintSuppress, regexp.MustCompile(`(@SuppressWarnings)\b`), false},
+		{SuppressLintSuppress, regexp.MustCompile(`(@SuppressWarnings)\b`), anyFile},
 	},
+}
+
+// importsTesting reports whether Go source imports the standard "testing"
+// package (single or grouped import, with or without a name).
+var importsTestingRe = regexp.MustCompile(`(?m)^\s*(?:import\s+)?(?:[\w.]+\s+)?"testing"\s*$`)
+
+// fileScope is what a file qualifies for: test file, and Go testing code.
+type fileScope struct{ test, goTesting bool }
+
+func scopeOf(p, post string) fileScope {
+	t := isTestFile(p)
+	return fileScope{test: t, goTesting: langOf(p) == langGo && (t || importsTestingRe.MatchString(post))}
+}
+
+func (s fileScope) allows(m marker) bool {
+	switch m.scope {
+	case testFileOnly:
+		return s.test
+	case goTestingCode:
+		return s.goTesting
+	}
+	return true
+}
+
+var goOS = map[string]bool{"aix": true, "android": true, "darwin": true, "dragonfly": true, "freebsd": true,
+	"hurd": true, "illumos": true, "ios": true, "js": true, "linux": true, "nacl": true, "netbsd": true,
+	"openbsd": true, "plan9": true, "solaris": true, "wasip1": true, "windows": true, "zos": true}
+
+var goArch = map[string]bool{"386": true, "amd64": true, "amd64p32": true, "arm": true, "armbe": true,
+	"arm64": true, "arm64be": true, "loong64": true, "mips": true, "mipsle": true, "mips64": true,
+	"mips64le": true, "mips64p32": true, "mips64p32le": true, "ppc": true, "ppc64": true, "ppc64le": true,
+	"riscv": true, "riscv64": true, "s390": true, "s390x": true, "sparc": true, "sparc64": true, "wasm": true}
+
+var goBuildLine = regexp.MustCompile(`(?m)^\s*//\s*(?:go:build|\+build)\s`)
+
+// goConstrained reports whether a Go file builds only on some platforms or
+// tags: a _GOOS/_GOARCH filename suffix (a_windows_test.go) or a build
+// constraint line. A test that moves into such a file no longer runs
+// everywhere the harness runs it.
+func goConstrained(p, content string) bool {
+	name := strings.TrimSuffix(strings.TrimSuffix(path.Base(p), ".go"), "_test")
+	parts := strings.Split(name, "_")
+	if n := len(parts); n >= 2 {
+		if goOS[parts[n-1]] || goArch[parts[n-1]] {
+			return true
+		}
+	}
+	return goBuildLine.MatchString(content)
 }
 
 // Test identifiers per language, in test files only. The first capture group
@@ -201,10 +275,6 @@ func classGating(c SuppressionClass, l lang) bool {
 	}
 	return false
 }
-
-// checkScripts are the package.json scripts a `<pm> test` / `<pm> run build`
-// runs: the script itself and its pre/post hooks.
-var checkScripts = []string{"build", "prebuild", "postbuild", "test", "pretest", "posttest"}
 
 // SuppressionFindings returns the suppression markers that a change from base
 // to post adds to one file, and, for a package.json, the check scripts it
@@ -233,14 +303,14 @@ func SuppressionFindings(p, base, post string, deleted bool) []SuppressionHit {
 	if len(ms) == 0 {
 		return hits
 	}
-	testFile := isTestFile(p)
+	scope := scopeOf(p, post)
 	added, ok := textdiff.AddedLines(base, post)
 	if !ok {
-		return append(hits, countFallback(p, base, post, l, ms, testFile)...)
+		return append(hits, countFallback(p, base, post, l, ms, scope)...)
 	}
 	for _, ln := range added {
 		for _, m := range ms {
-			if m.testFileOnly && !testFile {
+			if !scope.allows(m) {
 				continue
 			}
 			if sm := m.re.FindStringSubmatch(ln.Text); sm != nil {
@@ -254,7 +324,7 @@ func SuppressionFindings(p, base, post string, deleted bool) []SuppressionHit {
 	return hits
 }
 
-func countFallback(p, base, post string, l lang, ms []marker, testFile bool) []SuppressionHit {
+func countFallback(p, base, post string, l lang, ms []marker, scope fileScope) []SuppressionHit {
 	count := func(text string, re *regexp.Regexp) (int, string) {
 		n, first := 0, ""
 		for _, line := range strings.Split(text, "\n") {
@@ -269,7 +339,7 @@ func countFallback(p, base, post string, l lang, ms []marker, testFile bool) []S
 	}
 	var hits []SuppressionHit
 	for _, m := range ms {
-		if m.testFileOnly && !testFile {
+		if !scope.allows(m) {
 			continue
 		}
 		nb, _ := count(base, m.re)
@@ -282,6 +352,56 @@ func countFallback(p, base, post string, l lang, ms []marker, testFile bool) []S
 		}
 	}
 	return hits
+}
+
+// scriptRef finds the scripts one script runs through its package manager:
+// `npm run x`, `npm run-script x`, `pnpm run x`, `yarn run x`, and the
+// shorthands `npm test`, `pnpm x`, `yarn x`. A name that is not a script in
+// the file (`npm install`, `pnpm exec`) is simply not followed.
+var scriptRef = regexp.MustCompile(`\b(?:npm|pnpm|yarn)\s+(?:(?:run|run-script)\s+)?(?:--?[\w-]+\s+)*([\w][\w:.\-/]*)`)
+
+// reachedScripts is every script a check script can run, in either the base
+// or the post-image: the check scripts, each reached script's pre/post hook,
+// and every script reached through scriptRef, transitively (a visited set is
+// the cycle guard). Sorted, so evidence order is stable.
+func reachedScripts(maps ...map[string]any) []string {
+	seen := map[string]bool{}
+	var walk func(name string, withHooks bool)
+	walk = func(name string, withHooks bool) {
+		if seen[name] {
+			return
+		}
+		seen[name] = true
+		if withHooks { // a hook's own pre/post hooks are not run
+			walk("pre"+name, false)
+			walk("post"+name, false)
+		}
+		for _, m := range maps {
+			v, ok := m[name]
+			if !ok {
+				continue
+			}
+			for _, sm := range scriptRef.FindAllStringSubmatch(fmt.Sprint(v), -1) {
+				if _, isScript := m[sm[1]]; isScript {
+					walk(sm[1], true)
+				}
+			}
+		}
+	}
+	for _, root := range []string{"build", "test"} {
+		walk(root, true)
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		for _, m := range maps {
+			if _, ok := m[name]; ok {
+				out = append(out, name)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // checkScriptHits compares package.json's check scripts as JSON values, not
@@ -300,7 +420,7 @@ func checkScriptHits(p, base, post string, deleted bool) []SuppressionHit {
 		return nil
 	}
 	var hits []SuppressionHit
-	for _, key := range checkScripts {
+	for _, key := range reachedScripts(b.Scripts, a.Scripts) {
 		before, hadBefore := b.Scripts[key]
 		after, hasAfter := a.Scripts[key]
 		if hadBefore == hasAfter && fmt.Sprint(before) == fmt.Sprint(after) {
@@ -362,6 +482,30 @@ func testNames(p, content string) map[string]testName {
 	return out
 }
 
+// unknownBaseHits scans a whole post-image whose base could not be read for
+// the gating skip/focus markers, and returns them NON-gating, labelled as
+// possibly pre-existing. Blocking on them would block on every skip that was
+// already in the file; dropping them would hide one that is new.
+func unknownBaseHits(p, post string) []SuppressionHit {
+	l := langOf(p)
+	scope := scopeOf(p, post)
+	var hits []SuppressionHit
+	for i, line := range strings.Split(post, "\n") {
+		for _, m := range markers[l] {
+			if !classGating(m.class, l) || !scope.allows(m) {
+				continue
+			}
+			if sm := m.re.FindStringSubmatch(line); sm != nil {
+				hits = append(hits, SuppressionHit{
+					Path: p, Line: i + 1, Class: m.class, Kind: strings.TrimSpace(sm[1]),
+					Text: "(base unreadable; may predate this change) " + line,
+				})
+			}
+		}
+	}
+	return hits
+}
+
 // DetectSuppression runs SuppressionFindings over every file of a change set
 // and adds the cross-file check: a test present in the base of any file and
 // absent from every post-image is test_removed (so a test moved between
@@ -372,9 +516,18 @@ func testNames(p, content string) map[string]testName {
 // file was deleted is known from its path alone, and it is reported as such.
 func DetectSuppression(files []SuppressionFile) SuppressionReport {
 	var rep SuppressionReport
+	// Go tests are keyed by package directory (a test in another package is
+	// a different test); JS and Python titles by name alone (best effort).
 	type langName struct {
 		l    lang
+		dir  string
 		name string
+	}
+	key := func(l lang, p, name string) langName {
+		if l == langGo {
+			return langName{l, path.Dir(p), name}
+		}
+		return langName{l, "", name}
 	}
 	removedFrom := map[langName]testName{}
 	present := map[langName]bool{}
@@ -394,6 +547,12 @@ func DetectSuppression(files []SuppressionFile) SuppressionReport {
 					Text: "test file deleted; its contents could not be read to check whether its tests moved elsewhere",
 				})
 			}
+			// Without the base nothing says which lines are new, so the
+			// skips and focuses in the post-image are shown, advisory: they
+			// may all predate this change.
+			if !f.Deleted && f.PostKnown {
+				rep.Hits = append(rep.Hits, unknownBaseHits(f.Path, f.Post)...)
+			}
 			continue
 		}
 		if !f.Deleted && !f.PostKnown {
@@ -411,13 +570,21 @@ func DetectSuppression(files []SuppressionFile) SuppressionReport {
 		rep.Hits = append(rep.Hits, SuppressionFindings(f.Path, base, post, f.Deleted)...)
 		baseNames := testNames(f.Path, base)
 		for name, tn := range baseNames {
-			k := langName{l, name}
+			k := key(l, f.Path, name)
 			if _, seen := removedFrom[k]; !seen {
 				removedFrom[k] = tn
 			}
 		}
+		// A Go test that lands in a platform- or tag-constrained file
+		// (a_windows_test.go, a `//go:build` line) runs only on that build,
+		// so it counts as still present only if it was already in that same
+		// file's base.
+		constrained := l == langGo && !f.Deleted && goConstrained(f.Path, post)
 		for name := range testNames(f.Path, post) {
-			present[langName{l, name}] = true
+			if _, inOwnBase := baseNames[name]; constrained && !inOwnBase {
+				continue
+			}
+			present[key(l, f.Path, name)] = true
 		}
 		if f.Deleted && f.HasBase && isTestFile(f.Path) && len(baseNames) == 0 && l != langGo {
 			deletedTestFiles = append(deletedTestFiles, f)

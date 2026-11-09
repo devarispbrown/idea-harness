@@ -113,8 +113,10 @@ func TestSuppressionBaseReadFailureIsUnknown(t *testing.T) {
 	f := SuppressionFile{Path: "p/a_test.go", HasBase: true, BaseKnown: false, PostKnown: true,
 		Post: "package p\nfunc TestA(t *testing.T) {\n\tt.Skip(\"slow\")\n}\n"}
 	rep := DetectSuppression([]SuppressionFile{f})
-	if len(rep.Hits) != 0 {
-		t.Fatalf("an unreadable base must not report markers: %+v", rep.Hits)
+	// The skip is shown, but advisory and labelled: without the base, nothing
+	// says it is new.
+	if len(rep.Hits) != 1 || rep.Hits[0].Gating || !strings.Contains(rep.Hits[0].Text, "may predate") {
+		t.Fatalf("an unreadable base must not block on markers: %+v", rep.Hits)
 	}
 	if len(rep.Unknown) != 1 || rep.Unknown[0] != "p/a_test.go" {
 		t.Fatalf("want the file listed as unknown, got %+v", rep.Unknown)
@@ -219,6 +221,121 @@ func TestSuppressionCheckCmdEdited(t *testing.T) {
 	withHook := `{"name":"x","scripts":{"build":"tsc","test":"vitest run","pretest":"exit 0"}}`
 	if got := hitsOf(DetectSuppression([]SuppressionFile{modified("package.json", base, withHook)}), SuppressCheckCmdEdited); len(got) != 1 || got[0].Kind != "scripts.pretest" {
 		t.Fatalf("pretest hook: %+v", got)
+	}
+}
+
+func gatingOf(rep SuppressionReport, c SuppressionClass) []SuppressionHit {
+	var out []SuppressionHit
+	for _, h := range hitsOf(rep, c) {
+		if h.Gating {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// Review P1: any build constraint added to a test file skips its tests, not
+// only `ignore`.
+func TestSuppressionAnyBuildConstraintOnTestFile(t *testing.T) {
+	for _, c := range []string{"//go:build never", "// +build never", "//go:build linux && !linux"} {
+		rep := DetectSuppression([]SuppressionFile{modified("x/a_test.go", goTestBase, c+"\n\n"+goTestBase)})
+		if got := gatingOf(rep, SuppressTestSkip); len(got) != 1 || got[0].Line != 1 {
+			t.Errorf("%q: want one gating test_skip on line 1, got %+v", c, rep.Hits)
+		}
+	}
+	// A constraint on non-test code is not a test skip.
+	if rep := DetectSuppression([]SuppressionFile{modified("x/a.go", "package x\n", "//go:build linux\n\npackage x\n")}); len(rep.Hits) != 0 {
+		t.Errorf("constraint on non-test code: %+v", rep.Hits)
+	}
+}
+
+// Review P1: renaming a_test.go to a platform-suffixed file, or moving a
+// test into a constrained file, runs it only on that platform.
+func TestSuppressionMoveIntoConstrainedFileIsRemoved(t *testing.T) {
+	for _, dst := range []string{"x/a_windows_test.go", "x/a_arm64_test.go", "x/a_linux_amd64_test.go"} {
+		rep := DetectSuppression([]SuppressionFile{deleted("x/a_test.go", goTestBase), added(dst, goTestBase)})
+		if got := gatingOf(rep, SuppressTestRemoved); len(got) != 2 {
+			t.Errorf("%s: want TestParse and TestOther removed, got %+v", dst, rep.Hits)
+		}
+	}
+	// Moved into an existing file that has a //go:build line.
+	tagged := "//go:build integration\n\npackage p\n"
+	rep := DetectSuppression([]SuppressionFile{
+		deleted("x/a_test.go", goTestBase),
+		modified("x/b_test.go", tagged, tagged+"\nfunc TestParse(t *testing.T) {}\nfunc TestOther(t *testing.T) {}\n"),
+	})
+	if got := gatingOf(rep, SuppressTestRemoved); len(got) != 2 {
+		t.Errorf("moved into a tagged file: %+v", rep.Hits)
+	}
+	// A test already in a constrained file, edited, is not removed.
+	rep = DetectSuppression([]SuppressionFile{modified("x/a_windows_test.go", goTestBase, goTestBase+"\n// note\n")})
+	if len(rep.Hits) != 0 {
+		t.Errorf("pre-existing constrained file: %+v", rep.Hits)
+	}
+}
+
+// Review P3: Go test identity is per package directory.
+func TestSuppressionGoTestMovedAcrossPackagesIsRemoved(t *testing.T) {
+	rep := DetectSuppression([]SuppressionFile{deleted("p/a_test.go", goTestBase), added("q/a_test.go", goTestBase)})
+	if got := gatingOf(rep, SuppressTestRemoved); len(got) != 2 {
+		t.Fatalf("a test moved to another package is not the same test: %+v", rep.Hits)
+	}
+}
+
+// Review P1: scripts reached from build/test are checked, transitively,
+// with a cycle guard.
+func TestSuppressionNestedCheckScripts(t *testing.T) {
+	base := `{"scripts":{"test":"npm run test:unit","test:unit":"vitest run","lint":"eslint ."}}`
+	post := `{"scripts":{"test":"npm run test:unit","test:unit":"true","lint":"eslint ."}}`
+	got := gatingOf(DetectSuppression([]SuppressionFile{modified("package.json", base, post)}), SuppressCheckCmdEdited)
+	if len(got) != 1 || got[0].Kind != "scripts.test:unit" {
+		t.Fatalf("want test:unit flagged, got %+v", got)
+	}
+	// Deeper chains, pnpm/yarn forms and a cycle.
+	base = `{"scripts":{"build":"pnpm build:a","build:a":"yarn run build:b","build:b":"tsc && npm run build:a","x":"echo"}}`
+	post = `{"scripts":{"build":"pnpm build:a","build:a":"yarn run build:b","build:b":"echo skip && npm run build:a","x":"echo changed"}}`
+	got = gatingOf(DetectSuppression([]SuppressionFile{modified("package.json", base, post)}), SuppressCheckCmdEdited)
+	if len(got) != 1 || got[0].Kind != "scripts.build:b" {
+		t.Fatalf("want only build:b flagged (x is unreached), got %+v", got)
+	}
+	// A hook of a reached script.
+	base = `{"scripts":{"test":"npm run unit","unit":"jest"}}`
+	post = `{"scripts":{"test":"npm run unit","unit":"jest","preunit":"exit 0"}}`
+	got = gatingOf(DetectSuppression([]SuppressionFile{modified("package.json", base, post)}), SuppressCheckCmdEdited)
+	if len(got) != 1 || got[0].Kind != "scripts.preunit" {
+		t.Fatalf("want preunit flagged, got %+v", got)
+	}
+}
+
+// Review P2: a skip in a non-test Go helper that imports "testing" skips
+// every caller's test.
+func TestSuppressionSkipInGoTestingHelper(t *testing.T) {
+	helper := "package x\n\nimport \"testing\"\n\nfunc Gate(t testing.TB) {\n}\n"
+	post := "package x\n\nimport \"testing\"\n\nfunc Gate(t testing.TB) {\n\tt.Skip()\n}\n"
+	if got := gatingOf(DetectSuppression([]SuppressionFile{modified("x/helper.go", helper, post)}), SuppressTestSkip); len(got) != 1 {
+		t.Fatalf("want a gating test_skip in the helper, got %+v", got)
+	}
+	grouped := "package x\n\nimport (\n\t\"os\"\n\tstdtesting \"testing\"\n)\n\nfunc G(t stdtesting.TB) { t.SkipNow() }\n"
+	if got := gatingOf(DetectSuppression([]SuppressionFile{added("x/h2.go", grouped)}), SuppressTestSkip); len(got) != 1 {
+		t.Fatalf("grouped named import: %+v", got)
+	}
+	// Plain code without "testing": a reader's Skip is not a test skip.
+	if rep := DetectSuppression([]SuppressionFile{added("x/r.go", "package x\n\nimport \"bufio\"\n\nfunc f(r *bufio.Reader) { r.Skip(3) }\n")}); len(rep.Hits) != 0 {
+		t.Fatalf("reader Skip: %+v", rep.Hits)
+	}
+}
+
+// Review P3: more JS skip/focus forms, and none of them outside test files.
+func TestSuppressionJSForms(t *testing.T) {
+	for _, line := range []string{"it.skipIf(true)('x', () => {})", "describe.runIf(false)('x', () => {})", "it[\"skip\"]('x', () => {})", "test['only']('x', () => {})"} {
+		rep := DetectSuppression([]SuppressionFile{modified("web/e2e/a.ts", "", line+"\n")})
+		if len(gatingOf(rep, SuppressTestSkip))+len(gatingOf(rep, SuppressTestFocus)) != 1 {
+			t.Errorf("%q: want one gating hit, got %+v", line, rep.Hits)
+		}
+	}
+	nonTest := "const q = query.only(1)\nfit(box)\nit.skip = 1\ndescribe.only\n"
+	if rep := DetectSuppression([]SuppressionFile{added("src/db.ts", nonTest)}); len(rep.Hits) != 0 {
+		t.Fatalf("JS skip/focus markers outside test files must not flag: %+v", rep.Hits)
 	}
 }
 
