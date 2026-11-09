@@ -1,7 +1,9 @@
 # Adoption plan: ideas from made and local-ci
 
 Status: proposed. Index and build order for five plans written on 2026-11-03, revised on
-2026-11-08 after CTO and CPO adversarial reviews and a maintainer decision on CI.
+2026-11-08 after CTO and CPO adversarial reviews and a maintainer decision on CI. A sixth plan,
+`autopilot-mode.md`, follows the maintainer decision of 2026-11-08 to move approval from each
+change set to each release.
 
 Sources: [joeblau/made](https://github.com/joeblau/made) (snapshot `90fbe01`, no license file, so
 ideas only, no code) and [redwoodjs/local-ci](https://github.com/redwoodjs/local-ci) (snapshot
@@ -17,7 +19,8 @@ conflict.
 | [honest-change-sets.md](honest-change-sets.md) | #2 suppression findings, #3 retry feedback, #4 behaviour evals | Approve with changes (narrowed) |
 | [notifications-and-cli-events.md](notifications-and-cli-events.md) | #8 push gaps, #11 CLI events | Approve with changes (N2, N1, N5 only) |
 | [dev-tooling.md](dev-tooling.md) | #10 local CI, #12 bundle budget, #13 docs screenshots | #10 revised; #12 chore; #13 deferred |
-| [change-set-preview.md](change-set-preview.md) | #6 preview, #7 screenshot evidence, #9 local-ci in verify | Rework; deferred |
+| [change-set-preview.md](change-set-preview.md) | #6 preview, #7 screenshot evidence, #9 local-ci in verify | Rework; deferred. #6 and #7 superseded by autopilot staging |
+| [autopilot-mode.md](autopilot-mode.md) | agent self-check, automatic review loop, release gate, staging deploy, spend caps (maintainer decision, 2026-11-08) | Proposed; high impact, review pending |
 
 ## Decisions
 
@@ -47,9 +50,11 @@ conflict.
 |---|---|---|---|
 | 1 | README caveat: spending caps do not count Hermes/OMP agent spend | agent-cost-accuracy (review) | XS |
 | 2 | `make ci`, pre-push hook, `ci.yml` on tags only, ciguard and docs | dev-tooling #10 | S–M |
-| 3 | #2 suppression findings, narrowed to four blocking classes, flagged lines next to approve | honest-change-sets | M |
+| 3 | #2 suppression findings, narrowed to four blocking classes, flagged lines next to approve (merged at `7c92143`) | honest-change-sets | M |
 | 4 | 5a go/no-go: one real ACP smoke run that records whether usage arrives | agent-cost-accuracy | S |
 | 5 | 5a: count reported spend, manifests on every terminal path, token-only stays unmeasured | agent-cost-accuracy | M |
+| A0–A2 | Autopilot spikes, `run_checks` for ACP, release candidate (after steps 3 and 4; A1 also needs step 8's extractor) | autopilot-mode | S + M + L |
+| A3–A5 | Autopilot loop and caps (after 5 and 8), staging deploy, token work (caching after 10) | autopilot-mode | L + M + S–M |
 | 6 | N2, N1, N5 notification gaps | notifications-and-cli-events | M + S + S |
 | 7 | Check whether `ui-ux-optimization-plan.md` P1.3 (agent status) and P1.4 (CLI/UI parity) are unfinished; schedule them ahead of 8–11 if so | ui-ux-optimization-plan | S to check |
 | 8 | F3.1 + F3.3: verified check results in the next run's brief, no baseline run | honest-change-sets | S–M |
@@ -63,8 +68,9 @@ Deferred, with the trigger to revisit:
 - **E4.4 full scripted eval fixture:** after E4.1–E4.3 prove useful.
 - **#5 session-log spend (5b):** the step-4 go/no-go passes and 5a leaves a gap.
 - **N3 subscription retirement, C1 + C2 CLI events:** real demand appears.
-- **#6 preview, #7 screenshot evidence, and the Origin hardening:** the worktree-export alternative
-  proves insufficient. Fix the review's P2 findings in the design first.
+- **#6 preview and #7 screenshot evidence: superseded** by autopilot's staging deploy
+  (`autopilot-mode.md` §3.4), which deploys a release candidate to the user's own staging.
+- **Origin hardening:** ship with any future preview work, as before.
 - **#9 local-ci in verify, #13 docs screenshots:** no trigger; revisit only on request.
 
 Cut: N4 (`expirationTime`), C3 (`idea watch --json`).
