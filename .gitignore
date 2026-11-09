@@ -28,6 +28,8 @@ web/tsconfig.tsbuildinfo
 /idea.db
 /.smoke/
 /.smoke-*/
+# `make ci`'s go test -json output
+/.ci/
 
 # Editor/OS
 .DS_Store

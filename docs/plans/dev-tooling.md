@@ -1,6 +1,7 @@
 # Developer tooling plan: local CI, web bundle budget, docs screenshots
 
-Status: proposed; #10 revised 2026-11-08 after CTO/CPO review and a maintainer decision. Three
+Status: #10 implemented 2026-11-08 (`make ci`, `.githooks/pre-push`, tag-only `ci.yml`); #12
+implemented 2026-11-08 (`make web-size-check`, budgets re-measured at `02a28e9`); #13 proposed. #10 revised 2026-11-08 after CTO/CPO review and a maintainer decision. Three
 independent items. Each one ships on its own and can be dropped without affecting the others.
 Numbering (#10, #12, #13) follows the tooling backlog that produced this plan.
 

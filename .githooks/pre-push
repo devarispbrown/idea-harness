@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Pre-push hook: runs `make ci`, the everyday gate. GitHub Actions runs only on
+# release tags, so this is what stands between a red commit and `main`.
+#
+# Install once per clone:   git config core.hooksPath .githooks
+# Skip (rarely, and say why): git push --no-verify
+#
+# `make ci` tests the working tree, so the hook refuses a push it could not
+# vouch for: tracked files with uncommitted changes, or a pushed ref that is not
+# the commit checked out. Either would let the gate pass on something other
+# than what is being pushed. Untracked files are ignored, as the gates ignore them.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+head="$(git rev-parse HEAD)"
+
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  [[ "$local_sha" =~ ^0+$ ]] && continue # deleting a remote ref: nothing to test
+  commit="$(git rev-parse --verify --quiet "$local_sha^{commit}" || true)"
+  [ -n "$commit" ] || continue
+  if [ "$commit" != "$head" ]; then
+    echo "pre-push: refusing to push $local_ref ($commit): it is not the checked-out commit ($head)."
+    echo "make ci tests the working tree, so it cannot vouch for that ref. Check it out and push from there."
+    exit 1
+  fi
+done
+
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  echo "pre-push: refusing to push with uncommitted changes to tracked files."
+  echo "make ci tests the working tree, not the pushed commits. Commit them, or set them aside first."
+  git status --short --untracked-files=no
+  exit 1
+fi
+
+echo "pre-push: running make ci (skip with git push --no-verify)"
+exec make ci
