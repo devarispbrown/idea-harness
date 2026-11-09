@@ -54,7 +54,7 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `explain` | cli-only | CLI-only: gap — the Current Understanding (`GET …/understanding`) is not rendered anywhere in the UI yet | |
 | `export` | partial | `#/i/<id>/explore` — download an artifact as markdown | Explore lists artifacts for download; no kind picker like `export [kind]` |
 | `advance` | ui | `#/i/<id>/define` — Proceed to design & plan | |
-| `approve` | cli-only | CLI-only: gap — at `prd_review` the Define page offers only Revise PRD, not "accept the PRD as it stands" | |
+| `approve` | ui | `#/i/<id>/define` — Approve as-is at `prd_review`, offered only when nothing blocking is open | |
 | `revise` | ui | `#/i/<id>/define` — Revise PRD | |
 | `approve-plan` | ui | `#/i/<id>/plan` — Approve plan | |
 | `revise-plan` | ui | `#/i/<id>/plan` — Ask for a revision… with a note (`--note`) | reports "same plan: still vN" when nothing changed |
