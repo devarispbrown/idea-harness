@@ -42,6 +42,14 @@ func TestEventsSkipLinesThatAreNotEvents(t *testing.T) {
 	}
 }
 
+func TestPlainLinesAreTheTextBetweenTheEvents(t *testing.T) {
+	got := PlainLines("# pkg [pkg.test]\npkg/a.go:8:9: undefined: summ\n\n" +
+		`{"Action":"start","Package":"pkg"}` + "\n" + `{"Action":"fail","Package":"pkg"}` + "\n")
+	if len(got) != 2 || got[0] != "# pkg [pkg.test]" || got[1] != "pkg/a.go:8:9: undefined: summ" {
+		t.Fatalf("got %q", got)
+	}
+}
+
 func TestLooksLikeJSON(t *testing.T) {
 	for in, want := range map[string]bool{
 		stream: true,

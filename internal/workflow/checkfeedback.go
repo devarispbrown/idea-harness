@@ -189,12 +189,20 @@ func outputSweepTripped(category string, findings []domain.Finding) bool {
 // A check that could not run (no sandbox image, Docker unavailable: deny code
 // host_exec) failed for the harness's reasons, not the code's, and has no
 // output to show.
+//
+// Only a finding the harness wrote itself qualifies. The adversarial reviewer
+// may use any category and any text, evidence included, so a model could
+// otherwise forge a "tests — FAIL" finding and have the brief call it
+// "verified by the harness". A reviewer's finding always carries its review
+// run's id (review.ParseFindings); checkCommand's never does, and its text is
+// exactly "<description> — FAIL".
 func failedCheck(findings []domain.Finding, category string) (domain.Finding, bool) {
+	want := checkDescriptions[category] + " — FAIL"
 	for _, f := range findings {
 		if f.Category != category || f.Code == domain.DenyCodeHostExec {
 			continue
 		}
-		if strings.Contains(f.Finding, " — FAIL") {
+		if f.ReviewRunID == "" && f.Finding == want && f.Impact == "deterministic check failed" {
 			return f, true
 		}
 	}
@@ -379,11 +387,33 @@ func goTestExcerpt(output string) string {
 
 	var blocks []string
 	// 1. Packages that failed without a failing test.
+	// Packages that import the same broken package fail with the same compiler
+	// output; it is shown once.
+	seenBuild := map[string]bool{}
+	plainShown := false
 	for _, pkg := range failedPkgs {
 		if failedInPkg[pkg] {
 			continue
 		}
-		lines := append(append([]string(nil), buildLines[failedBuilds[pkg]]...), pkgLines[pkg]...)
+		fb := failedBuilds[pkg]
+		if fb != "" {
+			if seenBuild[fb] {
+				continue
+			}
+			seenBuild[fb] = true
+		}
+		build := buildLines[fb]
+		if len(build) == 0 && !plainShown {
+			// Go before 1.24 (or GODEBUG=gotestjsonbuildtext=1) prints the
+			// compiler's errors as plain text on stderr, which the check
+			// output carries between the JSON events. Without them the
+			// excerpt would be only "FAIL pkg [build failed]".
+			if plain := gotest.PlainLines(output); len(plain) > 0 {
+				blocks = append(blocks, joinCapped(plain, goTestMaxLines))
+				plainShown = true
+			}
+		}
+		lines := append(append([]string(nil), build...), pkgLines[pkg]...)
 		if len(lines) == 0 {
 			lines = []string{"FAIL\t" + pkg}
 		}

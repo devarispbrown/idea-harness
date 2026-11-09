@@ -38,7 +38,7 @@ below where they conflict.
   `idea verify` runs the same commands without it. Each check's evidence now records its mounts,
   and output from evidence without the no-mount record is withheld (change sets stored before).
   The verdict always reads "Baseline not measured". Go 1.24+ reports compiler output as
-  `build-output` events, which `internal/gotest` handles beside the older package-level output.
+  `build-output` events, which `internal/gotest` handles. Before Go 1.24 (or with `GODEBUG=gotestjsonbuildtext=1`) the compiler output is plain text on stderr, mixed into the stream, and the excerpt takes those non-JSON lines.
 - **P0 (autopilot CTO review, 2026-11-08): check output fed to the agent leaves the boundary.** The
   deterministic checks mount the real workspace read-only at `/repo` (`internal/workflow/execute.go`,
   `ContainerSandbox`), so a test can print files withheld from the agent, such as `.env`, possibly

@@ -958,7 +958,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	checksBlocked := false
 	if !sweepBlocked && !tooManyFiles {
 		e.setStage(ctx, initiativeID, "Running checks")
-		checks, blocked := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
+		checks, blocked, fullOutput := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
 		checksBlocked = blocked
 		for _, f := range checks {
 			f := f
@@ -975,10 +975,16 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			// false, kept for the same mutation-check reason as its other call
 			// sites.
 			checkOutputPath := "output of " + f.Category
-			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, f.Evidence), allowlist)
+			// The whole output, not the capped evidence (runDeterministicChecks);
+			// a check that stored nothing of its own (patch_applies) has none.
+			swept := f.Evidence
+			if full, ok := fullOutput[f.Category]; ok && full != "" {
+				swept = full
+			}
+			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, swept), allowlist)
 			rawBlocking, rawAdvisory := splitCredentialMatches(rawMatches)
 			rawCred := len(rawBlocking) > 0
-			rawSignals := risk.RiskSignals(ctx, "", f.Evidence)
+			rawSignals := risk.RiskSignals(ctx, "", swept)
 			if rawCred || hasBlockingRiskSignal(rawSignals) {
 				f.Code = sweepDenyCode(rawCred)
 				f.Severity = domain.SeverityHigh
@@ -2296,8 +2302,14 @@ func (e *Engine) withAgentOutput(ctx context.Context, exec executor.Executor, at
 // command is configured). Each produces a Finding; a fail is a blocking
 // (critical/high) finding that flips `blocked`. Commands are config-supplied,
 // never model/agent output.
-func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool) {
+//
+// The third result is each command check's complete output, by category, before
+// the evidence cap cut it. The credential sweep reads that, not the stored
+// evidence: a credential that straddles the cap would otherwise be cut into a
+// prefix no pattern matches and go unseen.
+func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool, map[string]string) {
 	out := make([]domain.Finding, 0, 3)
+	raw := map[string]string{}
 	blocked := false
 	appendFinding := func(f domain.Finding) {
 		out = append(out, f)
@@ -2313,9 +2325,20 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 	// (review #5, ICP re-run).
 	detectedBuild, detectedTest := detectCheckCommands(e.workspaceRoot)
 	appendFinding(e.checkPatchApplies(cs, files))
-	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", "build/type-check passes", e.cfg.BuildCmd, detectedBuild))
-	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", "tests pass", e.cfg.TestCmd, detectedTest))
-	return out, blocked
+	var fullBuild, fullTests string
+	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", checkDescriptions["build"], e.cfg.BuildCmd, detectedBuild, &fullBuild))
+	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", checkDescriptions["tests"], e.cfg.TestCmd, detectedTest, &fullTests))
+	raw["build"], raw["tests"] = fullBuild, fullTests
+	return out, blocked, raw
+}
+
+// checkDescriptions is the description checkCommand writes into each
+// command check's finding ("<description> — FAIL"). failedCheck matches on it
+// to tell the harness's own check findings from any other finding that merely
+// uses the same category.
+var checkDescriptions = map[string]string{
+	"build": "build/type-check passes",
+	"tests": "tests pass",
 }
 
 // checkPatchApplies verifies every collected file blob is retrievable and
@@ -2370,7 +2393,7 @@ func (e *Engine) checkPatchApplies(cs *domain.ChangeSet, files []domain.FileChan
 // from the other printed `set tests_cmd in harness.yaml`, and following that
 // advice literally makes `idea config validate` exit 1 with
 // `additional properties 'tests_cmd' not allowed`.
-func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand) domain.Finding {
+func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand, fullOutput *string) domain.Finding {
 	base := domain.Finding{
 		InitiativeID: cs.InitiativeID,
 		TargetType:   "change_set",
@@ -2470,6 +2493,9 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 		return base
 	}
 	out := stdout + stderr
+	if fullOutput != nil {
+		*fullOutput = out // before the evidence cap below cuts it: the sweep reads this
+	}
 	// cap is the byte cap applied to this check's stored evidence. "tests"
 	// gets a far larger cap than the general 2000 bytes (review C1 fix:
 	// "parse before truncating output" -- truncating a real suite's output
@@ -2544,9 +2570,21 @@ func truncateOutput(s string) string {
 }
 
 // truncateOutputN is truncateOutput with an explicit cap.
+//
+// A cut that lands inside a word backs up to the start of that word, when it is
+// within 128 bytes: the stored text then does not end in the first half of a
+// token, which the redactor could not recognize as a credential. (The sweep
+// does not depend on this: it reads the whole output, see runDeterministicChecks.)
 func truncateOutputN(s string, n int) string {
 	if len(s) > n {
-		return s[:n] + "…"
+		cut := n
+		for cut > 0 && n-cut < 128 && !isOutputSpace(s[cut-1]) && !isOutputSpace(s[cut]) {
+			cut--
+		}
+		if n-cut >= 128 || cut == 0 {
+			cut = n
+		}
+		return s[:cut] + "…"
 	}
 	return s
 }
@@ -4138,3 +4176,5 @@ func priorReviewNote(prior []domain.ChangeSet) string {
 	}
 	return "Changes requested on " + latest.HumanID + ": " + n
 }
+
+func isOutputSpace(b byte) bool { return b == ' ' || b == '\n' || b == '\t' || b == '\r' }

@@ -22,8 +22,9 @@ type Event struct {
 	Output  string `json:"Output"`
 	// ImportPath names the package a Go 1.24+ "build-output" or "build-fail"
 	// event belongs to, as "pkg [pkg.test]". Those events carry a build
-	// failure's compiler output; older toolchains put it in package-level
-	// "output" events instead.
+	// failure's compiler output. Older toolchains (and GODEBUG=
+	// gotestjsonbuildtext=1) print it as plain text on stderr instead, which
+	// is not an event at all: see PlainLines.
 	ImportPath string `json:"ImportPath"`
 	// FailedBuild, on a package-level "fail", names the ImportPath whose
 	// build failed.
@@ -80,6 +81,25 @@ func Events(output string) []Event {
 		if ev, ok := parseLine(line); ok {
 			out = append(out, ev)
 		}
+	}
+	return out
+}
+
+// PlainLines returns the lines of output that are not test2json events, in
+// order, without blank lines: what `go test -json` printed as text. That is
+// the compiler's output for a package that did not build on Go before 1.24,
+// and "go: downloading" progress. The check evidence's own header lines are
+// not part of the output it is given.
+func PlainLines(output string) []string {
+	var out []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if _, ok := parseLine(line); ok {
+			continue
+		}
+		out = append(out, strings.TrimRight(line, "\r"))
 	}
 	return out
 }

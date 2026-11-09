@@ -121,7 +121,10 @@ behind. Three rules keep that from becoming a way to move data out:
 
 - **The source is the swept, redacted finding.** The excerpt is cut from the check finding's stored
   Evidence. The raw output was swept for credentials first and redacted before it was stored
-  (`secret_sweep` above, "in the output of <check>"), and the brief redacts it once more. It never
+  (`secret_sweep` above, "in the output of <check>"; the sweep reads the complete output, not the
+  capped evidence, so a credential cut in half by the cap is still seen), and the brief redacts it
+  once more. Only findings the harness wrote for its own check count: a finding from the adversarial
+  reviewer is never reported as a verified check result, whatever category and text it claims. It never
   carries more than the finding stores, which for a build check is the first 2000 bytes.
 - **A check that ran with the project mounted contributes nothing.** The build and tests checks used
   to mount the real workspace read-only at `/repo` ("so checks can read the real project"), but they

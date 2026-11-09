@@ -592,3 +592,40 @@ func TestCheckFeedbackComesBeforeTheHumanNote(t *testing.T) {
 		t.Fatalf("check output leaked into the human note:\n%s", brief[j:])
 	}
 }
+
+// TestCredentialCutByTheEvidenceCapIsStillSwept: the build check keeps 2000
+// bytes of its output. A credential that straddles that cut must be seen by
+// the sweep (which reads the whole output) and must not leave its first half in
+// the stored evidence or the next brief.
+func TestCredentialCutByTheEvidenceCapIsStillSwept(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("A1b2C3d4", 5)
+	out := strings.Repeat("x", 1985) + " " + secret + "\nsrc/a.ts(1,1): error TS2304: Cannot find name 'y'.\n"
+	eng, db, iniID, _, rec := newCheckFeedbackFixture(t, func(cmd string) (string, int) {
+		if strings.HasPrefix(cmd, "tsc") {
+			return out, 1
+		}
+		return "", 0
+	})
+	eng.SetRedactor(security.NewRedactor())
+	cs1 := executeRejected(t, eng, iniID)
+	findings, err := db.ListFindingsByTarget(context.Background(), "change_set", cs1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var escalated bool
+	for _, f := range findings {
+		if f.Category == "build" {
+			escalated = f.Code == domain.DenyCodeSecretSweep
+			if strings.Contains(f.Evidence, "ghp_") {
+				t.Fatalf("the stored evidence kept the first half of the credential:\n%.80s", f.Evidence[len(f.Evidence)-80:])
+			}
+		}
+	}
+	if !escalated {
+		t.Fatal("the sweep did not see the credential the evidence cap cut in half")
+	}
+	executeRejected(t, eng, iniID)
+	if brief := rec.briefs[1]; strings.Contains(brief, "ghp_") || !strings.Contains(brief, "Output withheld: the credential sweep matched") {
+		t.Fatalf("the brief should withhold the build output:\n%s", brief)
+	}
+}
