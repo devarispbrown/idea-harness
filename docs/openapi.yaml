@@ -6253,8 +6253,11 @@ components:
         completion - and `verification` by recording evidence, not by touching the plan.
         `budget_exceeded` means the initiative reached its spending cap and the engine stopped
         before the next model or agent call; raising the cap (`PUT .../budget`) returns it to the
-        status it was stopped from.
-      enum: [prd_review, plan_dependencies, plan_review, verification, budget_exceeded]
+        status it was stopped from. The last three are autopilot's:
+        `fix_rounds_exhausted` (a task used its rounds, or a round made no progress),
+        `cap_hit` (the round or agent-minute cap) and `hard_stop` (a credential, `path_escape`,
+        `host_exec` or `blob_digest_mismatch`); the park record names the task and the cause.
+      enum: [prd_review, plan_dependencies, plan_review, verification, budget_exceeded, fix_rounds_exhausted, cap_hit, hard_stop]
 
     TrustLevel:
       type: string
