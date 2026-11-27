@@ -99,6 +99,10 @@ type Engine struct {
 	// The wrapper keeps the wrapped executor's Name, so the trust gate still
 	// judges the real kind. Nil outside tests.
 	testWrapExecutor func(executor.Executor) executor.Executor
+	// testSkipAutopilotGate, also tests only, leaves a clean change set at
+	// review_required under autopilot instead of approving and applying it, so
+	// a test can drive the approve and apply steps itself.
+	testSkipAutopilotGate bool
 
 	// mu serializes the state-mutating operations (execute/apply/revert) so two
 	// concurrent invocations cannot race on the same task or workspace.

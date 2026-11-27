@@ -1288,7 +1288,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// approved; the apply follows below, once the task and the run are
 	// recorded. With autopilot off this is skipped and nothing here changes.
 	autoApproved := false
-	if !rejected && e.snapshotConfig().cfg.Autopilot.Enabled {
+	if !rejected && !e.testSkipAutopilotGate && e.snapshotConfig().cfg.Autopilot.Enabled {
 		approved, err := e.autopilotGate(ctx, cs.ID)
 		if err != nil {
 			return domain.ChangeSet{}, err
