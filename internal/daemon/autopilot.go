@@ -34,20 +34,31 @@ func (r *Runtime) startAutopilot(pr *projectRuntime, projectID, initiativeID str
 		return ""
 	}
 	ctx := context.Background()
-	ops, err := pr.db.ListOperationsByInitiative(ctx, initiativeID)
-	if err == nil {
-		for _, op := range ops {
-			if op.Type == autopilotOperation && (op.Status == domain.OperationRunning || op.Status == domain.OperationPending) {
-				return ""
-			}
-		}
+	// Exactly one driver per initiative: the slot is taken here, atomically, and
+	// given back when the driver's goroutine ends.
+	r.driversMu.Lock()
+	if r.drivers == nil {
+		r.drivers = map[string]bool{}
+	}
+	if r.drivers[initiativeID] {
+		r.driversMu.Unlock()
+		return ""
+	}
+	r.drivers[initiativeID] = true
+	r.driversMu.Unlock()
+	release := func() {
+		r.driversMu.Lock()
+		delete(r.drivers, initiativeID)
+		r.driversMu.Unlock()
 	}
 	opID, err := pr.db.CreateOperation(ctx, projectID, initiativeID, autopilotOperation)
 	if err != nil {
+		release()
 		r.log.Error("autopilot: could not start the driver", "initiative", initiativeID, "err", err)
 		return ""
 	}
 	r.launchOperation(opID, func(bg context.Context) {
+		defer release()
 		res, runErr := pr.engine.DriveAutopilot(bg, initiativeID)
 		sctx := context.WithoutCancel(bg)
 		switch {
@@ -66,6 +77,44 @@ func (r *Runtime) startAutopilot(pr *projectRuntime, projectID, initiativeID str
 		r.log.Info("autopilot run ended", "initiative", initiativeID, "outcome", res.Outcome, "reason", res.Reason, "why", res.Why)
 	})
 	return opID
+}
+
+// driveAfterOperation is called when any operation ends. If it was on an
+// initiative that autopilot drives, and the initiative is at rest ready for work
+// (a human's execute, apply, retry or approve just finished), a driver is
+// started unless one is already running.
+func (r *Runtime) driveAfterOperation(opID string) {
+	if r.isClosing() {
+		return
+	}
+	ctx := context.Background()
+	pr, op, err := r.findOperation(ctx, opID)
+	if err != nil || op.InitiativeID == "" || op.Type == autopilotOperation || !pr.engine.AutopilotEnabled() {
+		return
+	}
+	ini, err := pr.db.GetInitiative(ctx, op.InitiativeID)
+	if err != nil || (ini.Status != domain.InitiativeApproved && ini.Status != domain.InitiativePlanApproved) {
+		return
+	}
+	r.startAutopilot(pr, op.ProjectID, op.InitiativeID)
+}
+
+// resumeCapParked restarts the runs that were parked at a cap the config or
+// budget no longer reaches (after a reload, or a budget change).
+func (r *Runtime) resumeCapParked(pr *projectRuntime, projectID string) {
+	if !pr.engine.AutopilotEnabled() {
+		// Budget parks are not autopilot's, and have their own resume path.
+		return
+	}
+	ids, err := pr.engine.ResumeCapParked(context.Background())
+	if err != nil {
+		r.log.Warn("autopilot: could not check parked runs against the caps", "project", projectID, "err", err)
+		return
+	}
+	for _, id := range ids {
+		r.log.Info("autopilot: a cap was raised; resuming the run", "initiative", id)
+		r.startAutopilot(pr, projectID, id)
+	}
 }
 
 func (r *Runtime) isClosing() bool {

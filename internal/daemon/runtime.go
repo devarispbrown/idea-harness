@@ -58,6 +58,10 @@ type Runtime struct {
 	// nothing runs uncancelled past the stop and Add never races Wait.
 	ops     sync.WaitGroup
 	closing bool
+	// drivers holds the initiatives that have an autopilot driver running, so
+	// there is exactly one per initiative (autopilot.go).
+	driversMu sync.Mutex
+	drivers   map[string]bool
 	// swept is closed once the startup sweep of a dead daemon's leftovers has
 	// finished. Operations wait for it, so the sweep cannot remove one of
 	// this daemon's own agents.
@@ -472,6 +476,8 @@ func (r *Runtime) ReloadProject(ctx context.Context, projectID string) (*project
 	r.mu.Unlock()
 	// A no-op unless the integrations section or its tokens changed.
 	r.configureIntegrations(projectID, newPr)
+	// A raised cap may be what a parked autopilot run was waiting for.
+	r.resumeCapParked(newPr, projectID)
 	return newPr, nil
 }
 
@@ -690,6 +696,9 @@ func (r *Runtime) launchOperation(opID string, fn func(ctx context.Context)) {
 		case <-ctx.Done():
 		}
 		defer r.unregisterCancel(opID)
+		// When an operation on an autopilot initiative ends, make sure a driver
+		// is running for it (a no-op if one is, or if autopilot is off).
+		defer r.driveAfterOperation(opID)
 		// These goroutines are detached, so net/http's per-request recovery does
 		// not reach them: one panic in a pipeline took the whole daemon down,
 		// including any other operation mid-apply between committing files and

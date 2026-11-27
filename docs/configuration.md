@@ -1160,10 +1160,16 @@ CHG-n`; `parked` means nothing automatic is left):
   recommendation) and the failing criteria with their command and exit code. It never carries a
   transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
   verify command runs asserts the criterion's metric, target and condition) goes back like any
-  other; a repeat is no progress.
+  other; a repeat is no progress. The check is made in both modes, but only when a change set's
+  task implements a criterion that has a `verify` command: only then is the reviewer shown the
+  criteria and asked for it.
 - **Limits.** `max_rounds_per_task` counts agent runs of one task; `max_rounds_per_release`, all of
-  them. A round that fails with the same failing check names, criterion keys and finding codes as
-  the round before, or a superset of them, made no progress and parks the task. A task that is
+  them. After at least two rounds, a round that fails with the same failures as the round before
+  or a superset of them made no progress and parks the task. Failures are compared by identity:
+  the failing tests' names for a tests check (a hash of the output excerpt otherwise), the
+  criterion key for a failed `verify`, and category, file and a hash of the message (numbers
+  ignored) for a finding. Different findings in each round are progress, so `max_rounds_per_task: 3`
+  really allows three attempts when the failures change. A task that is
   parked (`fix_rounds_exhausted`) is closed and left; the tasks that do not depend on it go on, and
   its dependents wait. A run with a parked task is not complete and is not merged.
 - **Hard stops** park a task at once, with no fix round, as `hard_stop`: a credential in the change
@@ -1179,7 +1185,15 @@ CHG-n`; `parked` means nothing automatic is left):
 - **Criteria that need a person.** A criterion a command cannot decide (`verify_kind: manual`, or
   no command) does not hold a requirement back under autopilot: once its task is applied and
   nothing failed, the requirement counts as verified and the criterion stays `needs_manual`, which
-  `idea verify` and the run report list as needing you. Without autopilot nothing changes.
+  `idea verify` and the run report (`manual_criteria`) list as needing you. Without autopilot
+  nothing changes.
+- **Carrying on.** The driver waits (a few seconds at a time, for at most the minutes the cap has
+  left) when another operation holds the initiative, then continues. When a person's operation on
+  the initiative ends (execute, retry, a review verdict, an approval), a driver is started if none
+  is running; there is never more than one per initiative. A run parked at a cap (`cap_hit`, or
+  `budget_exceeded`) starts again by itself when the cap is raised: `idea budget`, or a config
+  reload after editing `max_release_minutes` or `max_rounds_per_release`. Its rounds so far are
+  kept, not reset.
 - **Restarts.** A daemon restart marks a running autopilot initiative paused (an
   `autopilot.paused` event in the initiative's journal), puts it back where it was resting, and the
   daemon resumes it when it starts again; it never fails the initiative or leaves it silent.

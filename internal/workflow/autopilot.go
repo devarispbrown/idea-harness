@@ -2,6 +2,8 @@ package workflow
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
 	"sort"
@@ -10,6 +12,7 @@ import (
 
 	ccontext "github.com/devarispbrown/idea-harness/internal/context"
 	"github.com/devarispbrown/idea-harness/internal/domain"
+	"github.com/devarispbrown/idea-harness/internal/gotest"
 	"github.com/devarispbrown/idea-harness/internal/store"
 )
 
@@ -133,9 +136,9 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 		}
 		switch f.Category {
 		case "build", "tests":
-			sig.add("check", f.Category)
+			sig.add("check", checkIdentity(f))
 		default:
-			sig.add("finding", findingKey(f))
+			sig.add("finding", findingIdentity(f))
 		}
 		a.Blocking = append(a.Blocking, f)
 	}
@@ -169,6 +172,43 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 		a.Why = cs.HumanID + " is not clean: " + strings.Join(a.Signals, ", ")
 	}
 	return a, nil
+}
+
+var apNumbers = regexp.MustCompile(`[0-9]+`)
+
+func shortHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:4])
+}
+
+// findingIdentity is what makes two findings the same finding for the
+// no-progress rule: the code or category, the file, and a hash of the message
+// with its numbers (line numbers, counts) and spacing removed. Two rounds that
+// both say "correctness" about different things are different findings.
+func findingIdentity(f domain.Finding) string {
+	msg := strings.ToLower(strings.Join(strings.Fields(f.Finding), " "))
+	return findingKey(f) + "@" + normalizeFindingPath(f.Path, "") + "#" + shortHash(apNumbers.ReplaceAllString(msg, "0"))
+}
+
+// checkIdentity names a failed build or tests check by what failed: for tests,
+// the failing tests' names from the go test -json stream; otherwise, and when
+// there are none, a hash of the excerpt the next brief would carry (F3.1).
+func checkIdentity(f domain.Finding) string {
+	_, body, _ := splitCheckEvidence(f.Evidence)
+	if f.Category == "tests" {
+		var names []string
+		for _, r := range gotest.Results(body) {
+			if r.Status == "failed" {
+				names = append(names, r.Package+"."+r.Name)
+			}
+		}
+		if len(names) > 0 {
+			sort.Strings(names)
+			return f.Category + "#" + shortHash(strings.Join(names, "\n"))
+		}
+	}
+	ex := checkExcerpt(f.Category, "", body, checkExcerptMax)
+	return f.Category + "#" + shortHash(apNumbers.ReplaceAllString(ex, "0"))
 }
 
 // findingKey is the name of a finding for the no-progress comparison: its deny
@@ -346,6 +386,8 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 	if b.Len() == 0 {
 		return nil
 	}
-	return []ccontext.Input{{Selector: "acceptance_verify", Content: "Acceptance criteria this change set must satisfy, with the command that decides each " +
-		"(apply the verify_hollow check to any that runs tests):\n" + b.String()}}
+	return []ccontext.Input{{Selector: "acceptance_verify", Content: "Acceptance criteria this change set must satisfy, with the command that decides each.\n" +
+		"verify_hollow check: when a command runs tests, check that each such test asserts the criterion's metric, target and condition. " +
+		"A missing, tautological or unrelated assertion (an always-true expectation, a test that never reaches the code under test, a skipped body) " +
+		"is a blocking finding with category verify_hollow that names the criterion and the test file or name.\n" + b.String()}}
 }

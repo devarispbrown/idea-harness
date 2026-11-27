@@ -54,12 +54,29 @@ const (
 	apReplans = 1
 	// apReviewRetries is how many times an unavailable change-set review is
 	// retried before the change set goes back to the agent.
-	apReviewRetries = 2
+	apReviewRetries = 1
 )
 
 // apReviewBackoff is the wait before a review retry (grows by attempt). A
 // variable so a test does not sleep.
 var apReviewBackoff = 3 * time.Second
+
+// apBusyBackoff is how long the driver waits between looks at an initiative
+// that another operation holds. A variable so a test does not wait.
+var apBusyBackoff = 5 * time.Second
+
+// apBusyLimit is the longest one DriveAutopilot call waits for others: the
+// minutes the run's cap has left (at least one).
+func (e *Engine) apBusyLimit(ctx context.Context, initiativeID string) time.Duration {
+	left := time.Duration(e.snapshotConfig().cfg.Autopilot.ReleaseMinutes()) * time.Minute
+	if used, err := e.apAgentMinutes(ctx, initiativeID); err == nil {
+		left -= time.Duration(used * float64(time.Minute))
+	}
+	if left < time.Minute {
+		left = time.Minute
+	}
+	return left
+}
 
 // apRecord is the JSON in an autopilot event's operation.
 type apRecord struct {
@@ -260,6 +277,7 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 	e.apAppend(ctx, initiativeID, apEvStarted, apRecord{})
 
 	prev := ""
+	var waited time.Duration
 	for step := 0; step < apMaxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -294,7 +312,7 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 			}
 			return &DriveResult{Outcome: DriveFailed, Why: ini.FailureReason}, nil
 		case act == "wait":
-			return &DriveResult{Outcome: DriveBusy}, nil
+			res = &DriveResult{Outcome: DriveBusy}
 		case act == "parked":
 			res, err = e.apParkedResult(ctx, initiativeID)
 		case strings.HasPrefix(act, "resolve plan"):
@@ -310,12 +328,27 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 			return nil, fmt.Errorf("workflow: autopilot does not know the step %q", act)
 		}
 		var stop *errDriveStop
-		switch {
-		case errors.As(err, &stop):
-			return stop.res, nil
-		case err != nil:
+		if errors.As(err, &stop) {
+			res, err = stop.res, nil
+		}
+		if err != nil {
 			return nil, err
-		case res != nil:
+		}
+		if res != nil && res.Outcome == DriveBusy {
+			// Someone else (a person's execute, an apply) has the initiative. Wait
+			// for them, for at most what the minute cap has left, then carry on;
+			// ending here would leave the run with nobody driving it.
+			if waited >= e.apBusyLimit(ctx, initiativeID) {
+				return res, nil
+			}
+			if err := sleepCtx(ctx, apBusyBackoff); err != nil {
+				return nil, err
+			}
+			waited += apBusyBackoff
+			prev = ""
+			continue
+		}
+		if res != nil {
 			return res, nil
 		}
 		prev = act
@@ -392,10 +425,14 @@ func (e *Engine) apFinish(ctx context.Context, initiativeID string) (*DriveResul
 	out, err := e.FinishAutopilot(ctx, initiativeID)
 	if err != nil {
 		// The work is done and verified; a merge that could not run is journaled
-		// by finishRelease and left for `idea release approve`.
+		// by finishRelease and left for RetryAutopilotMerge (S4's `idea release
+		// approve` will call it).
 		if e.log != nil {
 			e.log.Warn("autopilot: could not finish the release", "initiative", initiativeID, "err", err)
 		}
+		why := "complete; the merge failed: " + err.Error()
+		e.apAppend(ctx, initiativeID, apEvDone, apRecord{Outcome: "complete", Why: why})
+		return &DriveResult{Outcome: DriveComplete, Why: why}, nil
 	}
 	why := "complete"
 	if out != nil {
@@ -567,6 +604,12 @@ func (e *Engine) apSettleOne(ctx context.Context, initiativeID string, task doma
 		if cs.Status == domain.ChangeSetApplied {
 			return applied(cs)
 		}
+		// The apply re-sweeps the patch, so what it refused for may be a hard
+		// stop (a credential found at the apply boundary): that parks, it is
+		// not a fix round.
+		if again, aerr := e.assessChangeSet(ctx, cs); aerr == nil && again.Park != "" {
+			return e.apParkTask(ctx, initiativeID, task, cs, again.Park, again.Why, again.Signals)
+		}
 		signals = append(signals, "finding:apply_failed")
 	}
 	if cs.Status == domain.ChangeSetConflicted {
@@ -586,7 +629,7 @@ func (e *Engine) apSettleOne(ctx context.Context, initiativeID string, task doma
 		t = &apTaskState{Rounds: 1}
 	}
 	switch {
-	case len(t.Last) > 0 && apSubset(t.Last, signals):
+	case t.Rounds >= 2 && len(t.Last) > 0 && apSubset(t.Last, signals):
 		return e.apParkTask(ctx, initiativeID, task, cs, domain.JudgmentFixRoundsExhausted,
 			fmt.Sprintf("no progress: round %d failed with %s, the same as (or more than) the round before", t.Rounds, strings.Join(signals, ", ")), signals)
 	case t.Rounds >= ap.RoundsPerTask():
@@ -862,10 +905,21 @@ type AutopilotReport struct {
 	AgentSpendMeasured     bool              `json:"agent_spend_measured"`
 	UnmeasuredAgentMinutes float64           `json:"unmeasured_agent_minutes"`
 	Commits                []AutopilotCommit `json:"commits"`
+	// ManualCriteria are the criteria still waiting on a person ("needs you"):
+	// those whose newest evidence is needs_manual and that nothing has passed.
+	ManualCriteria []ManualCriterion `json:"manual_criteria"`
 	// Caps are the limits the run ran under.
 	MaxRoundsPerTask int `json:"max_rounds_per_task"`
 	MaxRounds        int `json:"max_rounds"`
 	MaxMinutes       int `json:"max_minutes"`
+}
+
+// ManualCriterion is one acceptance criterion a person has to decide.
+type ManualCriterion struct {
+	Requirement  string `json:"requirement"`
+	Key          string `json:"key"`
+	Text         string `json:"text"`
+	ManualReason string `json:"manual_reason,omitempty"`
 }
 
 // AutopilotReport reads a run's report data.
@@ -911,6 +965,34 @@ func (e *Engine) AutopilotReport(ctx context.Context, initiativeID string) (*Aut
 			rep.UnmeasuredAgentMinutes = rep.AgentMinutes
 		}
 	}
+	rep.ManualCriteria = []ManualCriterion{}
+	reqs, err := e.db.ListRequirements(ctx, initiativeID)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range reqs {
+		if r.Status == domain.RequirementRemoved || r.Status == domain.RequirementWaived {
+			continue
+		}
+		manual, err := e.awaitingPersonCriteria(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		passed, err := e.db.PassedCriterionKeys(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		for i, ac := range r.AcceptanceCriteria {
+			key := domain.CriterionKey(r.ID, i)
+			if manual[key] && !passed[key] {
+				rep.ManualCriteria = append(rep.ManualCriteria, ManualCriterion{
+					Requirement: r.Code, Key: key,
+					Text:         strings.TrimSpace(ac.Metric + " " + ac.Target + " " + ac.Condition),
+					ManualReason: ac.ManualReason,
+				})
+			}
+		}
+	}
 	sets, err := e.db.ListChangeSets(ctx, initiativeID)
 	if err != nil {
 		return nil, err
@@ -921,6 +1003,52 @@ func (e *Engine) AutopilotReport(ctx context.Context, initiativeID string) (*Aut
 		}
 	}
 	return rep, nil
+}
+
+// ResumeCapParked puts back to work every initiative that autopilot parked at a
+// cap (cap_hit, or budget_exceeded) which the current config and budget no
+// longer reach, and returns their ids; the daemon starts a driver for each. The
+// round count is the journal's and is kept. Call it after anything that can
+// raise a cap: a config reload, a budget change.
+func (e *Engine) ResumeCapParked(ctx context.Context) ([]string, error) {
+	inis, err := e.db.ListInitiatives(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var resumed []string
+	for _, ini := range inis {
+		if ini.Status != domain.InitiativeNeedsHumanJudgment {
+			continue
+		}
+		switch ini.JudgmentReason {
+		case domain.JudgmentCapHit:
+			st, err := e.apState(ctx, ini.ID)
+			if err != nil {
+				return resumed, err
+			}
+			if reason, _, err := e.apCapReached(ctx, ini.ID, st); err != nil {
+				return resumed, err
+			} else if reason != "" {
+				continue
+			}
+			if err := e.db.TransitionInitiative(ctx, ini.ID, domain.InitiativePlanApproved, store.ActorOrchestrator,
+				domain.InitiativeNeedsHumanJudgment); err != nil {
+				continue
+			}
+			e.apAppend(ctx, ini.ID, apEvUnpark, apRecord{Why: "a cap was raised"})
+		case domain.JudgmentBudget:
+			if b, err := e.BudgetStatus(ctx, ini.ID); err != nil || b.Exceeded {
+				continue
+			}
+			if ok, err := e.db.ResumeFromBudget(ctx, ini.ID, ""); err != nil || !ok {
+				continue
+			}
+		default:
+			continue
+		}
+		resumed = append(resumed, ini.ID)
+	}
+	return resumed, nil
 }
 
 // AutopilotEnabled reports the project's autopilot switch, for the daemon.

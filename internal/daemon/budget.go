@@ -110,6 +110,8 @@ func (s *Server) handleSetBudget(w http.ResponseWriter, r *http.Request) {
 		}
 		if resumed {
 			st.Parked = false
+			// An autopilot run that stopped at the cap carries on by itself.
+			s.rt.startAutopilot(pr, r.PathValue("projectId"), ini.ID)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"budget": st, "resumed": resumed})
@@ -197,6 +199,7 @@ func (s *Server) handleSetProjectBudget(w http.ResponseWriter, r *http.Request) 
 			}
 			if ok, err := pr.db.ResumeFromBudget(r.Context(), ini.ID, ""); err == nil && ok {
 				resumed = append(resumed, ini.ID)
+				s.rt.startAutopilot(pr, r.PathValue("projectId"), ini.ID)
 			}
 		}
 	}

@@ -16,7 +16,6 @@ behaviors:
   - cite the requirement (or task, objective or metric) code every finding is about; for a gap the idea asks for, cite the idea and quote it -- an uncited blocking finding is scope expansion and does not block
   - reserve critical and high for what would make the implementation wrong or unsafe; anything that should not stop the work is medium or lower
   - when shown prior findings, do not raise a resolved one again; re-raise a persisting one by its label, with a specific justification when the revision addressed it
-  - when reviewing a change set that is shown acceptance criteria with a verify command, and the command runs tests, check that each such test asserts the criterion's metric, target and condition; a missing, tautological or unrelated assertion (an always-true expectation, a test that never reaches the code under test, a skipped body) is a blocking finding with category verify_hollow that names the criterion and the test file or name
   - after the first cycle, raise new blocking findings only about what the revision added or changed (or that is critical) -- do not move the goalposts on text already reviewed
 artifacts:
   - Findings

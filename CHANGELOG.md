@@ -29,7 +29,16 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `fix_rounds_exhausted`, `cap_hit` and `hard_stop`, the `idea new --autopilot` flag, the
   `gate CHG-n` and `parked` answers of `idea next` under autopilot, and the adversarial reviewer's
   `verify_hollow` check (contract 1.4.0). Under autopilot a criterion that needs a person stays
-  `needs_manual` but no longer holds its requirement back. With autopilot off nothing changes. See
+  `needs_manual` but no longer holds its requirement back. A parked run restarts by itself when a
+  cap it stopped at is raised (a budget change, a config reload) or a person's execute, retry or
+  approve ends, and the driver waits for another operation's claim instead of ending. A fix round
+  that fails the way the one before it did (same failing tests or the same findings, compared by
+  identity, after at least two rounds) parks the task; a failed agent run's wall time counts toward
+  `max_release_minutes`. **Not everything is autopilot-only:** the `verify_hollow` check applies in
+  both modes, whenever a change set's task implements a criterion that has a `verify` command (the
+  change-set reviewer is then shown the criteria and asked for it, and a hollow test is a blocking
+  finding), and a coding-agent run that fails, times out or is cancelled now records its wall time
+  on the run. Otherwise, with autopilot off nothing changes. See
   [configuration.md](docs/configuration.md#the-run-no-human-action-by-default) and
   [security-model.md](docs/security-model.md#autopilot-and-the-approval-model).
 

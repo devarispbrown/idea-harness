@@ -687,7 +687,19 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	agentSucceeded := false
 	defer func() {
 		if !agentSucceeded {
-			_ = e.db.SetRunStatus(context.Background(), agentRunID, domain.RunFailed, "implementer")
+			bg := context.Background()
+			// A run that failed, timed out or was cancelled still took wall time,
+			// and autopilot's minute cap counts it: record the duration (the success
+			// path writes its own manifest first, so one is never written twice).
+			if _, err := e.db.GetRunManifest(bg, agentRunID); err != nil {
+				spec := e.implementerModel()
+				_ = e.db.CreateRunManifest(bg, &domain.RunManifest{
+					RunID: agentRunID, RequestedModel: spec, ActualModel: spec,
+					Usage:     domain.RunUsage{DurationMS: time.Since(agentStart).Milliseconds()},
+					StartedAt: agentStart, FinishedAt: time.Now().UTC(),
+				})
+			}
+			_ = e.db.SetRunStatus(bg, agentRunID, domain.RunFailed, "implementer")
 		}
 	}()
 

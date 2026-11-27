@@ -308,9 +308,13 @@ Plan defects (a cycle, an untraced task) get one automatic re-plan before they p
   gate left (`apSettleOne`), so a restart and an apply that failed take the same path.
 - **A round is one agent run.** `max_rounds_per_task` counts runs of a task, the first included.
   `max_rounds_per_release` counts all of them. Caps are checked before a round starts.
-- **No-progress.** Compares the sorted set of `check:<name>`, `criterion:<key>` and
-  `finding:<code or category>` with the task's previous failed round. Equal or a superset parks the
-  task as `fix_rounds_exhausted`. `verify_hollow` is a finding category, so its repeat is covered.
+- **No-progress (revised after review).** Compares sets of identities with the task's previous
+  failed round: `check:tests#<hash of the failing test names>` (go test -json; a hash of the F3.1
+  excerpt for build or when no names parse), `criterion:<key>`, and
+  `finding:<code or category>@<path>#<hash of the message, numbers removed>`. Equal or a superset,
+  and only once at least two rounds have run, parks the task as `fix_rounds_exhausted`, so three
+  attempts are real when the failures change. A repeated `verify_hollow` with the same message is
+  covered; a reworded one is not.
 - **New reasons.** `fix_rounds_exhausted`, `cap_hit` (rounds, minutes) and `hard_stop`. No
   existing `JudgmentReason` named a credential, `path_escape`, `host_exec` or a corrupt blob, so
   the one `hard_stop` reason carries the deny code in the park record. The dollar cap parks as
@@ -333,7 +337,18 @@ Plan defects (a cycle, an untraced task) get one automatic re-plan before they p
   `NextAction`. It claims the initiative for one step at a time. The daemon starts it as an
   `autopilot_drive` operation after the PRD run (and after a gated approval), and resumes an
   interrupted one at the next start.
-- **Minutes.** The sum of the implementer runs' wall time (`ListAgentRunStats`).
+- **Minutes.** The sum of the implementer runs' wall time (`ListAgentRunStats`). A run that fails,
+  times out or is cancelled now records its duration too, so killed runs count.
+- **Carrying on (review).** One driver per initiative (a slot map in the daemon). The driver waits
+  out a busy claim in 5 s steps, for at most the minutes the cap has left. When any launched
+  operation on an autopilot initiative ends, a driver starts if none is running and the initiative
+  is at `approved` / `plan_approved`; budget changes, review verdicts and conflict rejections do the
+  same. `Engine.ResumeCapParked` runs after every config reload and puts back to work a run parked
+  on `cap_hit` or `budget_exceeded` whose cap is now clear; the journal's round count is kept.
+- **verify_hollow (review).** Removed from the reviewer's standing prompt. The change-set review
+  gets it as an input only when an implemented criterion has a verify command, in both modes; the
+  CHANGELOG says so. Review retries: one. A failed apply that turns out to be a hard stop parks the
+  task. `AutopilotReport.ManualCriteria` lists the criteria that still need a person.
 
 ### 4.4 Caps (R4)
 

@@ -15,10 +15,10 @@ import (
 func TestVerifyHollowRequested(t *testing.T) {
 	ctx := context.Background()
 	prompt := roleSystemPrompt("adversarial_reviewer")
-	for _, want := range []string{"verify_hollow", "metric, target and condition", "blocking finding"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("the reviewer's prompt does not say %q:\n%s", want, prompt)
-		}
+	// The check is asked for only when a criterion has a verify command, so the
+	// reviewer's standing prompt does not carry it (review #4).
+	if strings.Contains(prompt, "verify_hollow") {
+		t.Fatalf("the standing reviewer prompt asks for verify_hollow regardless of verify commands:\n%s", prompt)
 	}
 
 	acs := []domain.AcceptanceCriterion{
@@ -35,7 +35,7 @@ func TestVerifyHollowRequested(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := eng.verifyHollowInputs(ctx, cs)
-	if len(in) != 1 || !strings.Contains(in[0].Content, "go test ./export -run TestRows") ||
+	if len(in) != 1 || !strings.Contains(in[0].Content, "verify_hollow") || !strings.Contains(in[0].Content, "blocking finding") || !strings.Contains(in[0].Content, "go test ./export -run TestRows") ||
 		!strings.Contains(in[0].Content, `metric "rows"`) || strings.Contains(in[0].Content, "a person judges") {
 		t.Fatalf("inputs = %+v; want the machine-checked criterion and its command, and not the manual one", in)
 	}
