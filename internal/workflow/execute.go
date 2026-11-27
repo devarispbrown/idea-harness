@@ -958,8 +958,9 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	checksBlocked := false
 	if !sweepBlocked && !tooManyFiles {
 		e.setStage(ctx, initiativeID, "Running checks")
-		checks, blocked, fullOutput := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
+		checks, blocked, fullOutput, verifyResults := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
 		checksBlocked = blocked
+		verifyOutputSwept := false
 		for _, f := range checks {
 			f := f
 			// The build/test command output is attacker-influenced (agent-produced
@@ -984,6 +985,9 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, swept), allowlist)
 			rawBlocking, rawAdvisory := splitCredentialMatches(rawMatches)
 			rawCred := len(rawBlocking) > 0
+			if f.Category == "acceptance" && (rawCred || len(rawAdvisory) > 0) {
+				verifyOutputSwept = true
+			}
 			rawSignals := risk.RiskSignals(ctx, "", swept)
 			if rawCred || hasBlockingRiskSignal(rawSignals) {
 				f.Code = sweepDenyCode(rawCred)
@@ -1031,6 +1035,11 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 					return domain.ChangeSet{}, err
 				}
 			}
+		}
+		// After the sweep has read every check's complete output: nothing is
+		// recorded from output that matched a credential pattern.
+		if !verifyOutputSwept {
+			e.recordVerifyResults(ctx, cs, verifyResults)
 		}
 	}
 
@@ -2315,7 +2324,7 @@ func (e *Engine) withAgentOutput(ctx context.Context, exec executor.Executor, at
 // the evidence cap cut it. The credential sweep reads that, not the stored
 // evidence: a credential that straddles the cap would otherwise be cut into a
 // prefix no pattern matches and go unseen.
-func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool, map[string]string) {
+func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool, map[string]string, []verifyResult) {
 	out := make([]domain.Finding, 0, 3)
 	raw := map[string]string{}
 	blocked := false
@@ -2342,8 +2351,12 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 	// the same sandbox. Skipped once either of those has blocked: the change
 	// set is rejected regardless, and a verify run against code that does not
 	// build would only add noise to the output the agent reads next.
+	var vres []verifyResult
 	if !blocked {
-		vf, vblocked, vraw := e.runVerifyChecks(ctx, cs, workRoot)
+		var vf []domain.Finding
+		var vblocked bool
+		var vraw map[string]string
+		vf, vblocked, vraw, vres = e.runVerifyChecks(ctx, cs, workRoot)
 		for _, f := range vf {
 			appendFinding(f)
 		}
@@ -2352,7 +2365,7 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 		}
 		blocked = blocked || vblocked
 	}
-	return out, blocked, raw
+	return out, blocked, raw, vres
 }
 
 // checkRaw is what checkCommand saw of one run, before the evidence cap and
@@ -3232,9 +3245,29 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 		if err != nil {
 			return err
 		}
+		// What the reverted code earned goes with it: the machine evidence its
+		// verify results produced, whatever status the requirement reached. Not
+		// swallowed -- a pass that outlives its code lets VerifyInitiative verify a
+		// requirement nothing implements any more.
+		_, resultsDigest, err := e.verifyResultsFor(ctx, cs.ID)
+		if err != nil {
+			return err
+		}
 		for _, edge := range edges {
-			if edge.EdgeType == domain.EdgeImplements && edge.ToType == "requirement" {
-				_ = e.db.UnverifyRequirement(ctx, edge.ToID, store.ActorOrchestrator)
+			if edge.EdgeType != domain.EdgeImplements || edge.ToType != "requirement" {
+				continue
+			}
+			req, err := e.db.GetRequirementByRef(ctx, initiativeID, edge.ToID)
+			if err != nil {
+				return err
+			}
+			if req.Status == domain.RequirementVerified {
+				if err := e.db.UnverifyRequirement(ctx, req.ID, store.ActorOrchestrator); err != nil {
+					return err
+				}
+			}
+			if err := e.db.DeleteEvidenceByDigest(ctx, req.ID, resultsDigest, verifiedByAutopilot, store.ActorOrchestrator); err != nil {
+				return err
 			}
 		}
 		// ICP re-run defect E: reverting a change set used to leave its task

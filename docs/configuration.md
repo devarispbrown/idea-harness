@@ -250,6 +250,17 @@ requirement the change set's task implements:
   runs, gets a blocking `acceptance` finding, signed off with `--accept-findings` like any
   `suppression` finding.
 
+A command that exits 0 without running a test is not a pass: a `go test` command is run with
+`-json` and fails unless a test matching its `-run` pattern passed, and output saying "no tests
+found" (jest, pytest) fails too. A command no plan approval froze (a criterion added afterwards)
+runs and is reported but cannot pass; frozen commands are matched by the criterion's content, so
+reordering criteria cannot swap them. Reverting a change set removes the machine evidence it
+produced. The tamper check also covers a new or edited `TestMain`, `go.mod`/`go.sum`, test-runner
+config (`jest`/`vitest` config, `conftest.py`, `pytest.ini`, `setup.cfg`, the `jest`/`vitest`
+fields of `package.json`, `[tool.pytest]` in `pyproject.toml`), existing `testdata/` and fixtures,
+Makefile variables a followed recipe expands, and a `go run` package. Additive test files and new
+fixtures stay allowed.
+
 A requirement is verified when every criterion has `pass` evidence, from a machine or a person.
 `needs_manual` is never passed automatically.
 

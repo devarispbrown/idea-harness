@@ -49,11 +49,23 @@ func (e *Engine) recordAutomatedEvidence(ctx context.Context, cs *domain.ChangeS
 			// A criterion declared manual stays manual even if a result exists
 			// for it (a command frozen before it was re-marked): someone said no
 			// command decides it.
-			if r, ok := results[key]; ok && r.Ran && r.Passed && !req.AcceptanceCriteria[i].DeclaredManual() {
-				ev.Status = domain.VerificationPass
-				ev.VerifiedBy = verifiedByAutopilot
-				ev.Note = e.verifyEvidenceNote(r)
-				ev.EvidenceDigest = resultsDigest
+			if r, ok := results[key]; ok && r.Ran && !req.AcceptanceCriteria[i].DeclaredManual() {
+				switch {
+				case r.Passed && r.Trusted:
+					ev.Status = domain.VerificationPass
+					ev.VerifiedBy = verifiedByAutopilot
+					ev.Note = e.verifyEvidenceNote(r)
+					ev.EvidenceDigest = resultsDigest
+				case !r.Passed:
+					// The command failed and the change set was applied anyway (a
+					// human signed the finding off): the failure is the record, not
+					// "needs a person to look".
+					ev.Status = domain.VerificationFail
+					ev.VerifiedBy = verifiedByAutopilot
+					ev.Note = e.verifyEvidenceNote(r)
+					ev.EvidenceDigest = resultsDigest
+				}
+				// A pass of a command no plan approval froze stays needs_manual.
 			}
 			if err := e.db.CreateVerificationEvidence(ctx, ev); err != nil {
 				return err

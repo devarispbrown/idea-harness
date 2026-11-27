@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
+	"github.com/devarispbrown/idea-harness/internal/gotest"
 	"github.com/devarispbrown/idea-harness/internal/store"
 )
 
@@ -52,7 +54,13 @@ const (
 
 // frozenVerify is one criterion's verify command as plan approval recorded it.
 type frozenVerify struct {
-	Key         string `json:"key"`
+	Key string `json:"key"`
+	// ID is the criterion's stable identity: its requirement and a hash of
+	// metric, target and condition (criterionID). Key is an index, so reordering
+	// a requirement's criteria would hand each one another's command; ID is what
+	// the check phase matches on. Records written before ID existed have none and
+	// are matched by Key.
+	ID          string `json:"id,omitempty"`
 	Requirement string `json:"requirement"`
 	Command     string `json:"command"`
 }
@@ -79,6 +87,11 @@ type verifyResult struct {
 	Tail string `json:"tail,omitempty"`
 	// Frozen is true when Command came from the plan-approval record.
 	Frozen bool `json:"frozen"`
+	// Trusted is true when the command may become pass evidence: it was frozen,
+	// or the initiative has no freeze record at all. A command that no approval
+	// froze (a criterion added after the plan was approved) runs and is reported
+	// but never passes, because the implementer's side could have written it.
+	Trusted bool `json:"trusted"`
 }
 
 // verifyResultRecord is what a change set's check phase writes.
@@ -94,6 +107,7 @@ type verifyEntry struct {
 	Index       int    // 0-based position in the requirement's criteria
 	Command     string
 	Frozen      bool
+	Trusted     bool
 }
 
 // label is how a finding names the criterion: REQ-1 criterion 2.
@@ -175,12 +189,53 @@ func (e *Engine) freezeVerifyCommands(ctx context.Context, initiativeID string) 
 				continue
 			}
 			rec.Commands = append(rec.Commands, frozenVerify{
-				Key: domain.CriterionKey(r.ID, i), Requirement: r.Code, Command: strings.TrimSpace(ac.Verify),
+				Key: domain.CriterionKey(r.ID, i), ID: criterionID(r.ID, r.AcceptanceCriteria, i),
+				Requirement: r.Code, Command: strings.TrimSpace(ac.Verify),
 			})
 		}
 	}
 	rec.Digest = verifyDigest(rec.Commands)
 	return e.putRecord(ctx, verifyFreezeAggregate, initiativeID, verifyFreezeEvent, rec.Digest, rec)
+}
+
+// criterionID is a criterion's identity that survives reordering: the
+// requirement id, a hash of metric, target and condition, and which occurrence of
+// that text it is (two identical criteria get #0 and #1).
+func criterionID(requirementID string, acs []domain.AcceptanceCriterion, i int) string {
+	h := func(ac domain.AcceptanceCriterion) string {
+		sum := sha256.Sum256([]byte(ac.Metric + "\x00" + ac.Target + "\x00" + ac.Condition))
+		return hex.EncodeToString(sum[:8])
+	}
+	want, n := h(acs[i]), 0
+	for j := 0; j < i; j++ {
+		if h(acs[j]) == want {
+			n++
+		}
+	}
+	return fmt.Sprintf("%s:%s#%d", requirementID, want, n)
+}
+
+// frozenSet is a plan approval's record, indexed both ways.
+type frozenSet struct {
+	byID, byKey map[string]frozenVerify
+	recorded    bool
+}
+
+func (e *Engine) frozenVerifySet(ctx context.Context, initiativeID string) (frozenSet, error) {
+	var rec verifyFreezeRecord
+	_, ok, err := e.getRecord(ctx, verifyFreezeAggregate, initiativeID, verifyFreezeEvent, &rec)
+	if err != nil || !ok {
+		return frozenSet{}, err
+	}
+	fs := frozenSet{byID: map[string]frozenVerify{}, byKey: map[string]frozenVerify{}, recorded: true}
+	for _, c := range rec.Commands {
+		if c.ID != "" {
+			fs.byID[c.ID] = c
+		} else {
+			fs.byKey[c.Key] = c // written before ID existed
+		}
+	}
+	return fs, nil
 }
 
 // frozenVerifyCommands returns the commands the newest plan approval recorded,
@@ -237,7 +292,7 @@ func (e *Engine) verifyEntries(ctx context.Context, cs *domain.ChangeSet) ([]ver
 	if err != nil || len(reqs) == 0 {
 		return nil, nil, err
 	}
-	frozen, _, err := e.frozenVerifyCommands(ctx, cs.InitiativeID)
+	frozen, err := e.frozenVerifySet(ctx, cs.InitiativeID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -251,15 +306,25 @@ func (e *Engine) verifyEntries(ctx context.Context, cs *domain.ChangeSet) ([]ver
 				live = strings.TrimSpace(ac.Verify)
 			}
 			entry := verifyEntry{Key: key, Requirement: r.Code, Index: i}
-			if fz, ok := frozen[key]; ok {
-				entry.Command, entry.Frozen = fz.Command, true
+			fz, ok := frozen.byID[criterionID(r.ID, r.AcceptanceCriteria, i)]
+			if !ok {
+				fz, ok = frozen.byKey[key]
+			}
+			switch {
+			case ok:
+				entry.Command, entry.Frozen, entry.Trusted = fz.Command, true, true
 				if live != fz.Command {
 					advisories = append(advisories, e.verifyChangedFinding(cs, entry, live))
 				}
-			} else if live != "" {
-				entry.Command = live
-			} else {
+			case live == "":
 				continue
+			case frozen.recorded:
+				// A plan was approved and this criterion was not in it: it runs, so
+				// the report is complete, but it can never pass.
+				entry.Command = live
+				advisories = append(advisories, e.verifyUnfrozenFinding(cs, entry))
+			default:
+				entry.Command, entry.Trusted = live, true
 			}
 			entries = append(entries, entry)
 		}
@@ -288,6 +353,19 @@ func (e *Engine) verifyChangedFinding(cs *domain.ChangeSet, v verifyEntry, live 
 		Impact:       "the requirement no longer says what this change set was checked against",
 		Recommendation: "if the new command is intended, re-approve the plan so it is frozen; " +
 			"otherwise revert the requirement's verify text",
+	}
+}
+
+// verifyUnfrozenFinding is the advisory for a verify command no plan approval
+// froze: it ran, and it cannot become pass evidence.
+func (e *Engine) verifyUnfrozenFinding(cs *domain.ChangeSet, v verifyEntry) domain.Finding {
+	return domain.Finding{
+		InitiativeID: cs.InitiativeID, TargetType: "change_set", TargetID: cs.ID,
+		Severity: domain.SeverityMedium, Confidence: domain.ConfidenceHigh, Category: "acceptance", Advisory: true,
+		Finding:        fmt.Sprintf("%s: this verify command was not frozen at plan approval; it ran but cannot pass the criterion", v.label()),
+		Evidence:       "command: " + e.redactEvidence(v.Command),
+		Impact:         "the criterion stays needs_manual, because the command was added or changed after the plan was approved",
+		Recommendation: "re-approve the plan so the command is frozen, or verify the criterion by hand",
 	}
 }
 
@@ -323,7 +401,11 @@ func lastLines(s string, n int) string {
 // tests check), returns each command's complete output for the credential
 // sweep, and records every result so ApplyChangeSet can turn a pass into
 // evidence.
-func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string) ([]domain.Finding, bool, map[string]string) {
+//
+// The results are returned, not recorded: Execute records them after the
+// credential sweep has read the complete output, so nothing derived from output
+// that tripped it is ever stored.
+func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string) ([]domain.Finding, bool, map[string]string, []verifyResult) {
 	entries, advisories, err := e.verifyEntries(ctx, cs)
 	if err != nil {
 		// Fail closed: a change set whose acceptance checks cannot be listed has
@@ -336,7 +418,7 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 			Impact:         "deterministic check could not run",
 			Recommendation: "re-execute; if this persists the harness database is unreadable",
 			Disposition:    domain.DispositionRejected,
-		}}, true, nil
+		}}, true, nil, nil
 	}
 	findings := append([]domain.Finding(nil), advisories...)
 	raw := map[string]string{}
@@ -358,16 +440,30 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 				Impact:   "the criteria stay needs_manual; nothing was run, and nothing is ever run on the host",
 				Recommendation: "set check.image in harness.yaml (a toolchain image such as golang:1.25 or node:22) " +
 					"so the verify commands can run in the check sandbox",
-			}), false, raw
+			}), false, raw, nil
 		}
 	}
 	results := make([]verifyResult, 0, len(entries))
 	for _, v := range entries {
 		var rc checkRaw
 		desc := fmt.Sprintf("acceptance criterion %s verify passes", v.label())
-		f := e.checkCommand(ctx, cs, workRoot, "acceptance", "check.image", desc, v.Command, detectedCommand{}, &rc)
+		runCmd, goJSON := v.Command, false
+		if isGoTestCommand(v.Command) && !strings.Contains(v.Command, "-json") {
+			// test2json gives an exact per-test result, which is what lets a
+			// filter that matched nothing (exit 0, nothing run) be told from a pass.
+			runCmd, goJSON = v.Command+" -json", true
+		}
+		f := e.checkCommand(ctx, cs, workRoot, "acceptance", "check.image", desc, runCmd, detectedCommand{}, &rc)
 		header := "criterion: " + v.Key + "\nrequirement: " + v.label() + "\ncommand: " + e.redactEvidence(v.Command) + "\n"
+		noTests := ""
+		output := rc.Output
 		if rc.Ran {
+			if goJSON {
+				output = goTestDisplay(rc.Output)
+			}
+			if f.Severity == domain.SeverityObservation {
+				noTests = noTestsRan(v.Command, rc.Output, goJSON)
+			}
 			exitLine := fmt.Sprintf("exit code %d", rc.ExitCode)
 			if strings.Contains(f.Evidence, "timed out after") {
 				for _, l := range strings.Split(f.Evidence, "\n") {
@@ -377,32 +473,123 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 					}
 				}
 			}
-			f.Evidence = header + rc.Prefix + exitLine + "\n" + e.redactEvidence(lastLines(rc.Output, verifyTailLines))
-			raw["acceptance:"+v.Key] = rc.Output
+			if noTests != "" {
+				f.Severity = domain.SeverityHigh
+				f.Finding = desc + " — FAIL"
+				f.Disposition = domain.DispositionRejected
+				f.Impact = "deterministic check failed"
+				exitLine += "\n" + noTests
+			}
+			f.Evidence = header + rc.Prefix + exitLine + "\n" + e.verifyTail(output)
+			// The sweep reads the decoded text, not test2json's escaped lines.
+			raw["acceptance:"+v.Key] = output
 		} else {
 			f.Evidence = header + f.Evidence
 		}
 		if f.Severity.Blocking() {
 			blocked = true
-			f.Recommendation = "make the criterion's verify command exit 0 (it runs in the check sandbox with no network), or fix the code it checks, and re-execute"
+			f.Recommendation = "make the criterion's verify command exit 0 and actually run a test (it runs in the check sandbox with no network), or fix the code it checks, and re-execute"
 		}
 		findings = append(findings, f)
 		results = append(results, verifyResult{
-			Key: v.Key, Requirement: v.Requirement, Command: v.Command, Frozen: v.Frozen,
+			Key: v.Key, Requirement: v.Requirement, Command: v.Command, Frozen: v.Frozen, Trusted: v.Trusted,
 			Ran: rc.Ran, ExitCode: rc.ExitCode,
 			Passed: rc.Ran && rc.ExitCode == 0 && !f.Severity.Blocking(),
-			Tail:   e.redactEvidence(lastLines(rc.Output, verifyTailLines)),
+			Tail:   e.verifyTail(output),
 		})
 	}
-	if len(results) > 0 {
-		rec := verifyResultRecord{ChangeSetID: cs.ID, Results: results}
-		if err := e.putRecord(ctx, verifyResultAggregate, cs.ID, verifyResultEvent, cs.HumanID, rec); err != nil {
-			// Not fatal: without the record a passing verify is simply not turned
-			// into evidence, and the criterion stays needs_manual.
-			e.log.Warn("could not record verify results", "change_set", cs.HumanID, "error", err)
+	return findings, blocked, raw, results
+}
+
+// recordVerifyResults writes the results ApplyChangeSet reads back. Execute
+// calls it once the credential sweep has passed over the raw output.
+func (e *Engine) recordVerifyResults(ctx context.Context, cs *domain.ChangeSet, results []verifyResult) {
+	if len(results) == 0 {
+		return
+	}
+	rec := verifyResultRecord{ChangeSetID: cs.ID, Results: results}
+	if err := e.putRecord(ctx, verifyResultAggregate, cs.ID, verifyResultEvent, cs.HumanID, rec); err != nil && e.log != nil {
+		// Not fatal: without the record a passing verify is simply not turned
+		// into evidence, and the criterion stays needs_manual.
+		e.log.Warn("could not record verify results", "change_set", cs.HumanID, "error", err)
+	}
+}
+
+// verifyTailBytes caps a stored output tail.
+const verifyTailBytes = 2000
+
+// verifyTail is the redacted last verifyTailLines lines of out, byte-capped. The
+// whole output is redacted FIRST and cut after: a multi-line secret (a PEM key)
+// longer than the tail would otherwise lose its BEGIN line to the cut and leave a
+// body no pattern recognizes.
+func (e *Engine) verifyTail(out string) string {
+	return truncateOutputN(lastLines(e.redactEvidence(out), verifyTailLines), verifyTailBytes)
+}
+
+var noTestsRe = regexp.MustCompile(`(?i)no tests? (to run|found|ran|were found|collected)|collected 0 items|ran 0 tests|0 tests? (found|ran)|no test files`)
+
+// noTestsRan says why a command that exited 0 did not actually run a test, or "".
+// A criterion whose test the implementer never wrote is the default way for a
+// verify to "pass": go test -run matching nothing exits 0.
+func noTestsRan(cmd, output string, goJSON bool) string {
+	if !goJSON {
+		if noTestsRe.MatchString(output) {
+			return "no tests ran: the output says no tests were found or run"
+		}
+		return ""
+	}
+	pattern, hasRun := goRunPattern(cmd)
+	var re *regexp.Regexp
+	if hasRun {
+		top, _, _ := strings.Cut(pattern, "/")
+		re, _ = regexp.Compile(top)
+	}
+	ran := 0
+	for _, r := range gotest.Results(output) {
+		if r.Status != "passed" {
+			continue
+		}
+		name, _, _ := strings.Cut(r.Name, "/")
+		if re == nil || re.MatchString(name) {
+			ran++
 		}
 	}
-	return findings, blocked, raw
+	switch {
+	case ran > 0:
+		return ""
+	case hasRun:
+		return fmt.Sprintf("no tests ran: no test matching -run %q passed", pattern)
+	}
+	return "no tests ran: no test passed"
+}
+
+// goRunPattern is the -run argument of a go test command.
+func goRunPattern(cmd string) (string, bool) {
+	f := strings.Fields(cmd)
+	for i, w := range f {
+		for _, flag := range []string{"-run", "--run", "-test.run"} {
+			if w == flag && i+1 < len(f) {
+				return strings.Trim(f[i+1], `"'`), true
+			}
+			if strings.HasPrefix(w, flag+"=") {
+				return strings.Trim(strings.TrimPrefix(w, flag+"="), `"'`), true
+			}
+		}
+	}
+	return "", false
+}
+
+// goTestDisplay is the readable text of a `go test -json` stream: each event's
+// output, then any plain (non-JSON) lines such as a build failure.
+func goTestDisplay(out string) string {
+	var b strings.Builder
+	for _, ev := range gotest.Events(out) {
+		b.WriteString(ev.Output)
+	}
+	for _, l := range gotest.PlainLines(out) {
+		b.WriteString(l + "\n")
+	}
+	return b.String()
 }
 
 // verifyImageMissing returns why the check sandbox has no image to run verify
@@ -437,5 +624,6 @@ func (e *Engine) verifyResultsFor(ctx context.Context, changeSetID string) (map[
 // verifyEvidenceNote is the Note of a machine-passed criterion:
 // "<cmd> → exit <n>: <last 20 lines, redacted>".
 func (e *Engine) verifyEvidenceNote(r verifyResult) string {
-	return fmt.Sprintf("%s → exit %d: %s", e.redactEvidence(r.Command), r.ExitCode, e.redactEvidence(lastLines(r.Tail, verifyTailLines)))
+	// r.Tail was redacted whole before it was cut; it is not cut again here.
+	return fmt.Sprintf("%s → exit %d: %s", e.redactEvidence(r.Command), r.ExitCode, r.Tail)
 }

@@ -54,6 +54,20 @@ func newVerifyCheckFixture(t *testing.T, acs []domain.AcceptanceCriterion, out f
 	return eng, db, ini.ID, req, sb
 }
 
+// goPass is a `go test -json` stream in which TestParse passed.
+const goPass = "{\"Action\":\"run\",\"Package\":\"p\",\"Test\":\"TestParse\"}\n" +
+	"{\"Action\":\"pass\",\"Package\":\"p\",\"Test\":\"TestParse\"}\n" +
+	"{\"Action\":\"pass\",\"Package\":\"p\"}\n"
+
+// passingSandbox answers a go test command with a stream in which a test
+// passed, and every other command with exit 0.
+func passingSandbox(cmd string) (string, int) {
+	if strings.HasPrefix(cmd, "go test") {
+		return goPass, 0
+	}
+	return "", 0
+}
+
 // ranCommands lists every command the fake sandbox was asked to run.
 func (f *fakeCheckSandbox) ranCommands() []string {
 	f.mu.Lock()
@@ -545,11 +559,15 @@ func TestVerifyTamper(t *testing.T) {
 				return []domain.FileChange{{Path: "scripts/verify.sh", Digest: blob.Digest([]byte("exit 0\n")), ChangeType: domain.FileAdded}}
 			}},
 	}
+	runVerifyTamperCases(t, cases)
+}
+
+func runVerifyTamperCases(t *testing.T, cases []verifyTamperCase) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			eng, db, iniID, _, _ := newVerifyCheckFixture(t, []domain.AcceptanceCriterion{
 				{Metric: "m", Target: "1", Condition: "c", Verify: tc.verify, VerifyKind: domain.VerifyCommand},
-			}, func(string) (string, int) { return "", 0 })
+			}, passingSandbox)
 			for rel, content := range tc.setup {
 				writeWorkspaceFile(t, eng.workspaceRoot, rel, content)
 			}
@@ -598,7 +616,7 @@ func TestVerifyTamper(t *testing.T) {
 func TestVerifyTamperBlocksApproval(t *testing.T) {
 	eng, db, iniID, _, _ := newVerifyCheckFixture(t, []domain.AcceptanceCriterion{
 		{Metric: "m", Target: "1", Condition: "c", Verify: "go test ./p/...", VerifyKind: domain.VerifyCommand},
-	}, func(string) (string, int) { return "ok\n", 0 })
+	}, passingSandbox)
 	writeWorkspaceFile(t, eng.workspaceRoot, "p/parse_test.go", parseTestBase)
 	// The placeholder replaces the file: TestParse is gone from the post-image.
 	eng.testExtraFiles = []string{"p/parse_test.go"}

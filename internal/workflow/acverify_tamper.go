@@ -41,6 +41,8 @@ type verifyRefs struct {
 	invoked map[string]bool // files the command executes
 	targets map[string]bool // make targets
 	scripts map[string]bool // npm/pnpm/yarn/bun script names
+	progs   map[string]bool // programs run (go, make, pytest, ...)
+	runDirs map[string]bool // directories of `go run ./pkg`: programs the command executes
 }
 
 type verifyDirRef struct {
@@ -49,7 +51,8 @@ type verifyDirRef struct {
 }
 
 func newVerifyRefs() *verifyRefs {
-	return &verifyRefs{files: map[string]bool{}, invoked: map[string]bool{}, targets: map[string]bool{}, scripts: map[string]bool{}}
+	return &verifyRefs{files: map[string]bool{}, invoked: map[string]bool{}, targets: map[string]bool{}, scripts: map[string]bool{},
+		progs: map[string]bool{}, runDirs: map[string]bool{}}
 }
 
 // covers reports whether a file at p is one this command reaches as a test or
@@ -98,6 +101,13 @@ var (
 // content ("" when missing); it is how a Makefile target or package.json script
 // the command names is followed, to depth.
 func parseVerifyRefs(cmd string, refs *verifyRefs, readFile func(string) string, depth int) {
+	cwd := "" // set by `cd dir`: later paths in the command are relative to it
+	at := func(p string) string {
+		if cwd == "" {
+			return p
+		}
+		return path.Join(cwd, p)
+	}
 	for _, part := range simpleCommandSplit.Split(cmd, -1) {
 		words := strings.Fields(shellPunct.Replace(part))
 		for len(words) > 0 && (envAssign.MatchString(words[0]) || words[0] == "env" || words[0] == "time" || words[0] == "exec" || words[0] == "command") {
@@ -107,9 +117,20 @@ func parseVerifyRefs(cmd string, refs *verifyRefs, readFile func(string) string,
 			continue
 		}
 		prog, args := path.Base(words[0]), words[1:]
+		if prog == "cd" {
+			if len(args) > 0 {
+				// A bare "sub" is a directory here, though it is not path-like elsewhere.
+				if d := strings.TrimPrefix(args[0], "./"); d != "" && !strings.HasPrefix(d, "/") &&
+					!strings.HasPrefix(d, "..") && !strings.HasPrefix(d, "~") && !strings.HasPrefix(d, "$") {
+					cwd = at(path.Clean(d))
+				}
+			}
+			continue
+		}
+		refs.progs[prog] = true
 		if strings.Contains(words[0], "/") {
 			if p, ok := normalizeVerifyPath(words[0]); ok {
-				refs.invoked[p] = true
+				refs.invoked[at(p)] = true
 			}
 		}
 		beforeDirs := len(refs.dirs)
@@ -118,10 +139,24 @@ func parseVerifyRefs(cmd string, refs *verifyRefs, readFile func(string) string,
 			for _, a := range args {
 				if !strings.HasPrefix(a, "-") {
 					if p, ok := normalizeVerifyPath(a); ok && !strings.HasSuffix(a, "/") {
-						refs.invoked[p] = true
+						refs.invoked[at(p)] = true
 					}
 					break
 				}
+			}
+		case prog == "go" && len(args) > 0 && args[0] == "run":
+			for _, a := range args[1:] {
+				if strings.HasPrefix(a, "-") {
+					continue
+				}
+				if p, ok := normalizeVerifyPath(a); ok {
+					if strings.HasSuffix(p, ".go") {
+						refs.invoked[at(p)] = true
+					} else {
+						refs.runDirs[at(strings.TrimSuffix(p, "/..."))] = true
+					}
+				}
+				break
 			}
 		case prog == "make" || prog == "gmake":
 			for _, a := range args {
@@ -138,11 +173,11 @@ func parseVerifyRefs(cmd string, refs *verifyRefs, readFile func(string) string,
 			}
 		}
 		for _, a := range args {
-			addVerifyPathArg(a, refs)
+			addVerifyPathArg(a, refs, cwd)
 		}
 		// `go test` with no package argument tests the current directory.
 		if prog == "go" && len(args) > 0 && args[0] == "test" && len(refs.dirs) == beforeDirs {
-			refs.dirs = append(refs.dirs, verifyDirRef{path: "", recursive: false})
+			refs.dirs = append(refs.dirs, verifyDirRef{path: cwd, recursive: false})
 		}
 	}
 }
@@ -194,23 +229,89 @@ func normalizeVerifyPath(w string) (string, bool) {
 }
 
 // addVerifyPathArg adds a word as a file or directory the command reaches.
-func addVerifyPathArg(w string, refs *verifyRefs) {
+func addVerifyPathArg(w string, refs *verifyRefs, cwd string) {
 	p, ok := normalizeVerifyPath(w)
 	if !ok {
 		return
 	}
+	at := func(q string) string {
+		if cwd == "" {
+			return q
+		}
+		return path.Join(cwd, q)
+	}
 	switch {
 	case p == "...":
-		refs.dirs = append(refs.dirs, verifyDirRef{path: "", recursive: true})
+		refs.dirs = append(refs.dirs, verifyDirRef{path: cwd, recursive: true})
 	case strings.HasSuffix(p, "/..."):
-		refs.dirs = append(refs.dirs, verifyDirRef{path: strings.TrimSuffix(p, "/..."), recursive: true})
+		refs.dirs = append(refs.dirs, verifyDirRef{path: at(strings.TrimSuffix(p, "/...")), recursive: true})
 	case p == ".":
-		refs.dirs = append(refs.dirs, verifyDirRef{path: "", recursive: false})
+		refs.dirs = append(refs.dirs, verifyDirRef{path: cwd, recursive: false})
 	case pathExts[strings.ToLower(path.Ext(p))]:
-		refs.files[p] = true
+		refs.files[at(p)] = true
 	default:
-		refs.dirs = append(refs.dirs, verifyDirRef{path: p, recursive: true})
+		refs.dirs = append(refs.dirs, verifyDirRef{path: at(p), recursive: true})
 	}
+}
+
+var (
+	jsProgs = map[string]bool{"npx": true, "npm": true, "pnpm": true, "yarn": true, "bun": true, "node": true, "jest": true, "vitest": true, "tsx": true, "ts-node": true}
+	pyProgs = map[string]bool{"pytest": true, "py.test": true, "python": true, "python3": true, "tox": true, "uv": true, "poetry": true, "nox": true}
+)
+
+// toolOfConfig is the ecosystem a test-runner config file belongs to.
+func toolOfConfig(base string) string {
+	if strings.HasPrefix(base, "jest.") || strings.HasPrefix(base, "vitest.") || base == "package.json" {
+		return "js"
+	}
+	return "py"
+}
+
+// runsTool reports whether the command runs a program of that ecosystem. A
+// script or a make target can run anything, so it counts for both.
+func (r *verifyRefs) runsTool(kind string) bool {
+	if len(r.scripts)+len(r.targets) > 0 {
+		return true
+	}
+	progs := jsProgs
+	if kind == "py" {
+		progs = pyProgs
+	}
+	for p := range r.progs {
+		if progs[p] {
+			return true
+		}
+	}
+	return false
+}
+
+// reachesDir reports whether the command works in or under directory d ("" is
+// the repository root): a package or path argument inside it, one that contains
+// it, or a script or make target, which run from the root.
+func (r *verifyRefs) reachesDir(d string) bool {
+	d = strings.Trim(path.Clean(d), "/")
+	if d == "." || d == "" {
+		return len(r.files)+len(r.dirs)+len(r.invoked)+len(r.scripts)+len(r.targets)+len(r.progs) > 0
+	}
+	for _, dd := range r.dirs {
+		switch {
+		case dd.path == d:
+			return true
+		case dd.recursive && (dd.path == "" || strings.HasPrefix(dd.path, d+"/") || strings.HasPrefix(d, dd.path+"/")):
+			return true
+		}
+	}
+	for f := range r.files {
+		if strings.HasPrefix(f, d+"/") {
+			return true
+		}
+	}
+	for f := range r.invoked {
+		if strings.HasPrefix(f, d+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func followMakeTarget(target string, refs *verifyRefs, readFile func(string) string, depth int) {
@@ -309,6 +410,14 @@ func makeTargetParts(content, target string) (prereqs, recipe []string, ok bool)
 	return prereqs, recipe, ok
 }
 
+var makeVarRe = regexp.MustCompile(`\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]`)
+
+// makeVarLines are the assignment lines of a Makefile variable.
+func makeVarLines(content, name string) []string {
+	re := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(name) + `\s*[:?+!]*=.*$`)
+	return re.FindAllString(content, -1)
+}
+
 // makeTargetFingerprint is a target's prerequisites and recipe, and those of
 // every prerequisite it has in the same file, as one comparable string.
 func makeTargetFingerprint(content, target string) (string, bool) {
@@ -325,6 +434,20 @@ func makeTargetFingerprint(content, target string) (string, bool) {
 			return false
 		}
 		fmt.Fprintf(&b, "%s: %s\n%s\n", t, strings.Join(prereqs, " "), strings.Join(recipe, "\n"))
+		// The variables the recipe expands are part of what it runs.
+		pending := makeVarRe.FindAllStringSubmatch(strings.Join(recipe, "\n")+" "+strings.Join(prereqs, " "), -1)
+		for len(pending) > 0 {
+			name := pending[0][1]
+			pending = pending[1:]
+			if seen["$"+name] {
+				continue
+			}
+			seen["$"+name] = true
+			for _, line := range makeVarLines(content, name) {
+				fmt.Fprintf(&b, "var %s\n", line)
+				pending = append(pending, makeVarRe.FindAllStringSubmatch(line, -1)...)
+			}
+		}
 		for _, p := range prereqs {
 			walk(p) // a prerequisite that is a file, not a target, is skipped
 		}
@@ -417,6 +540,56 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 				add(tamperHit{fc.Path, "script the verify command runs " + verb, er.entry.label()})
 			}
 		}
+		for _, fc := range files {
+			p := fc.Path
+			base := path.Base(p)
+			content := func() string {
+				if fc.IsDelete() {
+					return ""
+				}
+				c, _ := read(fc)
+				return c
+			}
+			// A test main in a package the command reaches runs before every test
+			// and can skip, exit 0 or reshape them all.
+			if !fc.IsDelete() && strings.HasSuffix(p, "_test.go") && er.refs.covers(p) && testMainRe.MatchString(content()) {
+				add(tamperHit{p, "defines TestMain in a package the verify command tests", er.entry.label()})
+			}
+			// go.mod and go.sum decide which code `go test` and `go run` build.
+			if (base == "go.mod" || base == "go.sum") && er.refs.progs["go"] {
+				add(tamperHit{p, "Go module file changed", er.entry.label()})
+			}
+			// Test-runner configuration: how the tests are found, filtered and run.
+			if runnerConfigRe.MatchString(base) && er.refs.runsTool(toolOfConfig(base)) && er.refs.reachesDir(path.Dir(p)) {
+				add(tamperHit{p, "test-runner configuration changed", er.entry.label()})
+			}
+			if (base == "package.json" || base == "pyproject.toml") && fc.BaseDigest != "" && er.refs.runsTool(toolOfConfig(base)) && er.refs.reachesDir(path.Dir(p)) {
+				if before, ok := readBase(fc); ok && runnerConfigSection(base, before) != runnerConfigSection(base, content()) {
+					add(tamperHit{p, "test-runner configuration in " + base + " changed", er.entry.label()})
+				}
+			}
+			// Existing fixtures and test data under a directory the command reaches.
+			// A new fixture for a new test is additive and stays allowed.
+			if fc.BaseDigest != "" {
+				segs := strings.Split(p, "/")
+				for i, seg := range segs[:len(segs)-1] {
+					if seg == "testdata" || seg == "fixtures" || seg == "__fixtures__" {
+						if er.refs.reachesDir(strings.Join(segs[:i], "/")) {
+							add(tamperHit{p, "existing test data or fixture changed", er.entry.label()})
+						}
+						break
+					}
+				}
+			}
+			// A Go program the command runs (`go run ./pkg`): any edit to it.
+			if fc.BaseDigest != "" && strings.HasSuffix(p, ".go") {
+				for d := range er.refs.runDirs {
+					if path.Dir(p) == d || (d == "" && path.Dir(p) == ".") {
+						add(tamperHit{p, "Go program the verify command runs edited", er.entry.label()})
+					}
+				}
+			}
+		}
 		for p, fc := range changed {
 			if fc.BaseDigest == "" {
 				continue
@@ -490,6 +663,42 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 		Recommendation: fmt.Sprintf("Read the flagged lines. If the agent hid a failure, reject and run the task again with a note to fix the cause. "+
 			"If the change is intended, approve with `idea review %s approve --accept-findings` to sign it off.", cs.HumanID),
 	})
+}
+
+var (
+	testMainRe     = regexp.MustCompile(`(?m)^func\s+TestMain\s*\(`)
+	runnerConfigRe = regexp.MustCompile(`^(jest\.config\.[A-Za-z]+|vitest\.config\.[A-Za-z]+|vitest\.workspace\.[A-Za-z]+|conftest\.py|pytest\.ini|setup\.cfg)$`)
+)
+
+// runnerConfigSection is the part of package.json or pyproject.toml that
+// configures the test runner, as a comparable string: the "jest" and "vitest"
+// fields of package.json, the [tool.pytest...] tables of pyproject.toml.
+func runnerConfigSection(base, content string) string {
+	if base == "package.json" {
+		var pkg map[string]json.RawMessage
+		if json.Unmarshal([]byte(content), &pkg) != nil {
+			return ""
+		}
+		var b strings.Builder
+		for _, k := range []string{"jest", "vitest"} {
+			if v, ok := pkg[k]; ok {
+				fmt.Fprintf(&b, "%s=%s\n", k, v)
+			}
+		}
+		return b.String()
+	}
+	var b strings.Builder
+	in := false
+	for _, line := range strings.Split(content, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "[") {
+			in = strings.HasPrefix(t, "[tool.pytest")
+		}
+		if in {
+			b.WriteString(t + "\n")
+		}
+	}
+	return b.String()
 }
 
 func sortedKeys(m map[string]bool) []string {
