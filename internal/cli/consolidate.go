@@ -4,9 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
 )
@@ -198,8 +201,15 @@ func topLevelCount(st config.ExperimentalState) int {
 }
 
 // cliExperimental is the experimental state of the project in the current
-// directory. A directory with no readable config is the default: nothing on.
+// directory. When a daemon is already running it asks the daemon, which also
+// reads state a config cannot show (objectives, capture tokens, paired
+// browsers); help never starts one. Without a daemon, or when the project is
+// not registered, it falls back to the config alone. A directory with no
+// readable config is the default: nothing on.
 func cliExperimental() config.ExperimentalState {
+	if st, ok := daemonExperimental(); ok {
+		return st
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return config.NewExperimentalState(config.ExperimentalConfig{}, nil)
@@ -209,6 +219,40 @@ func cliExperimental() config.ExperimentalState {
 		return config.NewExperimentalState(config.ExperimentalConfig{}, nil)
 	}
 	return config.NewExperimentalState(cfg.Harness.Experimental, cfg.Harness.InUse())
+}
+
+// daemonExperimental asks a running daemon for the project's experimental
+// state (GET .../experimental). ok is false when there is no daemon, no
+// registered project, or the daemon predates the endpoint.
+func daemonExperimental() (config.ExperimentalState, bool) {
+	if !healthy() {
+		return config.ExperimentalState{}, false
+	}
+	c, err := newClient()
+	if err != nil {
+		return config.ExperimentalState{}, false
+	}
+	c.http = &http.Client{Timeout: 3 * time.Second}
+	projectID, err := c.projectIDForCwd()
+	if err != nil {
+		return config.ExperimentalState{}, false
+	}
+	var view struct {
+		Flags map[string]bool `json:"flags"`
+		InUse []string        `json:"in_use"`
+	}
+	if err := c.do(http.MethodGet, "/api/v1/projects/"+url.PathEscape(projectID)+"/experimental", nil, &view); err != nil {
+		return config.ExperimentalState{}, false
+	}
+	var flags config.ExperimentalConfig
+	flags.Outcomes = view.Flags[config.ExpOutcomes]
+	flags.Channels = view.Flags[config.ExpChannels]
+	flags.Capture = view.Flags[config.ExpCapture]
+	flags.Remote = view.Flags[config.ExpRemote]
+	flags.Pairing = view.Flags[config.ExpPairing]
+	flags.Automations = view.Flags[config.ExpAutomations]
+	flags.OpenHands = view.Flags[config.ExpOpenHands]
+	return config.NewExperimentalState(flags, view.InUse), true
 }
 
 // rowClass says how docs/cli.md files a row: current, experimental, a

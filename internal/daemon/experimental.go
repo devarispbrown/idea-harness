@@ -33,13 +33,11 @@ func (s *Server) handleExperimental(w http.ResponseWriter, r *http.Request) {
 	// State a config cannot show. Each read is best effort: an error is "not
 	// shown to be in use", never a reason to hide data, so a failing read must
 	// not turn into a 500 for the whole UI.
-	if inis, err := pr.db.ListInitiatives(ctx); err == nil {
-		for _, ini := range inis {
-			if objs, err := pr.db.ListObjectives(ctx, ini.ID); err == nil && len(objs) > 0 {
-				detected = append(detected, config.ExpOutcomes)
-				break
-			}
-		}
+	if has, err := pr.db.HasObjectives(ctx); err == nil && has {
+		detected = append(detected, config.ExpOutcomes)
+	}
+	if has, err := pr.db.HasRemoteRuns(ctx); err == nil && has {
+		detected = append(detected, config.ExpOpenHands)
 	}
 	if toks, err := s.rt.ListCaptureTokens(ctx, r.PathValue("projectId")); err == nil && len(toks) > 0 {
 		detected = append(detected, config.ExpCapture)
@@ -53,7 +51,7 @@ func (s *Server) handleExperimental(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if len(s.rt.remote.AllowedHosts) > 0 {
+	if len(s.rt.remote.AllowedHosts) > 0 || s.rt.remote.Listen != "" {
 		detected = append(detected, config.ExpRemote)
 	}
 
