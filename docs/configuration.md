@@ -255,7 +255,10 @@ A command that exits 0 without running a test is not a pass: a `go test` command
 found" (jest, pytest) fails too. A command no plan approval froze (a criterion added afterwards)
 runs and is reported but cannot pass; frozen commands are matched by the criterion's content, so
 reordering criteria cannot swap them. Reverting a change set removes the machine evidence it
-produced. The tamper check also covers a new or edited `TestMain`, `go.mod`/`go.sum`, test-runner
+produced. The tamper check also covers a new or edited `TestMain`, a `go.mod` change that rewires
+the build (a `replace` added or changed, a removed `require`, a version downgrade, an `exclude` or
+`retract` edit, a module path change), removed `go.sum` lines, removal or downgrade of a test-runner
+package in `package.json` (new and upgraded dependencies are allowed), test-runner
 config (`jest`/`vitest` config, `conftest.py`, `pytest.ini`, `setup.cfg`, the `jest`/`vitest`
 fields of `package.json`, `[tool.pytest]` in `pyproject.toml`), existing `testdata/` and fixtures,
 Makefile variables a followed recipe expands, and a `go run` package. Additive test files and new

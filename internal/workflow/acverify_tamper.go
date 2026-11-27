@@ -556,8 +556,24 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 				add(tamperHit{p, "defines TestMain in a package the verify command tests", er.entry.label()})
 			}
 			// go.mod and go.sum decide which code `go test` and `go run` build.
-			if (base == "go.mod" || base == "go.sum") && er.refs.progs["go"] {
-				add(tamperHit{p, "Go module file changed", er.entry.label()})
+			// A new or upgraded dependency is not tampering; rewiring the build is.
+			if (base == "go.mod" || base == "go.sum") && fc.BaseDigest != "" && er.refs.progs["go"] {
+				if before, ok := readBase(fc); ok {
+					reasons := goModTamper(before, content(), fc.IsDelete())
+					if base == "go.sum" {
+						reasons = goSumTamper(before, content(), fc.IsDelete())
+					}
+					for _, why := range reasons {
+						add(tamperHit{p, "Go module file changed: " + why, er.entry.label()})
+					}
+				}
+			}
+			if base == "package.json" && fc.BaseDigest != "" && er.refs.runsTool("js") && er.refs.reachesDir(path.Dir(p)) {
+				if before, ok := readBase(fc); ok {
+					for _, why := range packageDepTamper(before, content(), fc.IsDelete()) {
+						add(tamperHit{p, "package.json: " + why, er.entry.label()})
+					}
+				}
 			}
 			// Test-runner configuration: how the tests are found, filtered and run.
 			if runnerConfigRe.MatchString(base) && er.refs.runsTool(toolOfConfig(base)) && er.refs.reachesDir(path.Dir(p)) {
