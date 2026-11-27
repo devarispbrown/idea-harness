@@ -1230,9 +1230,18 @@ func (e *Engine) runProductDefinitionRevising(ctx context.Context, initiativeID 
 	for _, r := range objSlice(obj["requirements"]) {
 		var acs []domain.AcceptanceCriterion
 		for _, ac := range objSlice(r["acceptance_criteria"]) {
-			acs = append(acs, domain.AcceptanceCriterion{
+			crit := domain.AcceptanceCriterion{
 				Metric: e.redact(str(ac["metric"])), Target: e.redact(str(ac["target"])), Condition: e.redact(str(ac["condition"])),
-			})
+				Verify:       strings.TrimSpace(e.redact(str(ac["verify"]))),
+				ManualReason: strings.TrimSpace(e.redact(str(ac["manual_reason"]))),
+			}
+			// An unknown verify_kind is dropped, not stored: the schema's enum
+			// is advisory to a provider that ignores it, and a made-up kind
+			// would read as neither command nor manual.
+			if k := domain.VerifyKind(strings.ToLower(strings.TrimSpace(str(ac["verify_kind"])))); k.Valid() {
+				crit.VerifyKind = k
+			}
+			acs = append(acs, crit)
 		}
 		req := &domain.Requirement{
 			InitiativeID:       initiativeID,

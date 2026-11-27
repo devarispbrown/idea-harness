@@ -8,10 +8,38 @@ import (
 
 // AcceptanceCriterion is a structurally verifiable acceptance criterion: a
 // measurable predicate with a metric, a target, and a condition (§11, §18).
+//
+// Verify, VerifyKind and ManualReason make the criterion executable (milestone
+// 10, S1). All three are optional: a criterion stored before they existed
+// decodes with them empty, which reads as "no machine check". Criteria live in
+// requirements.acceptance_criteria_json, so no migration is involved.
 type AcceptanceCriterion struct {
 	Metric    string `json:"metric"`
 	Target    string `json:"target"`
 	Condition string `json:"condition"`
+	// Verify is a shell command, model output, that decides the criterion: it
+	// runs from the repo root in the no-network check sandbox and exit 0 is a
+	// pass. It is never run on the host.
+	Verify string `json:"verify,omitempty"`
+	// VerifyKind is "command" (Verify decides) or "manual" (a human decides;
+	// ManualReason says why no command can). Empty means the criterion has not
+	// said, which a legacy row and a model that omitted it both look like.
+	VerifyKind VerifyKind `json:"verify_kind,omitempty"`
+	// ManualReason is why a manual criterion cannot be a command: it needs a
+	// network, a browser or a human.
+	ManualReason string `json:"manual_reason,omitempty"`
+}
+
+// MachineCheckable reports whether the criterion carries a command the check
+// sandbox can run: a Verify that is not marked manual.
+func (c AcceptanceCriterion) MachineCheckable() bool {
+	return strings.TrimSpace(c.Verify) != "" && c.VerifyKind != VerifyManual
+}
+
+// DeclaredManual reports whether the criterion says that no command can decide
+// it: verify_kind manual, or a manual_reason.
+func (c AcceptanceCriterion) DeclaredManual() bool {
+	return c.VerifyKind == VerifyManual || strings.TrimSpace(c.ManualReason) != ""
 }
 
 // Verifiable reports whether the criterion has a quantified target, not a bare

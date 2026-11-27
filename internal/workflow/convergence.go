@@ -349,6 +349,11 @@ func requirementFingerprint(r domain.Requirement) string {
 	b.WriteString(strings.TrimSpace(r.Statement))
 	for _, ac := range r.AcceptanceCriteria {
 		fmt.Fprintf(&b, "\x00%s\x00%s\x00%s", ac.Metric, ac.Target, ac.Condition)
+		if ac.Verify != "" || ac.VerifyKind != "" || ac.ManualReason != "" {
+			// Only when present, so a criterion with no verify fields
+			// fingerprints exactly as it did before they existed.
+			fmt.Fprintf(&b, "\x00%s\x00%s\x00%s", ac.Verify, ac.VerifyKind, ac.ManualReason)
+		}
 	}
 	return b.String()
 }
