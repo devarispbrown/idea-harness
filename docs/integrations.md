@@ -22,7 +22,7 @@ translates log rows into a small set of typed events and delivers each to Slack 
 | Event | When |
 |---|---|
 | `initiative.created` | A new initiative (from the CLI, the UI, `/idea new`, or a labeled Linear issue). |
-| `initiative.needs_judgment` | The workflow parked on a human, with the reason (`prd_review`, `plan_review`, `plan_dependencies`, `verification`). A spending-cap stop is announced as `initiative.budget_exceeded` instead, not as well. |
+| `initiative.needs_judgment` | The workflow parked on a human, with the reason (`prd_review`, `plan_review`, `plan_dependencies`, `verification`, and autopilot's `fix_rounds_exhausted`, `cap_hit` and `hard_stop`). A spending-cap stop is announced as `initiative.budget_exceeded` instead, not as well. |
 | `review.prd_approved` / `review.plan_approved` | The PRD or the execution plan was approved. An execute/apply's own claim-and-release of `plan_approved` is not re-announced. |
 | `change_set.created` | A task's change set started (Linear: In Progress). |
 | `change_set.ready_for_review` | A change set awaits a human verdict. |

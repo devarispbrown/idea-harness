@@ -1079,8 +1079,8 @@ first commit and set `autopilot.enabled: true` to turn it on later. Either way i
 | `enabled` | run initiatives in a release worktree (below) | `false` in code; `true` in a file `idea init` writes |
 | `prd_gate` / `plan_gate` / `release_gate` | stop for a human at the PRD, the plan, the finished release | `false` |
 | `auto_merge` | when the initiative is done, merge `idea/<slug>` into the branch that was checked out at start (`--no-ff`) | `true` |
-| `max_rounds_per_task` | fix rounds one task gets before it is parked | `3` |
-| `max_rounds_per_release` | fix rounds for the whole release; `0` means `3 × tasks`, at most `30` | `0` |
+| `max_rounds_per_task` | agent runs one task gets (the first included) before it is parked | `3` |
+| `max_rounds_per_release` | agent runs for the whole release; `0` means `3 × tasks`, at most `30` | `0` |
 | `max_release_minutes` | agent minutes for the whole release | `60` |
 | `max_parallel_tasks` | reserved for parallel tasks; only `1` is honoured | `1` |
 
@@ -1130,6 +1130,66 @@ would conflict, when git refuses because of uncommitted changes in your checkout
 parked, or when `release_gate` is on. It never forces, stashes or resets anything in your
 checkout. Resolve the cause and retry the merge; the retry entry point is
 `Engine.RetryAutopilotMerge`, which a release-approval command will call once one exists.
+
+### The run: no human action by default
+
+With `autopilot.enabled` and the three gates off, `idea new "<idea>"` is the only command a run
+needs. Once the reviewed PRD is approved the daemon starts one driver for the initiative. It is
+`idea next --until-human` running inside the daemon, and it stops only when the initiative is
+done, failed, parked, or in someone else's hands. The steps a person used to take are steps of its
+own, all recorded under the actor `autopilot` (`idea next` shows them as `gate CHG-n` and `apply
+CHG-n`; `parked` means nothing automatic is left):
+
+- **The PRD and the plan.** A PRD or plan that passes its adversarial review and its deterministic
+  checks is approved as `autopilot`, and the plan's verify commands are frozen at that moment, as
+  they are for a human approval. One that does not pass is not approved: a plan with a defect (a
+  dependency cycle, a task traced to no requirement, an unresolved dependency) is regenerated once
+  and, if it is still blocked, the run parks on `plan_review`; a PRD whose review does not converge
+  parks on `prd_review`. `prd_gate: true` and `plan_gate: true` stop there even when the review
+  passes, for `idea approve` / `idea approve-plan`; approving releases the driver.
+- **Each change set.** Right after the adversarial review, one decision point
+  (`Engine.CanAutoApprove`) says whether the change set is clean: no open blocking finding, build
+  and tests passing, every acceptance criterion's `verify` command passing, nothing denied, no
+  suppression or protected path left unaccepted, within the blast radius, and the review
+  completed. A clean one goes `review_required → approved → applied` as `autopilot`, in the release
+  worktree.
+- **Everything else goes back to the agent.** A failed check, a failed `verify`, any blocking review
+  finding, a suppression, a verify tamper and a protected path all re-run the same task, as a *fix
+  round*. The brief carries what the harness verified about the attempt: the failing checks'
+  output (as today), the open blocking findings (code, severity, `path:line`, one line, the
+  recommendation) and the failing criteria with their command and exit code. It never carries a
+  transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
+  verify command runs asserts the criterion's metric, target and condition) goes back like any
+  other; a repeat is no progress.
+- **Limits.** `max_rounds_per_task` counts agent runs of one task; `max_rounds_per_release`, all of
+  them. A round that fails with the same failing check names, criterion keys and finding codes as
+  the round before, or a superset of them, made no progress and parks the task. A task that is
+  parked (`fix_rounds_exhausted`) is closed and left; the tasks that do not depend on it go on, and
+  its dependents wait. A run with a parked task is not complete and is not merged.
+- **Hard stops** park a task at once, with no fix round, as `hard_stop`: a credential in the change
+  set or in a check's output (`secret_sweep`), `path_escape`, `host_exec` (a command that would
+  run on your machine) and `blob_digest_mismatch`. Exactly these. A cap parks the whole run: the
+  rounds or minutes caps as `cap_hit`, the measured-dollar budget as `budget_exceeded` (raising
+  the cap with `idea budget` resumes it). Nothing else stops a run, and autopilot never approves
+  past a deny.
+- **Minutes.** `max_release_minutes` is measured as the sum of the wall time of the coding-agent
+  runs (the same figure `idea budget` shows as agent time). Model calls and checks are not in it,
+  and a run killed before it recorded a duration is not either. Caps are checked before each
+  round, so a run overshoots one by at most one round.
+- **Criteria that need a person.** A criterion a command cannot decide (`verify_kind: manual`, or
+  no command) does not hold a requirement back under autopilot: once its task is applied and
+  nothing failed, the requirement counts as verified and the criterion stays `needs_manual`, which
+  `idea verify` and the run report list as needing you. Without autopilot nothing changes.
+- **Restarts.** A daemon restart marks a running autopilot initiative paused (an
+  `autopilot.paused` event in the initiative's journal), puts it back where it was resting, and the
+  daemon resumes it when it starts again; it never fails the initiative or leaves it silent.
+  The rounds a task used and the tasks that were parked are read back from the journal, so nothing
+  is run twice.
+
+What a run did is kept as `autopilot.*` events in the initiative's event journal (rounds per task,
+park reasons, replans, pauses); there is no new table. Measured spend, agent minutes (and which
+of them are unmeasured, because the executor reports no cost) and the commits come from the run and
+change-set records. `Engine.AutopilotReport` reads them for the run report.
 
 ## Budget
 

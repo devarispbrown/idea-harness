@@ -30,7 +30,7 @@ objectives and outcome metrics — and you hold every decision in between.
 | | **idea-harness** | Coding agents<br>(Claude Code, Cursor, Copilot, Aider) | Autonomous SWEs<br>(Devin, OpenHands) | Text-to-app<br>(v0, Lovable, Bolt) |
 |---|---|---|---|---|
 | **Scope** | idea → reviewed PRD → plan → change sets → verification → metrics | edit code in a repo | resolve an issue | prompt → first draft |
-| **You decide** | approve or revise the PRD, plan, and every change set | accept each edit | approve the PR | accept or regenerate |
+| **You decide** | approve or revise the PRD, plan, and every change set, or turn on [autopilot](docs/configuration.md#the-run-no-human-action-by-default) and decide nothing short of a hard stop | accept each edit | approve the PR | accept or regenerate |
 | **Traceability** | Product Graph — every requirement, decision, task, and change set is a node: `idea why`, `idea impact`, `idea gaps` | git history only | the issue + PR | none |
 | **Verification** | per-requirement evidence + a 7-dimension quality scorecard | your tests | your CI | none |
 | **Outcomes** | objectives + metrics, with drift and regressions flagged | — | — | — |
@@ -86,6 +86,13 @@ idea apply CHG-1                       # write it to your workspace
 idea verify REQ-1 --pass               # record evidence; repeat per requirement
 idea next                              # → "✓ initiative complete"
 ```
+
+In a git repository that has a commit, `idea init` turns **autopilot** on, and then `idea new
+"<idea>"` is the whole run: the PRD, the plan and every change set are approved by `autopilot`
+(not by you), problems go back to the agent for up to three rounds, the work is committed on
+`idea/<slug>` in its own worktree and merged when everything is done. Only a credential, an escape
+from the workspace, a command that would run on your machine, a corrupt blob or a spending cap
+stops it. See [configuration](docs/configuration.md#the-run-no-human-action-by-default).
 
 `idea next` always runs the next automatic step and stops where a person has to decide, printing
 the command to run next. `idea new` waits for the run it starts (`--no-wait` returns at once, and
