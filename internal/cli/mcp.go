@@ -276,7 +276,7 @@ func mcpToolTable(tier mcpTier) []mcpToolDef {
 		}},
 		{tier: mcpTierRead, Tool: mcp.Tool{
 			Name: "next_step", Title: "Next step",
-			Description: "What the initiative is waiting on next (the same answer `idea next` gives), with the tool or command that moves it. Reads only; it never runs the step.",
+			Description: "What the initiative is waiting on next (the same answer `idea run` acts on), with the tool or command that moves it. Reads only; it never runs the step.",
 			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
 			Handler: mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpNextStep(a, tier) }),
 		}},
@@ -403,7 +403,7 @@ func mcpToolTable(tier mcpTier) []mcpToolDef {
 		}},
 		{tier: mcpTierJudgment, Tool: mcp.Tool{
 			Name: "resolve_decision", Title: "Resolve a decision",
-			Description: "Resolve an open decision by option number (1-based, as list_decisions numbers them) or free text. It can be reopened later with `idea reopen-decision`.",
+			Description: "Resolve an open decision by option number (1-based, as list_decisions numbers them) or free text. It can be reopened later with `idea resolve --reopen`.",
 			InputSchema: mcpObject(map[string]any{
 				"decision":   mcpString("Decision code (DEC-1) or id."),
 				"resolution": mcpString("An option number, or the resolution text."),
@@ -920,7 +920,7 @@ func mcpShowChangeSet(a mcpArgs) (mcp.Result, error) {
 	}
 	b.WriteString(patch)
 	if patchTruncated {
-		fmt.Fprintf(&b, "\n[patch truncated at %d KiB; `idea change %s` and the web UI show it whole]", mcpMaxPatchBytes>>10, cs.HumanID)
+		fmt.Fprintf(&b, "\n[patch truncated at %d KiB; `idea show change %s` and the web UI show it whole]", mcpMaxPatchBytes>>10, cs.HumanID)
 	}
 	return mcp.Result{Text: b.String(), Structured: map[string]any{
 		"change_set":      cs,
