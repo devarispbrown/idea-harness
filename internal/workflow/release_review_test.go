@@ -21,6 +21,10 @@ func approvedChangeSet(t *testing.T, eng *Engine, db *store.DB, iniID, title str
 	if err := db.CreateTask(ctx, task, "", nil); err != nil {
 		t.Fatal(err)
 	}
+	// These tests are about what apply does when the worktree is gone, so the
+	// change set has to still be waiting to be applied: leave the gate out.
+	eng.testSkipAutopilotGate = true
+	defer func() { eng.testSkipAutopilotGate = false }()
 	cs, err := eng.Execute(ctx, iniID)
 	if err != nil {
 		t.Fatal(err)

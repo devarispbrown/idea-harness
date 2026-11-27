@@ -699,3 +699,64 @@ assert_out "an accepted change set did not reach complete" "initiative complete"
 echo "an accepted change set reaches complete"
 
 echo "=== NON-CONVERGING CHANGE-SET REVIEW PASS OK ==="
+
+# ---------------------------------------------------------------------------
+# PASS 7 -- autopilot: one command, and nothing else.
+#
+# In a repository that has a commit, `idea init` turns autopilot on. `idea new
+# --autopilot` is then the whole run: the PRD and the plan are approved, the
+# change set is reviewed, approved and applied in a release worktree, the
+# initiative is verified, and the release branch is merged into the branch the
+# run started from -- with no review, apply, verify or next command in between.
+# This pass types none of them; it only waits and then looks.
+# ---------------------------------------------------------------------------
+echo "=== AUTOPILOT PASS ==="
+AAPROJ="$TMPROOT/autopilot"
+mkdir -p "$AAPROJ"
+cd "$AAPROJ"
+git init -q
+git config user.name "idea-harness-smoke"
+git config user.email "smoke@example.invalid"
+git checkout -q -b main
+printf 'seed\n' >seed.txt
+git add seed.txt
+git commit -q -m "seed"
+"$ROOT/bin/idea" init
+grep -q 'enabled: true' .idea-harness/harness.yaml || { echo "ERROR: idea init did not enable autopilot in a repository with a commit"; exit 1; }
+# Keep harness state out of the checkout the run merges into: a merge refuses
+# over uncommitted changes, and `idea init` leaves .idea-harness/ untracked.
+printf '.idea-harness/\n' >>.git/info/exclude
+
+# `idea status` and the git log are the only things this pass reads while it
+# waits. Never `idea next`: it is not read-only, it runs the next step.
+#
+# Output is captured and then grepped, not piped into `grep -q`: under pipefail
+# a grep that exits on its first match can fail the pipeline with SIGPIPE (see
+# assert_out), and a predicate that always fails would only ever time out.
+autopilot_complete() {
+  local out
+  out=$("$ROOT/bin/idea" status 2>/dev/null) || return 1
+  printf '%s' "$out" | grep -q 'complete'
+}
+autopilot_merged() {
+  local out
+  out=$(git -C "$AAPROJ" log --oneline main 2>/dev/null) || return 1
+  printf '%s' "$out" | grep -q 'Merge idea/'
+}
+
+"$ROOT/bin/idea" new "A shared shopping list" --autopilot
+wait_for "the autopilot run to complete" 90 autopilot_complete
+wait_for "the release to be merged into main" 30 autopilot_merged
+
+# The run's commits are on the release branch, one per change set, in the M10
+# format, and the work is in the checkout the run started from.
+ALOG=$(git log --oneline --all)
+printf '%s' "$ALOG" | grep -q '(CHG-1)' || { echo "ERROR: no CHG-1 commit"; printf '%s\n' "$ALOG"; exit 1; }
+test -f "$AAPROJ/hello.txt" || { echo "ERROR: the merged work is not in the checkout"; exit 1; }
+ABRANCHES=$(git branch --list 'idea/*')
+[ -n "$ABRANCHES" ] || { echo "ERROR: the release branch was not kept"; exit 1; }
+# The user's own files are where they were.
+[ "$(cat seed.txt)" = "seed" ] || { echo "ERROR: the run changed seed.txt"; exit 1; }
+echo "idea new --autopilot ran from the idea to a merged release with no other command"
+
+echo "=== AUTOPILOT PASS OK ==="

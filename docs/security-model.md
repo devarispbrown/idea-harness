@@ -353,6 +353,34 @@ Several properties hold regardless of how the disposition is invoked:
   finding's disposition away from `not_a_secret` removes the entry it created, so the sweep denies
   that value again.
 
+## Autopilot and the approval model
+
+"A human approves every change set" is the default, and it stops being true when a project turns on
+`autopilot.enabled` (see [configuration.md](configuration.md#the-run-no-human-action-by-default)).
+What does not change is the principle above: **autopilot never approves past a system deny.**
+
+- **The approver is recorded.** Every approval autopilot makes (the PRD and the plan after their
+  review, each change set, its apply, and the fix rounds that send a change set back) is an event
+  whose actor is `autopilot`. A human's is `human`. Counting `human` events counts the human
+  actions of a run.
+- **One decision point.** `Engine.CanAutoApprove` is the only place that decides a change set is
+  clean. A change set with any finding that has not been resolved the way `denyReviewOpenBlocking`
+  resolves it (fixed, accepted by a human, or a reviewer's finding a human judged wrong) is not
+  clean. A finding autopilot closes itself, when it sends a change set back, is closed as
+  `rejected` by `autopilot`, which does not resolve a block for any other reader.
+- **Hard stops are not sent back.** A credential (`secret_sweep`, in the change set or in a check's
+  output), `path_escape`, `host_exec` and `blob_digest_mismatch` park the task on the spot
+  (`hard_stop`). Nothing in autopilot, and no round, signs one off; a `not_a_secret` or
+  `accepted_risk` disposition still needs a human.
+- **Everything else is not overridden either, it is fixed.** A protected path, a suppression or a
+  verify tamper is not approved by autopilot; it goes back to the agent with the finding, and the
+  change set is applied only once a later one is clean. A task that cannot get there is parked, and
+  the release is not merged.
+- **The caps are the brake.** Rounds, agent minutes and measured dollars; a cap parks the run.
+- **Criteria that need a person.** A requirement whose only open criteria are `needs_manual` counts
+  as verified under autopilot, so the run can finish without one; they remain `needs_manual` in the
+  coverage and the run report. That is autopilot's one relaxation of the verification gate.
+
 ## Engine-assigned trust tiers
 
 A *trust tier* rates what an executor may do, and is distinct from the *trust levels* in

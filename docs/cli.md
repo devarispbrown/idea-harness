@@ -16,7 +16,7 @@ if this file has drifted.
 | Command | What it does | Flags | `--json` |
 | --- | --- | --- | --- |
 | `idea init [<dir>]` | initialize a project (defaults to the current directory) | none | takes no flags |
-| `idea new "<idea>" [--doc <path> …] [--file <path>\|-] [--from <initiative>] [--no-wait]` | create an initiative and start the workflow; brief from --file/stdin or --doc | `--doc`, `--file`, `--from`, `--no-wait`, `--wait` | no |
+| `idea new "<idea>" [--doc <path> …] [--file <path>\|-] [--from <initiative>] [--autopilot] [--no-wait]` | create an initiative and start the workflow; brief from --file/stdin or --doc | `--autopilot`, `--doc`, `--file`, `--from`, `--no-wait`, `--wait` | no |
 | `idea status [<initiative>]` | show initiative + current work | `--json` | yes |
 | `idea changed [<initiative>]` | show What Changed since last look | `--json` | yes |
 | `idea decisions` | list open/blocked decisions | `--json` | yes |

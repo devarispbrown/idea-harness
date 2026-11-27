@@ -3554,6 +3554,8 @@ func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, http.StatusConflict, err)
 			return
 		}
+		// The rejected change set's task is open again: autopilot carries on.
+		s.rt.startAutopilot(pr, projectID, cs.InitiativeID)
 		writeJSON(w, http.StatusOK, map[string]string{"status": string(domain.ChangeSetRejected)})
 	case "retry":
 		opID, err := s.rt.RetryConflictedApply(r.Context(), projectID, cs.InitiativeID, cs.ID)
@@ -3691,6 +3693,9 @@ func (s *Server) handleReviewChangeSet(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	// A verdict that reopens the task, or approves the change set, releases a
+	// parked autopilot run.
+	s.rt.startAutopilot(pr, r.PathValue("projectId"), cs.InitiativeID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reviewed"})
 }
 

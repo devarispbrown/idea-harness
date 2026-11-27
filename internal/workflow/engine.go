@@ -99,6 +99,10 @@ type Engine struct {
 	// The wrapper keeps the wrapped executor's Name, so the trust gate still
 	// judges the real kind. Nil outside tests.
 	testWrapExecutor func(executor.Executor) executor.Executor
+	// testSkipAutopilotGate, also tests only, leaves a clean change set at
+	// review_required under autopilot instead of approving and applying it, so
+	// a test can drive the approve and apply steps itself.
+	testSkipAutopilotGate bool
 
 	// mu serializes the state-mutating operations (execute/apply/revert) so two
 	// concurrent invocations cannot race on the same task or workspace.
@@ -1581,11 +1585,22 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 					return domain.InitiativeFailed, err
 				}
 			}
-			if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativeApproved, RoleAdversarialReviewer); err != nil {
+			// autopilot.prd_gate brings back the stop at the PRD: a PRD that passed
+			// its review waits for `idea approve` like one that did not.
+			if ap := e.snapshotConfig().cfg.Autopilot; ap.Enabled && ap.PRDGate {
+				if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPRDReview, RoleOrchestrator); err != nil {
+					return domain.InitiativeFailed, err
+				}
+				return domain.InitiativeNeedsHumanJudgment, nil
+			}
+			// With autopilot on, the approval of a PRD that passed its review is
+			// autopilot's (so a run has no transition by a human to count).
+			approver := e.reviewApprovalActor()
+			if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativeApproved, approver); err != nil {
 				return domain.InitiativeFailed, err
 			}
 			// The reviewed PRD's requirements are now approved (§17, review B4).
-			if err := e.db.ApproveRequirements(ctx, initiativeID, RoleAdversarialReviewer); err != nil {
+			if err := e.db.ApproveRequirements(ctx, initiativeID, approver); err != nil {
 				return domain.InitiativeFailed, err
 			}
 			return domain.InitiativeApproved, nil

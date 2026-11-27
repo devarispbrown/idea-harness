@@ -11,6 +11,37 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
+  `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD
+  passes its review the daemon starts one driver, which is `idea next --until-human` running in the
+  engine. A PRD and a plan that pass their review are approved as `autopilot` (the plan's verify
+  commands frozen as for a human approval); a plan with a defect is regenerated once and then parks
+  the run. Right after the adversarial review `Engine.CanAutoApprove` decides whether a change set
+  is clean, and a clean one goes `review_required → approved → applied` as `autopilot`, in the
+  release worktree. Everything else (a failed check or `verify`, any blocking review finding, a
+  suppression, a verify tamper, a protected path) goes back to the same task as a fix round, whose
+  brief now also carries the open blocking findings and the failing criteria; `max_rounds_per_task`,
+  `max_rounds_per_release` and a no-progress rule bound it, and a task that runs out is parked as
+  `fix_rounds_exhausted` while independent tasks continue. Only a credential, `path_escape`,
+  `host_exec`, `blob_digest_mismatch` or a cap (`cap_hit`, or `budget_exceeded` for measured
+  dollars) stops anything else; the minute cap is the sum of the agent runs' wall time. A daemon
+  restart pauses a running run and resumes it. New: `store.ActorAutopilot`, the judgment reasons
+  `fix_rounds_exhausted`, `cap_hit` and `hard_stop`, the `idea new --autopilot` flag, the
+  `gate CHG-n` and `parked` answers of `idea next` under autopilot, and the adversarial reviewer's
+  `verify_hollow` check (contract 1.4.0). Under autopilot a criterion that needs a person stays
+  `needs_manual` but no longer holds its requirement back. A parked run restarts by itself when a
+  cap it stopped at is raised (a budget change, a config reload) or a person's execute, retry or
+  approve ends, and the driver waits for another operation's claim instead of ending. A fix round
+  that fails the way the one before it did (same failing tests or the same findings, compared by
+  identity, after at least two rounds) parks the task; a failed agent run's wall time counts toward
+  `max_release_minutes`. **Not everything is autopilot-only:** the `verify_hollow` check applies in
+  both modes, whenever a change set's task implements a criterion that has a `verify` command (the
+  change-set reviewer is then shown the criteria and asked for it, and a hollow test is a blocking
+  finding), and a coding-agent run that fails, times out or is cancelled now records its wall time
+  on the run. Otherwise, with autopilot off nothing changes. See
+  [configuration.md](docs/configuration.md#the-run-no-human-action-by-default) and
+  [security-model.md](docs/security-model.md#autopilot-and-the-approval-model).
+
 - **Acceptance criteria can be executable.** A criterion may carry an optional `verify` shell
   command, `verify_kind` (`command` or `manual`) and `manual_reason`; no migration, and criteria
   without them read as before. The PRD, plan and verification prompts ask for a command per

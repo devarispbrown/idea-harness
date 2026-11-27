@@ -16,6 +16,12 @@ import (
 // ActorOrchestrator is the default event actor for deterministic workflow steps.
 const ActorOrchestrator = "orchestrator"
 
+// ActorAutopilot is the actor of every transition autopilot makes in place of
+// a human: approving a PRD, a plan or a change set, applying it, or sending it
+// back to the agent. Counting HumanActor transitions therefore counts the
+// human actions of a run, and autopilot's own are never among them.
+const ActorAutopilot = "autopilot"
+
 // HumanActor is the actor identity for human actions (§11, §15).
 const HumanActor = "human"
 

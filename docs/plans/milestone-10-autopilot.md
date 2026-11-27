@@ -299,6 +299,57 @@ Plan defects (a cycle, an untraced task) get one automatic re-plan before they p
 - an apply conflict on the release branch: rebuild against the new base
 - `blast_radius`: one re-plan of that task
 
+**Decisions (S3, implemented):**
+
+- **One decision point.** `Engine.CanAutoApprove(ctx, cs) (ok, park, why)`. `ok` means clean.
+  `park == ""` means not clean and not a hard stop (a fix round). `park != ""` is a hard stop. It
+  is called from `executeTask` right after the adversarial review; a clean change set is approved
+  there as `autopilot` and applied at the end of the same call. The driver settles whatever the
+  gate left (`apSettleOne`), so a restart and an apply that failed take the same path.
+- **A round is one agent run.** `max_rounds_per_task` counts runs of a task, the first included.
+  `max_rounds_per_release` counts all of them. Caps are checked before a round starts.
+- **No-progress (revised after review).** Compares sets of identities with the task's previous
+  failed round: `check:tests#<hash of the failing test names>` (go test -json; a hash of the F3.1
+  excerpt for build or when no names parse), `criterion:<key>`, and
+  `finding:<code or category>@<path>#<hash of the message, numbers removed>`. Equal or a superset,
+  and only once at least two rounds have run, parks the task as `fix_rounds_exhausted`, so three
+  attempts are real when the failures change. A repeated `verify_hollow` with the same message is
+  covered; a reworded one is not.
+- **New reasons.** `fix_rounds_exhausted`, `cap_hit` (rounds, minutes) and `hard_stop`. No
+  existing `JudgmentReason` named a credential, `path_escape`, `host_exec` or a corrupt blob, so
+  the one `hard_stop` reason carries the deny code in the park record. The dollar cap parks as
+  the existing `budget_exceeded`, through the budget's own record.
+- **Parked tasks and the journal.** A parked task has no status of its own. Rounds, results, parks,
+  replans and pauses are `autopilot.*` events on the initiative (JSON in the event's operation), so
+  there is no new table and a restart reads the state back. A task is parked when its newest park
+  event has no later unpark. A change set that is sent back is rejected, and its blocking findings
+  are closed as `rejected` by `autopilot` so they do not hold the completion gate; the next brief
+  still lists them.
+- **Plan and PRD that do not pass.** A blocked plan review is regenerated once, then the run parks
+  on `plan_review`. A PRD review that did not converge parks on `prd_review`: autopilot approves a
+  PRD that passed, never one that did not. `prd_gate` / `plan_gate` park a passing one.
+- **Needs-a-person criteria (deviation from AC-4's spirit, under autopilot only).** Without this
+  the run could never reach `complete`, because the demo PRD, and any real one with a browser or
+  human criterion, has a `needs_manual` criterion. Under autopilot a requirement whose open
+  criteria are all `needs_manual` counts as verified; the criteria stay `needs_manual` in
+  `Coverage` and the report. With autopilot off nothing changes.
+- **Driver.** `Engine.DriveAutopilot` is the `next --until-human` loop inside the engine, built on
+  `NextAction`. It claims the initiative for one step at a time. The daemon starts it as an
+  `autopilot_drive` operation after the PRD run (and after a gated approval), and resumes an
+  interrupted one at the next start.
+- **Minutes.** The sum of the implementer runs' wall time (`ListAgentRunStats`). A run that fails,
+  times out or is cancelled now records its duration too, so killed runs count.
+- **Carrying on (review).** One driver per initiative (a slot map in the daemon). The driver waits
+  out a busy claim in 5 s steps, for at most the minutes the cap has left. When any launched
+  operation on an autopilot initiative ends, a driver starts if none is running and the initiative
+  is at `approved` / `plan_approved`; budget changes, review verdicts and conflict rejections do the
+  same. `Engine.ResumeCapParked` runs after every config reload and puts back to work a run parked
+  on `cap_hit` or `budget_exceeded` whose cap is now clear; the journal's round count is kept.
+- **verify_hollow (review).** Removed from the reviewer's standing prompt. The change-set review
+  gets it as an input only when an implemented criterion has a verify command, in both modes; the
+  CHANGELOG says so. Review retries: one. A failed apply that turns out to be a hard stop parks the
+  task. `AutopilotReport.ManualCriteria` lists the criteria that still need a person.
+
 ### 4.4 Caps (R4)
 
 These keys go in the `autopilot` block, and each must be finite:

@@ -322,13 +322,45 @@ func (e *Engine) requirementCovered(ctx context.Context, r domain.Requirement) (
 	if err != nil {
 		return false, err
 	}
+	var manual map[string]bool
+	if e.snapshotConfig().cfg.Autopilot.Enabled {
+		if manual, err = e.awaitingPersonCriteria(ctx, r); err != nil {
+			return false, err
+		}
+	}
 	count := 0
 	for i := range r.AcceptanceCriteria {
-		if passed[domain.CriterionKey(r.ID, i)] {
+		key := domain.CriterionKey(r.ID, i)
+		if passed[key] || manual[key] {
 			count++
 		}
 	}
 	return count == total, nil
+}
+
+// awaitingPersonCriteria are the criteria of r that a command cannot decide and
+// that nothing has failed: their newest evidence is needs_manual. Under
+// autopilot they do not hold the requirement, and so the release, back: the
+// run ends with no human action, and the criteria stay needs_manual, which is
+// what Coverage and the run report list as "needs you". A criterion whose
+// evidence says fail, and one with no evidence at all (its task was never
+// applied), is not here, and does hold it.
+func (e *Engine) awaitingPersonCriteria(ctx context.Context, r domain.Requirement) (map[string]bool, error) {
+	evs, err := e.db.ListEvidenceByRequirement(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	latest := map[string]domain.VerificationStatus{}
+	for _, ev := range evs { // oldest first, so the last write is the newest
+		latest[ev.CriterionKey] = ev.Status
+	}
+	out := map[string]bool{}
+	for k, st := range latest {
+		if st == domain.VerificationNeedsManual {
+			out[k] = true
+		}
+	}
+	return out, nil
 }
 
 // hasOpenBlockingFindings reports whether the initiative has any undisposed

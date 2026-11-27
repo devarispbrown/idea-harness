@@ -687,7 +687,19 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	agentSucceeded := false
 	defer func() {
 		if !agentSucceeded {
-			_ = e.db.SetRunStatus(context.Background(), agentRunID, domain.RunFailed, "implementer")
+			bg := context.Background()
+			// A run that failed, timed out or was cancelled still took wall time,
+			// and autopilot's minute cap counts it: record the duration (the success
+			// path writes its own manifest first, so one is never written twice).
+			if _, err := e.db.GetRunManifest(bg, agentRunID); err != nil {
+				spec := e.implementerModel()
+				_ = e.db.CreateRunManifest(bg, &domain.RunManifest{
+					RunID: agentRunID, RequestedModel: spec, ActualModel: spec,
+					Usage:     domain.RunUsage{DurationMS: time.Since(agentStart).Milliseconds()},
+					StartedAt: agentStart, FinishedAt: time.Now().UTC(),
+				})
+			}
+			_ = e.db.SetRunStatus(bg, agentRunID, domain.RunFailed, "implementer")
 		}
 	}()
 
@@ -1282,6 +1294,20 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		}
 	}
 
+	// Autopilot's gate (autopilot.go): the one decision point for approving a
+	// change set without a human. It runs right after the adversarial review,
+	// while the change set is still review_required, and only moves it to
+	// approved; the apply follows below, once the task and the run are
+	// recorded. With autopilot off this is skipped and nothing here changes.
+	autoApproved := false
+	if !rejected && !e.testSkipAutopilotGate && e.snapshotConfig().cfg.Autopilot.Enabled {
+		approved, err := e.autopilotGate(ctx, cs.ID)
+		if err != nil {
+			return domain.ChangeSet{}, err
+		}
+		autoApproved = approved
+	}
+
 	switch {
 	case rejected:
 		// Re-open the task so a re-execute produces a fresh change set; leaving it
@@ -1358,6 +1384,18 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		return domain.ChangeSet{}, err
 	}
 	agentSucceeded = true
+
+	// The apply half of the gate. A failure is not an error of this run: the
+	// change set is left approved or conflicted and the autopilot driver
+	// settles it (apSettleOne), exactly as it does after a restart.
+	if autoApproved {
+		if err := e.ApplyChangeSet(ctx, initiativeID, cs.ID); err != nil {
+			if ctx.Err() != nil {
+				return domain.ChangeSet{}, err
+			}
+			e.recordAutopilot(ctx, initiativeID, "apply of "+cs.HumanID+" failed: "+err.Error())
+		}
+	}
 
 	got, err := e.db.GetChangeSet(ctx, cs.ID)
 	if err != nil {
@@ -4054,7 +4092,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	// was no way to make THIS review block on demand, which is why five smoke
 	// passes and every audit missed the live-lock behind it.
 	runID, obj, err := e.runModel(ctx, cs.InitiativeID, StageReview, RoleAdversarialReviewer, ChangeSetReviewSchemaName, schema.Review,
-		[]ccontext.Input{
+		append([]ccontext.Input{
 			{Selector: "immutable_policy", Content: "Independently challenge the change set. Emit structured findings. Never set accepted_risk. " +
 				"For each finding, set `path` to the file it is about when it names one, and `in_diff` to whether it is about code this change set actually touches. " +
 				"Every finding must cite the specific line or path in the change set and a CONCRETE failure input or scenario that would trigger it -- not a generic category of risk. " +
@@ -4064,7 +4102,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 				"Do not raise a finding about the syntax, validity, or type of a `[REDACTED]` span, and do not treat one as evidence the file fails to build or parse; a genuine build/test failure is reported separately as its own deterministic-check finding, never inferred from a masked span."},
 			{Selector: "project_scale", Content: scaleAndConventions(scale, chg, rigor, conventions)},
 			{Selector: "change_set", Content: renderChangeSet(cs, e.RenderPatch(cs))},
-		},
+		}, e.verifyHollowInputs(ctx, cs)...),
 		"Adversarial review of change set "+cs.HumanID+".",
 	)
 	if err != nil {

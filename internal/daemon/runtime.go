@@ -58,6 +58,10 @@ type Runtime struct {
 	// nothing runs uncancelled past the stop and Add never races Wait.
 	ops     sync.WaitGroup
 	closing bool
+	// drivers holds the initiatives that have an autopilot driver running, so
+	// there is exactly one per initiative (autopilot.go).
+	driversMu sync.Mutex
+	drivers   map[string]bool
 	// swept is closed once the startup sweep of a dead daemon's leftovers has
 	// finished. Operations wait for it, so the sweep cannot remove one of
 	// this daemon's own agents.
@@ -472,6 +476,8 @@ func (r *Runtime) ReloadProject(ctx context.Context, projectID string) (*project
 	r.mu.Unlock()
 	// A no-op unless the integrations section or its tokens changed.
 	r.configureIntegrations(projectID, newPr)
+	// A raised cap may be what a parked autopilot run was waiting for.
+	r.resumeCapParked(newPr, projectID)
 	return newPr, nil
 }
 
@@ -690,6 +696,9 @@ func (r *Runtime) launchOperation(opID string, fn func(ctx context.Context)) {
 		case <-ctx.Done():
 		}
 		defer r.unregisterCancel(opID)
+		// When an operation on an autopilot initiative ends, make sure a driver
+		// is running for it (a no-op if one is, or if autopilot is off).
+		defer r.driveAfterOperation(opID)
 		// These goroutines are detached, so net/http's per-request recovery does
 		// not reach them: one panic in a pipeline took the whole daemon down,
 		// including any other operation mid-apply between committing files and
@@ -1087,6 +1096,13 @@ func (r *Runtime) StartInitiativeWithDocs(ctx context.Context, projectID, title,
 			r.failOperation(opID, ini.ID, "initiative run failed", bg, pr, runErr, true)
 			return
 		}
+		// With autopilot on, a PRD that passed its review is the last thing a
+		// person does: the driver takes it from here (autopilot.go). It is
+		// started before this operation is marked done, so a client that waits
+		// for this one never sees the initiative at rest with nobody driving it.
+		if status == domain.InitiativeApproved {
+			r.startAutopilot(pr, projectID, ini.ID)
+		}
 		pr.db.SetOperationStatus(context.WithoutCancel(bg), opID, domain.OperationSucceeded, ini.ID)
 		r.log.Info("initiative run complete", "initiative", ini.ID, "status", status)
 	})
@@ -1133,6 +1149,8 @@ func (r *Runtime) ApproveInitiative(ctx context.Context, projectID, initiativeID
 		}
 		return "", err
 	}
+	// A PRD held at autopilot.prd_gate: approving it releases the run.
+	r.startAutopilot(pr, projectID, initiativeID)
 	return domain.InitiativeApproved, nil
 }
 
@@ -2353,6 +2371,8 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 		}
 		pr.db.SetOperationStatus(context.WithoutCancel(bg), opID, domain.OperationSucceeded, initiativeID)
 		r.log.Info("plan approval complete", "initiative", initiativeID, "status", status)
+		// A plan held at autopilot.plan_gate: approving it releases the run.
+		r.startAutopilot(pr, projectID, initiativeID)
 	})
 	return opID, nil
 }
@@ -2524,6 +2544,11 @@ func (r *Runtime) reconcileStaleOperations(ctx context.Context, pr *projectRunti
 			_ = pr.db.SetOperationFailed(ctx, op.ID, domain.OperationFailed,
 				"the daemon restarted while this operation was running, so it could not finish")
 			if op.InitiativeID == "" {
+				continue
+			}
+			// An autopilot run that a restart interrupted is paused and resumed,
+			// not failed.
+			if r.resumeInterruptedAutopilot(ctx, pr, op) {
 				continue
 			}
 			// Only an initiative this operation actually claimed. Not every

@@ -1,5 +1,5 @@
 name: adversarial_reviewer
-version: "1.3.0"
+version: "1.4.0"
 competencies:
   - independently challenge artifacts and requirements
   - produce structured findings with severity, confidence, category, evidence, impact, recommendation
@@ -28,4 +28,5 @@ checks:
   - producer actor differs from reviewer actor
   - disposition uses the six-value enum
   - requirement serves no objective / objective has no measurable metric
+  - "verify_hollow: when a criterion's verify command runs tests, does each such test assert the criterion's metric, target and condition?"
 tools: []

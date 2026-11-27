@@ -895,10 +895,21 @@ func (e *Engine) runExecutionPlanReview(ctx context.Context, initiativeID string
 		// B1): the findings stand but do not gate plan approval.
 		e.log.Info("plan review passed (quick, advisory)", "initiative", initiativeID, "findings", len(all))
 	}
+	// autopilot.plan_gate brings back the stop at the plan. The verify commands
+	// are frozen by whoever approves it (ApprovePlan), not here.
+	if ap := e.snapshotConfig().cfg.Autopilot; ap.Enabled && ap.PlanGate {
+		if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPlanReview, RoleOrchestrator); err != nil {
+			return domain.InitiativeFailed, err
+		}
+		return domain.InitiativeNeedsHumanJudgment, nil
+	}
+	// Plan approval, by the review (automatic) or by autopilot: the acceptance
+	// criteria's verify commands are frozen first, so the implementer cannot edit
+	// what it is graded on. The same call serves both.
 	if err := e.freezeVerifyCommands(ctx, initiativeID); err != nil {
 		return domain.InitiativeFailed, err
 	}
-	if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativePlanApproved, RoleAdversarialReviewer); err != nil {
+	if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativePlanApproved, e.reviewApprovalActor()); err != nil {
 		return domain.InitiativeFailed, err
 	}
 	return domain.InitiativePlanApproved, nil
