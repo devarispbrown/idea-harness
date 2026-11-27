@@ -3,6 +3,7 @@
 package project
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
+	"github.com/devarispbrown/idea-harness/internal/git"
 	"github.com/devarispbrown/idea-harness/internal/roles"
 )
 
@@ -75,6 +77,19 @@ func InitConfig(rootPath string) error {
 	hCfg.Network = config.NetworkDisabled
 	hCfg.Review = config.ReviewConfig{MaxCycles: 3}
 	hCfg.Providers = map[string]config.ProviderConfig{}
+	// New projects start with autopilot on and every cap written out, plus a
+	// measured-spend cap (milestone 10, §2). Existing projects keep their file.
+	//
+	// Autopilot runs in a git worktree started from HEAD, so it is switched on
+	// only where one is possible right now: a git repository with a commit. In
+	// any other folder the file carries no autopilot block at all, because
+	// `enabled: true` there would make every execute refuse until someone
+	// edited the file; making a first commit and setting autopilot.enabled
+	// turns it on later. The spend cap is written either way.
+	if git.IsRepository(rootPath) && git.HasCommits(context.Background(), rootPath) {
+		hCfg.Autopilot = config.NewProjectAutopilot()
+	}
+	hCfg.Budget.DefaultInitiativeUSD = config.InitDefaultInitiativeUSD
 	if err := writeYAML(filepath.Join(dir, harnessYAML), hCfg); err != nil {
 		return err
 	}

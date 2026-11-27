@@ -299,8 +299,7 @@ func TestApplyGitCommitBranchPerInitiativeCreatesAndReuses(t *testing.T) {
 // TestApplyGitCommitBranchPerInitiativeRestoresOriginalBranchOnCommitFailure
 // pins review MEDIUM #4's other half: `checkout -b idea/<slug>` succeeds
 // (EnsureInitiativeBranch completes the switch), but the change set's own
-// commit then genuinely fails -- forced here by configuring commit signing
-// with a nonexistent gpg program, so `git commit` fails for a reason that has
+// commit then genuinely fails -- forced here by an empty committer identity, so `git commit` fails for a reason that has
 // nothing to do with the checkout that already succeeded. Before the fix,
 // ApplyChangeSet restored the workspace's file content and marked the change
 // set conflicted, but left the repository checked out on the initiative's
@@ -308,10 +307,11 @@ func TestApplyGitCommitBranchPerInitiativeCreatesAndReuses(t *testing.T) {
 func TestApplyGitCommitBranchPerInitiativeRestoresOriginalBranchOnCommitFailure(t *testing.T) {
 	eng, db, iniID, workspace := realGitCommitFixture(t, "main", config.GitConfig{BranchPerInitiative: true})
 	// Force the eventual `git commit` to fail without touching `checkout`:
-	// commit.gpgsign tries to invoke gpg.program only at the commit step.
+	// An empty committer identity fails only at the commit step. (Signing can
+	// no longer force the failure: harness commits are always unsigned.)
 	for _, args := range [][]string{
-		{"config", "commit.gpgsign", "true"},
-		{"config", "gpg.program", filepath.Join(t.TempDir(), "no-such-gpg-binary")},
+		{"config", "user.name", ""},
+		{"config", "user.email", ""},
 	} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = workspace
@@ -534,5 +534,47 @@ func TestApplyGitCommitWarnsOnDetachedHEAD(t *testing.T) {
 	}
 	if !strings.Contains(got.GitCommitWarning, "detached") {
 		t.Errorf("GitCommitWarning = %q, want it to mention detached HEAD", got.GitCommitWarning)
+	}
+}
+
+// TestCommitMessage is AC-8: an applied change set's commit subject is
+// `<TASK-n>: <title> [REQ-a, REQ-b] (CHG-n)`, with the requirement codes in
+// numeric order, under git.branch_per_initiative with autopilot off.
+func TestCommitMessage(t *testing.T) {
+	eng, db, iniID, workspace := realGitCommitFixture(t, "main", config.GitConfig{BranchPerInitiative: true})
+	ctx := context.Background()
+	var reqIDs []string
+	for i := 0; i < 11; i++ {
+		r := &domain.Requirement{InitiativeID: iniID, Statement: fmt.Sprintf("requirement %d", i+1), Priority: domain.PriorityMust}
+		if err := db.CreateRequirement(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		reqIDs = append(reqIDs, r.ID)
+	}
+	task := &domain.Task{InitiativeID: iniID, Title: "export\nendpoint", Statement: "build it", Priority: domain.PriorityMust}
+	// REQ-10 and REQ-2 are passed out of order on purpose.
+	if err := db.CreateTaskMulti(ctx, task, []string{reqIDs[9], reqIDs[1]}, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := eng.Execute(ctx, iniID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.ReviewChangeSet(ctx, iniID, cs.ID, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.ApplyChangeSet(ctx, iniID, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.GetChangeSet(ctx, cs.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.GitCommitSHA == "" {
+		t.Fatalf("not committed: %q", got.GitCommitWarning)
+	}
+	want := fmt.Sprintf("%s: export endpoint [REQ-2, REQ-10] (%s)", task.Code, got.HumanID)
+	if subject := gitOutTest(t, workspace, "log", "-1", "--pretty=format:%s"); subject != want {
+		t.Fatalf("commit subject = %q, want %q", subject, want)
 	}
 }

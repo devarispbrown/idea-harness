@@ -55,9 +55,9 @@ const blastRadiusExampleLimit = 10
 // Snapshots taken BEFORE the agent runs use fsdiff.Snapshot with no options:
 // that content came from seedWorkRoot, which already applied the workspace's
 // ignore rules once when it copied the files in.
-func (e *Engine) afterRunSnapshotOptions() []fsdiff.SnapshotOption {
+func (e *Engine) afterRunSnapshotOptions(root string) []fsdiff.SnapshotOption {
 	return []fsdiff.SnapshotOption{
-		fsdiff.WithWorkspaceIgnore(e.workspaceRoot),
+		fsdiff.WithWorkspaceIgnore(root),
 		fsdiff.WithSanityCap(snapshotSanityMaxFiles, snapshotSanityMaxBytes),
 	}
 }
@@ -327,9 +327,9 @@ func (e *Engine) taskHasAppliedChangeSet(ctx context.Context, taskID string) (bo
 // stack it was working in at all, or even that it was joining an existing
 // project rather than starting from nothing).
 func (e *Engine) runPlanner(ctx context.Context, initiativeID string, task domain.Task) (string, error) {
-	stack := detectStack(e.workspaceRoot)
-	scale := projectScaleOf(ctx, e.workspaceRoot)
-	projectContext := proportionateContext(scale, stack, projectConventions(e.workspaceRoot))
+	stack := detectStack(e.rootFor(initiativeID))
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
+	projectContext := proportionateContext(scale, stack, projectConventions(e.rootFor(initiativeID)))
 
 	// ICP re-run defect H: a founder-journey run answered "keys in an env
 	// var" and the implementer built a JSON config file instead, because
@@ -395,7 +395,7 @@ func (e *Engine) runPlanner(ctx context.Context, initiativeID string, task domai
 	// run -- naming the actual commands here removes any reason to install
 	// one. This is deliberately the only addition this defect makes to the
 	// brief; it does not touch the rest of runPlanner's assembly above.
-	b.WriteString(checkCommandsBriefNote(e.cfg, e.workspaceRoot))
+	b.WriteString(checkCommandsBriefNote(e.cfg, e.rootFor(initiativeID)))
 	// Deterministic like its neighbour: the rule the suppression finding
 	// (deny.go, recordSuppressionFindings) enforces after the run.
 	b.WriteString(testIntegrityBriefNote())
@@ -521,6 +521,12 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// D-a: a rerun note applies to this one Execute only (see currentNoteOverride
 	// below), the same lifetime as SetModelOverride/clearModelOverride for retry.
 	defer e.clearNoteOverride(initiativeID)
+
+	// An autopilot initiative works in its own release worktree, never in the
+	// user's checkout; create it before anything reads the workspace.
+	if _, err := e.EnsureAutopilotWorkspace(ctx, initiativeID); err != nil {
+		return domain.ChangeSet{}, err
+	}
 
 	// In a wave, independent peers run concurrently from the same base, so a
 	// peer's open change set is expected, not a refusal; overlapping edits are
@@ -659,7 +665,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		Brief:         brief,
 		WorkRoot:      filepath.Join(root, "work", initiativeID, task.ID),
 		ExtraFiles:    e.testExtraFiles,
-		ProjectRoot:   e.workspaceRoot,
+		ProjectRoot:   e.rootFor(initiativeID),
 	}
 
 	// Record a durable run for the implementer step (review B7). The run is
@@ -707,7 +713,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// orchestrator computes the real diff itself — never trusting the executor's
 	// self-declaration (review B3).
 	// The agent works on a fresh copy of the workspace (see seed.go).
-	seedSkipped, err := seedWorkRoot(ctx, e.workspaceRoot, req.WorkRoot, e.detectCredential)
+	seedSkipped, err := seedWorkRoot(ctx, e.rootFor(initiativeID), req.WorkRoot, e.detectCredential)
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
@@ -845,7 +851,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// afterRunSnapshotOptions applies the workspace's own .gitignore and a
 	// sanity cap on top of fsdiff's always-on default exclusions (review
 	// defect #2).
-	after, err := fsdiff.Snapshot(req.WorkRoot, e.afterRunSnapshotOptions()...)
+	after, err := fsdiff.Snapshot(req.WorkRoot, e.afterRunSnapshotOptions(e.rootFor(initiativeID))...)
 	if err != nil {
 		return domain.ChangeSet{}, fmt.Errorf("workflow: execute: snapshot after: %w", err)
 	}
@@ -2118,15 +2124,19 @@ func (e *Engine) RestoreWorkspace(ctx context.Context, changeSetID, manifestDige
 	if e.workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
+	root := e.workspaceRoot
 	if cs, err := e.db.GetChangeSet(ctx, changeSetID); err == nil {
+		if root, err = e.releaseRoot(cs.InitiativeID); err != nil {
+			return fmt.Errorf("workflow: refusing to restore %s: %w", cs.HumanID, err)
+		}
 		if patch, err := e.loadPatch(cs); err == nil {
-			if stale := fsdiff.StalePost(e.workspaceRoot, patch.Files); len(stale) > 0 {
+			if stale := fsdiff.StalePost(root, patch.Files); len(stale) > 0 {
 				return fmt.Errorf("workflow: refusing to restore %s: the workspace changed since the interrupted apply: %s",
 					cs.HumanID, strings.Join(stale, "; "))
 			}
 		}
 	}
-	return fsdiff.Restore(e.workspaceRoot, pre, e.contentBlobs().Get)
+	return fsdiff.Restore(root, pre, e.contentBlobs().Get)
 }
 
 // waitForCompletion polls the executor until the attempt reaches a terminal
@@ -2340,7 +2350,7 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 	// toolchain markers live in the real checkout, and workRoot is a fresh
 	// copy per run that may not even exist yet the first time this runs
 	// (review #5, ICP re-run).
-	detectedBuild, detectedTest := detectCheckCommands(e.workspaceRoot)
+	detectedBuild, detectedTest := detectCheckCommands(e.rootFor(cs.InitiativeID))
 	appendFinding(e.checkPatchApplies(cs, files))
 	var fullBuild, fullTests checkRaw
 	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", checkDescriptions["build"], e.cfg.BuildCmd, detectedBuild, &fullBuild))
@@ -2474,7 +2484,7 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	image := e.cfg.Check.Image
 	imageNote := ""
 	if image == "" {
-		derived, evidence := detectToolchainImage(e.workspaceRoot)
+		derived, evidence := detectToolchainImage(e.rootFor(cs.InitiativeID))
 		if derived != "" {
 			image = derived
 			imageNote = "check.image not configured; derived " + evidence
@@ -2744,7 +2754,10 @@ func (e *Engine) ApplyChangeSet(ctx context.Context, initiativeID, changeSetID s
 	if fromStatus != domain.ChangeSetApproved && fromStatus != domain.ChangeSetReverted {
 		return fmt.Errorf("workflow: change set %q is not approved (status=%s)", cs.HumanID, cs.Status)
 	}
-	workspaceRoot := e.workspaceRoot
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return fmt.Errorf("workflow: cannot apply %s: %w", cs.HumanID, rootErr)
+	}
 	if workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
@@ -2925,7 +2938,7 @@ func (e *Engine) ApplyChangeSet(ctx context.Context, initiativeID, changeSetID s
 	// having been created. Rather than fix the error message to describe two
 	// flags, the semantics are made to match the one flag's own promise.
 	var commitSHA, commitWarning string
-	if e.cfg.GitCommit || e.cfg.Git.BranchPerInitiative {
+	if e.cfg.GitCommit || e.cfg.Git.BranchPerInitiative || e.cfg.Autopilot.Enabled || e.hasReleaseWorktree(initiativeID) {
 		sha, warning, err := e.commitChangeSet(ctx, cs, patch)
 		if err != nil {
 			_ = fsdiff.Restore(workspaceRoot, preImage, e.contentBlobs().Get)
@@ -3021,11 +3034,15 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// refusal or warning returns err == nil below, so the defer never fires
 	// for those -- staying on the initiative's branch there is the
 	// intended, working outcome, not a failure to recover from.
-	originalBranch := git.CurrentBranch(ctx, e.workspaceRoot)
+	root, inRelease, rootErr := e.commitRoot(cs.InitiativeID)
+	if rootErr != nil {
+		return "", "", rootErr
+	}
+	originalBranch := git.CurrentBranch(ctx, root)
 	var switchedBranch bool
 	defer func() {
 		if err != nil && switchedBranch {
-			if restoreErr := git.CheckoutBranch(context.Background(), e.workspaceRoot, originalBranch); restoreErr != nil && e.log != nil {
+			if restoreErr := git.CheckoutBranch(context.Background(), root, originalBranch); restoreErr != nil && e.log != nil {
 				e.log.Warn("commitChangeSet: could not restore the original branch after a commit failure",
 					"change_set", cs.HumanID, "branch", originalBranch, "err", restoreErr)
 			}
@@ -3036,14 +3053,15 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// (review H2): switching branches (below) while one of those is in
 	// progress is exactly the hazard the guard exists to prevent, so it must
 	// run first, not after branch-per-initiative has already moved HEAD.
-	if reason, guardErr := git.PreCommitGuardReason(ctx, e.workspaceRoot); guardErr != nil {
+	if reason, guardErr := git.PreCommitGuardReason(ctx, root); guardErr != nil {
 		return "", "", guardErr
 	} else if reason != "" {
 		return "", "not committed because " + reason, nil
 	}
 
 	var branchWarning string
-	if e.cfg.Git.BranchPerInitiative {
+	// A release worktree is already on the initiative's own branch.
+	if e.cfg.Git.BranchPerInitiative && !inRelease {
 		ini, iniErr := e.db.GetInitiative(ctx, cs.InitiativeID)
 		if iniErr != nil {
 			return "", "not committed: could not look up the initiative's branch: " + iniErr.Error(), nil
@@ -3059,7 +3077,7 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 		if catchUpErr != nil {
 			return "", "not committed: could not look up earlier applied change sets: " + catchUpErr.Error(), nil
 		}
-		branch, reason, warning, brErr := git.EnsureInitiativeBranch(ctx, e.workspaceRoot, ini.GitBranch, ini.Title, paths, catchUpFiles)
+		branch, reason, warning, brErr := git.EnsureInitiativeBranch(ctx, root, ini.GitBranch, ini.Title, paths, catchUpFiles)
 		if brErr != nil {
 			return "", "not committed: could not switch to the initiative's branch: " + brErr.Error(), nil
 		}
@@ -3082,24 +3100,13 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// The default-branch check runs AFTER the branch switch above (review
 	// H2): it must judge the initiative's own branch, once
 	// branch-per-initiative has switched to it, not whatever HEAD was before.
-	if reason, guardErr := git.DefaultBranchGuardReason(ctx, e.workspaceRoot, e.cfg.Git.AllowDefaultBranch); guardErr != nil {
+	if reason, guardErr := git.DefaultBranchGuardReason(ctx, root, e.cfg.Git.AllowDefaultBranch); guardErr != nil {
 		return "", "", guardErr
 	} else if reason != "" {
 		return "", "not committed because " + reason, nil
 	}
-	title := ""
-	if cs.TaskID != "" {
-		if tasks, err := e.db.ListTasks(ctx, cs.InitiativeID); err == nil {
-			for _, t := range tasks {
-				if t.ID == cs.TaskID {
-					title = t.Title
-					break
-				}
-			}
-		}
-	}
-	message := fmt.Sprintf("%s: %s", cs.HumanID, sanitizeCommitTitle(title))
-	sha, err = git.Commit(ctx, e.workspaceRoot, paths, message)
+	message := e.commitMessage(ctx, cs)
+	sha, err = git.Commit(ctx, root, paths, message)
 	return sha, branchWarning, err
 }
 
@@ -3177,7 +3184,10 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 	if cs.Status != domain.ChangeSetApplied {
 		return fmt.Errorf("workflow: cannot revert change set in status %q", cs.Status)
 	}
-	workspaceRoot := e.workspaceRoot
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return fmt.Errorf("workflow: cannot revert %s: %w", cs.HumanID, rootErr)
+	}
 	if workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
@@ -3237,6 +3247,7 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 	if err := e.db.MarkChangeSetReverted(ctx, changeSetID, store.ActorOrchestrator); err != nil {
 		return err
 	}
+	e.commitRevert(ctx, cs, patch, workspaceRoot)
 	// Review M2: rolling back the implementation must also roll back the
 	// verification verdict — the requirement returns to approved and the
 	// initiative leaves complete.
@@ -3431,7 +3442,10 @@ func (e *Engine) RevertBlockedReason(ctx context.Context, initiativeID, changeSe
 	if cs.Status != domain.ChangeSetApplied {
 		return "", nil
 	}
-	workspaceRoot := e.workspaceRoot
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return rootErr.Error(), nil
+	}
 	if workspaceRoot == "" {
 		return "", nil
 	}
@@ -3548,14 +3562,14 @@ func (e *Engine) CreatePR(ctx context.Context, initiativeID string) (string, err
 		}
 		return "", ErrNoInitiativeBranch
 	}
-	if e.workspaceRoot == "" {
+	if e.rootFor(initiativeID) == "" {
 		return "", fmt.Errorf("workflow: no canonical workspace root configured")
 	}
 	body, err := e.prBody(ctx, ini)
 	if err != nil {
 		return "", err
 	}
-	url, err := git.CreatePR(ctx, e.workspaceRoot, git.PRRequest{
+	url, err := git.CreatePR(ctx, e.rootFor(initiativeID), git.PRRequest{
 		Branch: ini.GitBranch,
 		Title:  ini.Title,
 		Body:   body,
@@ -3624,7 +3638,7 @@ func (e *Engine) PRChecks(ctx context.Context, changeSetID string) (git.PRChecks
 	if ini.PRURL == "" {
 		return git.PRChecksResult{}, ErrNoPR
 	}
-	return git.PRChecks(ctx, e.workspaceRoot, ini.GitBranch)
+	return git.PRChecks(ctx, e.rootFor(cs.InitiativeID), ini.GitBranch)
 }
 
 // ReviewChangeSet applies a human review verdict. "approved" runs the
@@ -4026,10 +4040,10 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	}
 	changeFiles := changeSetFilePaths(patch)
 
-	scale := projectScaleOf(ctx, e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(cs.InitiativeID))
 	chg := changeSize{Files: len(changeFiles), Lines: e.changeSetLines(patch)}
 	rigor := calibrateRigor(RigorLevel(e.cfg.Review.Rigor), scale, chg)
-	conventions := projectConventions(e.workspaceRoot)
+	conventions := projectConventions(e.rootFor(cs.InitiativeID))
 
 	// "change_set_review", not "review". The name is a demo/test discriminator
 	// only -- JSONSchemaName is read by nothing but the fake provider, and real
@@ -4064,7 +4078,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 		return "", nil, "", err
 	}
 	for i := range findings {
-		classifyDiffEvidence(&findings[i], changeFiles, e.workspaceRoot)
+		classifyDiffEvidence(&findings[i], changeFiles, e.rootFor(cs.InitiativeID))
 	}
 	findings = capFindings(findings, findingCap(rigor), rigor)
 	return runID, findings, rigor, nil

@@ -86,7 +86,10 @@ type Engine struct {
 	live          map[string]*liveAttempt
 	workRoot      string
 	workspaceRoot string
-	dotEnv        map[string]string // the project's .env, for provider keys
+	// release maps each autopilot initiative to its release worktree; see
+	// rootFor in release.go. The zero value is ready to use.
+	release releaseState
+	dotEnv  map[string]string // the project's .env, for provider keys
 	// testExtraFiles is a hook for internal/workflow's own tests only (review
 	// C's blast-radius guard fixtures): see executor.Request.ExtraFiles' doc
 	// comment. Always empty outside a test; no production code path sets it.
@@ -816,7 +819,7 @@ func displayModel(spec string) string {
 func (e *Engine) runFraming(ctx context.Context, initiativeID, idea string) error {
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Produce a concise IdeaBrief. When a fact is genuinely unknown and would change the framing, put it in open_questions prefixed [NEEDS CLARIFICATION] rather than inventing a value."},
-		{Selector: "project_scale", Content: proportionateContext(projectScaleOf(ctx, e.workspaceRoot), detectStack(e.workspaceRoot), projectConventions(e.workspaceRoot))},
+		{Selector: "project_scale", Content: proportionateContext(projectScaleOf(ctx, e.rootFor(initiativeID)), detectStack(e.rootFor(initiativeID)), projectConventions(e.rootFor(initiativeID)))},
 		{Selector: "task", Content: idea},
 	}
 	if docs := e.contextDocs(ctx, initiativeID); docs != "" {
@@ -1143,7 +1146,7 @@ func (e *Engine) runProductDefinitionRevising(ctx context.Context, initiativeID 
 	ini, _ := e.db.GetInitiative(ctx, initiativeID)
 	liveObjs, liveMetrics := e.liveOutcomes(ctx, initiativeID)
 
-	scale := projectScaleOf(ctx, e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
 	// Calibrated from the idea's own size and the project's scale (ICP
 	// re-run #1) -- NEVER from a requirement count this very step produces,
 	// which is exactly the circularity that made `auto` unable to select
@@ -1155,7 +1158,7 @@ func (e *Engine) runProductDefinitionRevising(ctx context.Context, initiativeID 
 
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Author a PRD with verifiable requirements and measurable acceptance criteria (metric + target + condition); state each requirement as a testable WHEN/IF … SHALL statement. Raise a decision only for a genuinely open, undecided choice; do not re-list decisions already marked DECIDED, and do not restate an open question as a decision. Do not re-raise a question that already exists (open or answered); only add genuinely new questions. Any review finding dispositioned 'mitigate' must be addressed directly: incorporate the mitigation into the requirements. When a requirement is shaped by one of the decisions you raise, set the requirement's 'decision' field to that decision's exact question text. When revising, if a requirement continues one already listed under Requirements below, set its 'code' field to that requirement's exact existing code (e.g. \"REQ-4\") so it is updated rather than duplicated; leave 'code' empty for a genuinely new requirement. State the product objectives this work exists to move -- outcomes for users or the business, not features -- each with at least one measurable metric (direction, target, a baseline only when known, an optional guardrail and cadence), and list in every requirement's 'objectives' field the objective(s) it serves; every requirement must serve at least one. When revising, keep each continuing objective's and metric's existing code (OBJ-n, MET-n) as its key. When a requirement or a decision rests on a fact, assumption or hypothesis listed under assertions -- one that, if false, would make it wrong -- list its ASM code(s) in that item's based_on; cite only codes listed there. When a requirement or decision depends on an input you do not have, do not guess: raise it in open_questions prefixed [NEEDS CLARIFICATION]."},
-		{Selector: "project_scale", Content: proportionateContext(scale, detectStack(e.workspaceRoot), projectConventions(e.workspaceRoot)) + requirementCountGuidance(rigor)},
+		{Selector: "project_scale", Content: proportionateContext(scale, detectStack(e.rootFor(initiativeID)), projectConventions(e.rootFor(initiativeID))) + requirementCountGuidance(rigor)},
 		{Selector: "task", Content: ini.Description},
 		{Selector: "requirements", Content: renderRequirements(reqs)},
 		{Selector: "objectives", Content: renderObjectives(liveObjs, liveMetrics, reqs)},
@@ -1439,7 +1442,7 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 		active := activeRequirements(reqs)
 
 		if rigor == "" {
-			scale := projectScaleOf(ctx, e.workspaceRoot)
+			scale := projectScaleOf(ctx, e.rootFor(initiativeID))
 			rigor = calibrateRigor(RigorLevel(snap.cfg.Review.Rigor), scale, changeSize{IdeaWords: ideaWordCount(ini.Description)})
 			if rigor == RigorQuick {
 				maxCycles = 1
@@ -1963,8 +1966,8 @@ func (e *Engine) DiscussDecision(ctx context.Context, decisionID, message string
 // (the citation policy and, from cycle 2, the prior cycle's findings); nil in
 // legacy mode, which sends exactly the prompt it always has.
 func (e *Engine) runAdversarialReview(ctx context.Context, initiativeID string, reqs []domain.Requirement, rigor RigorLevel, extra []ccontext.Input) (string, []domain.Finding, error) {
-	scale := projectScaleOf(ctx, e.workspaceRoot)
-	conventions := projectConventions(e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
+	conventions := projectConventions(e.rootFor(initiativeID))
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Independently challenge the PRD. Emit structured findings. Never set accepted_risk. " + reviewerSeverityGuidance(rigor, scale)},
 		{Selector: "project_scale", Content: scaleAndConventions(scale, changeSize{Requirements: len(reqs)}, rigor, conventions)},

@@ -570,11 +570,11 @@ func (e *Engine) runExecutionPlan(ctx context.Context, initiativeID string) erro
 		reqByCode[NormalizeRequirementRef(r.Code)] = r.ID
 	}
 
-	scale := projectScaleOf(ctx, e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
 	rigor := calibrateRigor(RigorLevel(e.snapshotConfig().cfg.Review.Rigor), scale, changeSize{Requirements: len(reqs)})
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Decompose the converged design into 2-4 Tasks, each shipping a working vertical slice end to end -- not one task per layer or per requirement. A Task implements one or more Requirements (referenced by code); it is fine, and expected, for one task to implement several. Only go finer than 2-4 tasks when the plan is genuinely that granular (many independent, unrelated slices). A decided human decision is authoritative and must not be contradicted. Keep the dependency graph acyclic; list dependencies by task title. For each task, declare every environment variable its code will read from process.env under env_vars: the exact name (e.g. STRIPE_SECRET_KEY), one sentence saying how the human obtains it, and the URL of the page where they create/read it. Omit env_vars entirely when a task needs none."},
-		{Selector: "project_scale", Content: scaleAndConventions(scale, changeSize{Requirements: len(reqs)}, rigor, projectConventions(e.workspaceRoot))},
+		{Selector: "project_scale", Content: scaleAndConventions(scale, changeSize{Requirements: len(reqs)}, rigor, projectConventions(e.rootFor(initiativeID)))},
 		{Selector: "task", Content: ini.Description},
 		{Selector: "requirements", Content: renderRequirements(reqs)},
 		{Selector: "decisions", Content: renderDecisions(decs)},
@@ -767,7 +767,7 @@ const PlanFindingTarget = "execution_plan"
 
 func (e *Engine) runExecutionPlanReview(ctx context.Context, initiativeID string) (domain.InitiativeStatus, error) {
 	tasks, _ := e.db.ListTasks(ctx, initiativeID)
-	scale := projectScaleOf(ctx, e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
 	rigor := calibrateRigor(RigorLevel(e.snapshotConfig().cfg.Review.Rigor), scale, changeSize{Requirements: len(tasks)})
 
 	rules := e.snapshotConfig().cfg.Review.Convergence.Effective()
@@ -1097,8 +1097,8 @@ func overlapCount(set map[string]bool, tokens []string) int {
 }
 
 func (e *Engine) runPlanAdversarialReview(ctx context.Context, initiativeID string, tasks []domain.Task, rigor RigorLevel, rules config.ConvergenceConfig) (string, []domain.Finding, error) {
-	scale := projectScaleOf(ctx, e.workspaceRoot)
-	conventions := projectConventions(e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
+	conventions := projectConventions(e.rootFor(initiativeID))
 	// "plan_review", not "review". The name is a demo/test discriminator only:
 	// JSONSchemaName is read by nothing but the fake provider. Real providers
 	// never see it at all -- runModel inlines the schema text into the system

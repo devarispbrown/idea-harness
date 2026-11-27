@@ -424,7 +424,7 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 	raw := map[string]string{}
 	blocked := false
 	if len(entries) > 0 {
-		if why := e.verifyImageMissing(); why != "" {
+		if why := e.verifyImageMissing(cs.InitiativeID); why != "" {
 			// Not a failure of the code: nothing can run the commands. Build and
 			// tests fail closed here because they are the project's own checks;
 			// a verify command is model output on a project that may have no
@@ -595,11 +595,11 @@ func goTestDisplay(out string) string {
 // verifyImageMissing returns why the check sandbox has no image to run verify
 // commands in ("" when it has one): the same two sources checkCommand reads,
 // check.image and the image derived from the project's toolchain markers.
-func (e *Engine) verifyImageMissing() string {
+func (e *Engine) verifyImageMissing(initiativeID string) string {
 	if e.cfg.Check.Image != "" {
 		return ""
 	}
-	derived, evidence := detectToolchainImage(e.workspaceRoot)
+	derived, evidence := detectToolchainImage(e.rootFor(initiativeID))
 	if derived != "" {
 		return ""
 	}

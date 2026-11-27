@@ -287,3 +287,26 @@ func TestCommitDisablesHooksFlagAndSanitizesEnv(t *testing.T) {
 		t.Errorf("git process env missing GIT_TERMINAL_PROMPT=0")
 	}
 }
+
+// TestCommitMessage is AC-8's format, and what is dropped when a change set
+// lacks a piece of it.
+func TestCommitMessage(t *testing.T) {
+	cases := []struct {
+		name, task, title string
+		reqs              []string
+		cs, want          string
+	}{
+		{"full", "TASK-3", "CSV writer", []string{"REQ-1", "REQ-4"}, "CHG-7", "TASK-3: CSV writer [REQ-1, REQ-4] (CHG-7)"},
+		{"one requirement", "TASK-1", "x", []string{"REQ-2"}, "CHG-1", "TASK-1: x [REQ-2] (CHG-1)"},
+		{"no requirements", "TASK-1", "x", nil, "CHG-1", "TASK-1: x (CHG-1)"},
+		{"no task", "", "x", nil, "CHG-1", "CHG-1: x"},
+		{"no title", "TASK-1", "", []string{"REQ-1"}, "CHG-1", "TASK-1 [REQ-1] (CHG-1)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CommitMessage(c.task, c.title, c.reqs, c.cs); got != c.want {
+				t.Fatalf("CommitMessage = %q, want %q", got, c.want)
+			}
+		})
+	}
+}

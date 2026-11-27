@@ -241,6 +241,21 @@ var harnessSchema = `{
       },
       "additionalProperties": false
     },
+    "autopilot": {
+      "type": "object",
+      "properties": {
+        "enabled":                { "type": "boolean" },
+        "prd_gate":               { "type": "boolean" },
+        "plan_gate":              { "type": "boolean" },
+        "release_gate":           { "type": "boolean" },
+        "auto_merge":             { "type": "boolean" },
+        "max_rounds_per_task":    { "type": "integer" },
+        "max_rounds_per_release": { "type": "integer" },
+        "max_release_minutes":    { "type": "integer" },
+        "max_parallel_tasks":     { "type": "integer" }
+      },
+      "additionalProperties": false
+    },
     "automations": {
       "type": "object",
       "properties": {
