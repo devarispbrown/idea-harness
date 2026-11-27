@@ -25,8 +25,8 @@ Explore & define
   questions                                  list open/answered questions
   answer <question> "<answer>" [<initiative>]
                                              answer an open question
-  resolve <decision> <option#>|"<resolution>" [<initiative>]
-                                             resolve an open decision, by option number or free text
+  resolve <decision|inbox-id> [<option#>|"<answer>"] [<initiative>]
+                                             resolve an open decision by option number or free text, or any inbox item (`idea inbox` lists them: decision:DEC-1, parked:TASK-2, manual:REQ-1#0, release:…)
   reopen-decision <decision> [<initiative>]  return a resolved decision to open
   accept-recommendations                     resolve every open decision with its own recommendation
   triage                                     show the ranked "needs your judgment" view
@@ -67,7 +67,8 @@ Build
                                              approve, reject, request changes on, or rerun a change-set review; --accept-findings signs off findings
   executors                                  list executors + capabilities
   executors setup [<kind>]                   wire a coding agent (hermes, omp, acp, or openhands)
-  watch                                      watch a run live
+  watch [<initiative>] [--json]              follow a run live: the task table under autopilot (--json: one status object per change), the PRD run otherwise
+  run [--until-done]                         run the initiative to the end: under autopilot, follow the daemon's driver and print the run report; otherwise the `next` loop (--until-done keeps going until a person is needed)
   run events <run-id|current> [<initiative>] [--follow] [--json]
                                              print a coding-agent run's events (--follow tails live, --json one object per line)
   runs remote [<initiative>] [--all] [--json]
@@ -85,6 +86,11 @@ Verify & review
   verify [<req>]                             run the verification gate; record evidence with --pass/--fail/--waive
   next [--until-human]                       run the next automatable step (--until-human: keep going until a human decision)
   risk                                       show the deterministic risk profile
+  inbox [<initiative>] [--json]              list everything that needs you (decisions, questions, findings, parked tasks, manual criteria, a release waiting), each with the command that resolves it
+  release show|approve [--pr]|discard        the finished release: show the run report, merge it (or open a pull request with --pr), or discard its branch
+  release show [<initiative>] [--json]       print the run report: per requirement what was verified and how, commits, hotspots, spend, how the branch ended
+  release approve [--pr] [<initiative>]      merge idea/<slug> into the branch the run started from, or push it and open a pull request
+  release discard [<initiative>]             remove the release worktree and delete its branch (refused while the branch is not merged)
 
 Understand the graph
   why <type> <id>                            show the provenance chain

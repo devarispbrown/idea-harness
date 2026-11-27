@@ -46,7 +46,6 @@ var (
 // deliberately NOT made to drive on its own — that would spend model budget
 // through design and implementation before anyone has read the PRD.
 func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
-	flags := a.flags
 	c, projectID, err := connect()
 	if err != nil {
 		return err
@@ -55,6 +54,12 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), stdout, stderr)
+}
+
+// nextLoop is cmdNext on a resolved initiative; `idea run` shares it.
+func nextLoop(c *client, projectID, iniID string, untilHuman bool, stdout, stderr io.Writer) error {
+	flags := parsedFlags{bools: map[string]bool{"--until-human": untilHuman}}
 
 	previous := ""
 	for step := 0; ; step++ {

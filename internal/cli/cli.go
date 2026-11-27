@@ -102,7 +102,7 @@ func commands() []command {
 		{names: []string{"decisions"}, usage: "decisions", summary: "list open/blocked decisions", flags: jsonFlag, maxPositional: 1, run: cmdDecisions, inHelp: true},
 		{names: []string{"questions"}, usage: "questions", summary: "list open/answered questions", flags: jsonFlag, maxPositional: 1, run: cmdQuestions, inHelp: true},
 		{names: []string{"answer"}, usage: `answer <question> "<answer>" [<initiative>]`, summary: "answer an open question", flags: flagSpec{}, maxPositional: 3, run: cmdAnswer, inHelp: true},
-		{names: []string{"resolve"}, usage: `resolve <decision> <option#>|"<resolution>" [<initiative>]`, summary: "resolve an open decision, by option number or free text", flags: flagSpec{}, maxPositional: 3, run: cmdResolve, inHelp: true},
+		{names: []string{"resolve"}, usage: `resolve <decision|inbox-id> [<option#>|"<answer>"] [<initiative>]`, summary: "resolve an open decision by option number or free text, or any inbox item (`idea inbox` lists them: decision:DEC-1, parked:TASK-2, manual:REQ-1#0, release:…)", flags: flagSpec{}, maxPositional: 3, run: cmdResolveAny, inHelp: true},
 		{names: []string{"reopen-decision"}, usage: "reopen-decision <decision> [<initiative>]", summary: "return a resolved decision to open", flags: flagSpec{}, maxPositional: 2, run: cmdReopenDecision, inHelp: true},
 		{names: []string{"accept-recommendations"}, usage: "accept-recommendations", summary: "resolve every open decision with its own recommendation", flags: jsonFlag, maxPositional: 1, run: cmdAcceptRecommendations, inHelp: true},
 		{names: []string{"triage"}, usage: "triage", summary: `show the ranked "needs your judgment" view`, flags: jsonFlag, maxPositional: 1, run: cmdTriage, inHelp: true},
@@ -200,10 +200,20 @@ func commands() []command {
 			"test":   {"--json": flagBool},
 		}, maxPositional: 1, run: cmdIntegrations, inHelp: true},
 		{usage: "integrations test slack|linear", summary: "post a Slack test message or validate the Linear setup", inHelp: true},
-		{names: []string{"watch"}, usage: "watch", summary: "watch a run live", flags: flagSpec{}, maxPositional: 1, run: cmdWatch, inHelp: true},
-		{names: []string{"run"}, usage: "run events <run-id|current> [<initiative>] [--follow] [--json]", summary: "print a coding-agent run's events (--follow tails live, --json one object per line)", flags: flagSpec{}, subs: map[string]flagSpec{
+		{names: []string{"watch"}, usage: "watch [<initiative>] [--json]", summary: "follow a run live: the task table under autopilot (--json: one status object per change), the PRD run otherwise", flags: flagSpec{"--json": flagBool}, maxPositional: 1, run: cmdWatchCommand, inHelp: true},
+		{names: []string{"run"}, usage: "run [--until-done]", summary: "run the initiative to the end: under autopilot, follow the daemon's driver and print the run report; otherwise the `next` loop (--until-done keeps going until a person is needed)", flags: flagSpec{"--until-done": flagBool}, subs: map[string]flagSpec{
 			"events": {"--follow": flagBool, "--json": flagBool},
-		}, subsAreRequired: true, maxPositional: 2, run: cmdRun, inHelp: true},
+		}, maxPositional: 2, run: cmdRunCommand, inHelp: true},
+		{usage: "run events <run-id|current> [<initiative>] [--follow] [--json]", summary: "print a coding-agent run's events (--follow tails live, --json one object per line)", inHelp: true},
+		{names: []string{"inbox"}, usage: "inbox [<initiative>] [--json]", summary: "list everything that needs you (decisions, questions, findings, parked tasks, manual criteria, a release waiting), each with the command that resolves it", flags: jsonFlag, maxPositional: 1, run: cmdInbox, inHelp: true},
+		{names: []string{"release"}, usage: "release show|approve [--pr]|discard", summary: "the finished release: show the run report, merge it (or open a pull request with --pr), or discard its branch", flags: flagSpec{}, subs: map[string]flagSpec{
+			"show":    {"--json": flagBool},
+			"approve": {"--pr": flagBool},
+			"discard": {},
+		}, subsAreRequired: true, maxPositional: 1, run: cmdRelease, inHelp: true},
+		{usage: "release show [<initiative>] [--json]", summary: "print the run report: per requirement what was verified and how, commits, hotspots, spend, how the branch ended", inHelp: true},
+		{usage: "release approve [--pr] [<initiative>]", summary: "merge idea/<slug> into the branch the run started from, or push it and open a pull request", inHelp: true},
+		{usage: "release discard [<initiative>]", summary: "remove the release worktree and delete its branch (refused while the branch is not merged)", inHelp: true},
 		{names: []string{"runs"}, usage: "runs remote [<initiative>] [--all] [--json]", summary: "list the OpenHands executor's remote runs (--all: every initiative)", flags: flagSpec{}, subs: map[string]flagSpec{
 			"remote": {"--all": flagBool, "--json": flagBool},
 		}, subsAreRequired: true, maxPositional: 1, run: cmdRuns, inHelp: true},
@@ -754,8 +764,14 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 	// that has it on, and refuses, with the way to turn it on, in one that has not.
 	autopilotOn := autopilotConfigured()
 	if a.has("--autopilot") && !autopilotOn {
-		return usageErrorf("autopilot is off for this project; set autopilot.enabled: true in .idea-harness/harness.yaml " +
-			"(`idea init` does it for a new project in a repository that has a commit)")
+		// The flag turns autopilot on for the project instead of refusing: one
+		// line says what was written, and the run goes on.
+		cwd, _ := os.Getwd()
+		wrote, err := enableAutopilotForProject(cwd, stdout)
+		if err != nil {
+			return err
+		}
+		autopilotOn = wrote || autopilotConfigured()
 	}
 
 	// Expand globs and read each --doc as raw bytes. The daemon sniffs each
@@ -855,7 +871,12 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 		step, nerr := nextAction(c, projectID, out["initiative_id"])
 		if nerr == nil && (step.Action == "advance" || step.Action == "wait" || step.Action == "execute" ||
 			strings.HasPrefix(step.Action, "gate ") || strings.HasPrefix(step.Action, "apply ") || step.Action == "verify" || step.Action == "done") {
-			fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— autopilot is building it: ")+bold("idea watch")+muted(" follows it, ")+bold("idea cancel")+muted(" stops it"))
+			if a.has("--autopilot") {
+				// The flag is the whole run: follow it to the end and print the report.
+				fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— autopilot is building it"))
+				return attachAutopilot(c, projectID, out["initiative_id"], stdout, stderr)
+			}
+			fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— autopilot is building it: ")+bold("idea run")+muted(" follows it, ")+bold("idea watch")+muted(" shows the tasks, ")+bold("idea cancel")+muted(" stops it"))
 			return nil
 		}
 	}

@@ -158,7 +158,7 @@ func TestReleaseStatusEndpoint(t *testing.T) {
 	// The field names the web client codes against.
 	var raw map[string]json.RawMessage
 	_ = json.Unmarshal(body, &raw)
-	for _, k := range []string{"enabled", "state", "why", "driver_running", "branch", "start_branch", "merge", "tasks", "report"} {
+	for _, k := range []string{"enabled", "driven", "state", "why", "driver_running", "branch", "start_branch", "merge", "tasks", "report"} {
 		if _, ok := raw[k]; !ok {
 			t.Errorf("the status lacks %q", k)
 		}

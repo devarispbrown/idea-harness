@@ -6234,7 +6234,13 @@ components:
       type: object
       title: AutopilotStatus
       properties:
-        enabled: { type: boolean }
+        enabled: { type: boolean, description: "The project's autopilot switch." }
+        driven:
+          type: boolean
+          description: |
+            Autopilot runs this initiative: it has a release branch (`idea/*`) or any `autopilot.*`
+            journal event. Unlike `enabled`, it is false for an initiative built by hand before
+            autopilot was turned on, which keeps its manual controls.
         state: { type: string, enum: [running, waiting, paused, parked, complete, merged, failed, "off"] }
         why: { type: string }
         driver_running: { type: boolean }
@@ -6248,7 +6254,7 @@ components:
           type: array
           items: { $ref: "#/components/schemas/AutopilotTask" }
         report: { $ref: "#/components/schemas/AutopilotReport" }
-      required: [enabled, state, why, driver_running, branch, start_branch, merge, tasks, report]
+      required: [enabled, driven, state, why, driver_running, branch, start_branch, merge, tasks, report]
 
     InboxAction:
       type: object
@@ -6268,7 +6274,7 @@ components:
       title: InboxItem
       properties:
         id: { type: string, description: 'Stable: "decision:DEC-3", "question:<id>", "finding:<id>", "parked:TASK-2", "manual:REQ-1#0", "release:<initiative id>".' }
-        kind: { type: string, enum: [decision, question, finding, parked_task, manual_criterion, release] }
+        kind: { type: string, enum: [decision, question, finding, parked_task, manual_criterion, release, change_set] }
         initiative_id: { type: string }
         title: { type: string }
         detail: { type: string }

@@ -127,4 +127,9 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `eval` | partial | `#/automations` — Scheduled eval: model, per-run cost cap, interval, Run now, history with cost and regressions | ad-hoc flags (`--policy`, `--harness`, `--keep`, scripted runs) are CLI-only |
 | `version` | ui | `#/i/<id>/health` — daemon version in the Health footer | |
 | `help` | cli-only | CLI-only: the CLI's own command list | |
+| `run` | cli-only | CLI-only: follows the autopilot driver to the end and prints the run report; the web UI's Build and Verify pages show the same progress read-only (milestone 10, slice S5) | |
+| `inbox` | cli-only | CLI-only: the web Inbox page of milestone 10, slice S5 is its counterpart; the same list is `GET /inbox` | |
+| `release show` | cli-only | CLI-only: the web Release page of milestone 10, slice S5 is its counterpart; the same report is in `GET /initiatives/{id}/autopilot` | |
+| `release approve` | cli-only | CLI-only: the web Release page of milestone 10, slice S5 is its counterpart; `POST /initiatives/{id}/release/approve` | |
+| `release discard` | cli-only | CLI-only: the web Release page of milestone 10, slice S5 is its counterpart; `POST /initiatives/{id}/release/discard` | |
 <!-- ui-parity:end -->

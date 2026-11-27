@@ -44,7 +44,12 @@ type AutopilotTaskView struct {
 
 // AutopilotStatus is what an autopilot run is doing right now.
 type AutopilotStatus struct {
-	Enabled       bool                `json:"enabled"`
+	Enabled bool `json:"enabled"`
+	// Driven is true when autopilot runs this initiative: it has a release
+	// branch (idea/*) or any autopilot journal event. It differs from Enabled,
+	// which is the project's switch: an initiative built by hand before
+	// autopilot was turned on is not driven, and keeps its manual controls.
+	Driven        bool                `json:"driven"`
 	State         string              `json:"state"`
 	Why           string              `json:"why"`
 	DriverRunning bool                `json:"driver_running"`
@@ -75,6 +80,7 @@ func (e *Engine) AutopilotStatus(ctx context.Context, initiativeID string, drive
 	enabled := e.AutopilotEnabled()
 	out := &AutopilotStatus{
 		Enabled: enabled, DriverRunning: driverRunning,
+		Driven: strings.HasPrefix(ini.GitBranch, "idea/") || len(entries) > 0,
 		Branch: rep.Branch, StartBranch: rep.StartBranch, Merge: rep.Merge, Report: rep,
 		Tasks: []AutopilotTaskView{},
 	}
@@ -523,6 +529,20 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 	findings, err := e.db.ListFindingsByInitiative(ctx, ini.ID)
 	if err != nil {
 		return nil, err
+	}
+	// Change sets awaiting a person's review (an initiative built by hand, or
+	// a gate that was left on).
+	for _, cs := range sets {
+		if cs.Status != domain.ChangeSetReviewRequired {
+			continue
+		}
+		rp := "/change-sets/" + cs.ID + "/review"
+		items = append(items, InboxItem{ID: "review:" + cs.HumanID, Kind: "change_set", InitiativeID: ini.ID,
+			Title: cs.HumanID + " awaits review", Detail: "Review it with `idea review " + cs.HumanID + " approve`.", CreatedAt: cs.CreatedAt,
+			Actions: []InboxAction{
+				post("Approve", rp, map[string]any{"verdict": "approve"}),
+				post("Reject", rp, map[string]any{"verdict": "reject"}),
+			}})
 	}
 	for _, f := range findings {
 		if f.Advisory || !f.Severity.Blocking() || f.Disposition != "" || f.ResolvesBlocking() {
