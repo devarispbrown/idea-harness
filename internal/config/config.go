@@ -383,6 +383,9 @@ type HarnessConfig struct {
 	// Autopilot is the zero-human-action release run (autopilot.go). Off
 	// unless `autopilot.enabled` is true.
 	Autopilot AutopilotConfig `json:"autopilot,omitempty" yaml:"autopilot,omitempty"`
+	// Experimental brings the deferred features back into help, the UI and
+	// the docs index (experimental.go). Their API and commands work either way.
+	Experimental ExperimentalConfig `json:"experimental,omitempty" yaml:"experimental,omitempty"`
 }
 
 // GitConfig configures git-native behavior beyond git_commit (review C4,
