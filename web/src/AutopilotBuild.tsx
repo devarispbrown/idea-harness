@@ -59,9 +59,9 @@ export default function AutopilotBuild({
       {next && <p className="ap-build-next">{next.action}</p>}
 
       {tasks.length === 0 && <p className="muted">No tasks yet.</p>}
-      {waves.map((w) => (
+      {waves.map((w, i) => (
         <div key={w.wave} className="ap-wave">
-          <h3 className="ap-wave-title">Wave {w.wave}</h3>
+          <h3 className="ap-wave-title">Wave {i + 1}</h3>
           <ul className="ap-task-list">
             {w.tasks.map((t) => (
               <li key={t.code} className={`ap-task ap-task-${t.status}`} data-task={t.code}>

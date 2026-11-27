@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { get, post, resource } from "./api";
 import PhaseHeader from "./PhaseHeader";
 import { CommitList } from "./AutopilotBuild";
-import { getAutopilot, type AutopilotStatus } from "./autopilotApi";
-import { autopilotOn } from "./autopilot";
+import type { AutopilotStatus } from "./autopilotApi";
+import AutopilotUnavailable from "./AutopilotUnavailable";
+import { autopilotOn, readOnlyFor } from "./autopilot";
 import {
   criterionView,
   evidenceLine,
@@ -53,9 +54,13 @@ interface ChangeSetStatus {
 export default function VerifyPage({
   projectId,
   initiativeId,
+  autopilot = null,
+  autopilotUnavailable = false,
 }: {
   projectId: string;
   initiativeId: string;
+  autopilot?: AutopilotStatus | null;
+  autopilotUnavailable?: boolean;
 }) {
   const [reqs, setReqs] = useState<Requirement[]>([]);
   const [changeSets, setChangeSets] = useState<ChangeSetStatus[]>([]);
@@ -67,16 +72,16 @@ export default function VerifyPage({
   const [loaded, setLoaded] = useState(false);
   // M10 S5: with autopilot on this page is read-only evidence; Pass, Fail and
   // Waive stay only on a requirement with a manual criterion still open.
-  const [autopilot, setAutopilot] = useState<AutopilotStatus | null>(null);
-  const readOnly = autopilotOn(autopilot);
+  // The status comes from the shell, which reads it once; while it cannot be
+  // read and nothing is known of it the page stays read-only too.
+  const driven = autopilotOn(autopilot);
+  const readOnly = readOnlyFor(autopilot, autopilotUnavailable);
 
   const load = useCallback(async () => {
-    const [r, c, ap] = await Promise.all([
+    const [r, c] = await Promise.all([
       get<Requirement[]>(resource(projectId, initiativeId, "requirements")).catch(() => []),
       get<ChangeSetStatus[]>(resource(projectId, initiativeId, "change-sets")).catch(() => []),
-      getAutopilot(projectId, initiativeId).catch(() => null),
     ]);
-    setAutopilot(ap);
     setReqs(r ?? []);
     setChangeSets(c ?? []);
     setLoaded(true);
@@ -178,6 +183,7 @@ export default function VerifyPage({
   return (
     <div className="phase-page">
       <PhaseHeader title="Verify" purpose="Record evidence that each requirement's acceptance criteria hold." />
+      <AutopilotUnavailable show={autopilotUnavailable} />
 
       <div className="verify-meter">
         <div className="verify-track">
@@ -317,7 +323,7 @@ export default function VerifyPage({
         })}
       </div>
       {reqs.length === 0 && <p className="muted">No requirements to verify yet.</p>}
-      {readOnly && <CommitList commits={autopilot?.report?.commits ?? []} />}
+      {driven && <CommitList commits={autopilot?.report?.commits ?? []} />}
       {error && <p className="error" style={{ marginTop: 12 }}>{error}</p>}
     </div>
   );

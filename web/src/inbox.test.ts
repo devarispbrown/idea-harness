@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InboxItem } from "./autopilotApi";
-import { inboxActionPath } from "./autopilotApi";
+import { inboxActionError, inboxActionPath, isDiscard, needsAnswer, withAnswer } from "./autopilotApi";
 import { INBOX_EMPTY, inboxCountText, itemActions, kindLabel, sortInbox } from "./inbox";
 
 const item = (over: Partial<InboxItem> = {}): InboxItem => ({
@@ -55,6 +55,36 @@ describe("inbox", () => {
   it("counts in words", () => {
     expect(inboxCountText(1)).toBe("1 item needs you");
     expect(inboxCountText(3)).toBe("3 items need you");
+  });
+
+  it("allows exactly the calls the inbox builder emits, for this project, as POST", () => {
+    const P = "/api/v1/projects/p1";
+    const act = (path: string, method = "POST") => ({ label: "x", method, path, body: null });
+    for (const ok of [
+      "/decisions/DEC-3/resolve",
+      "/questions/q1/answer",
+      "/findings/f1/disposition",
+      "/initiatives/i1/autopilot/resume",
+      "/initiatives/i1/verify",
+      "/initiatives/i1/release/approve",
+      "/initiatives/i1/release/discard",
+    ]) {
+      expect(inboxActionError(act(P + ok), "p1"), ok).toBe("");
+    }
+    for (const bad of ["/initiatives/i1", "/initiatives/i1/release", "/decisions/D/reopen", "/settings", "/decisions/../x/resolve"]) {
+      expect(inboxActionError(act(P + bad), "p1"), bad).toMatch(/Refused/);
+    }
+    expect(inboxActionError(act(P + "/decisions/D/resolve", "PUT"), "p1")).toMatch(/only POST/);
+    expect(inboxActionError(act("/api/v1/projects/p2/decisions/D/resolve"), "p1")).toMatch(/not for this project/);
+    expect(inboxActionError(act("https://evil.example/api/v1/projects/p1/decisions/D/resolve"), "p1")).toMatch(/Refused/);
+  });
+
+  it("recognises a discard, and fills an answer placeholder without touching other fields", () => {
+    expect(isDiscard({ label: "d", method: "POST", path: "/api/v1/projects/p/initiatives/i/release/discard", body: null })).toBe(true);
+    expect(isDiscard({ label: "d", method: "POST", path: "/api/v1/projects/p/initiatives/i/release/approve", body: null })).toBe(false);
+    const a = { label: "a", method: "POST", path: "/x", body: { answer: "<answer>", keep: 1 } };
+    expect(needsAnswer(a)).toBe(true);
+    expect(withAnswer(a, "teal").body).toEqual({ answer: "teal", keep: 1 });
   });
 
   it("accepts an action path with or without the /api/v1 prefix", () => {

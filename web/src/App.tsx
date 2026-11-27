@@ -21,8 +21,7 @@ import ProductHome from "./ProductHome";
 import ChangedPage from "./ChangedPage";
 import InboxPage from "./InboxPage";
 import ReleasePage from "./ReleasePage";
-import { getAutopilot, getInbox, type AutopilotStatus, type InboxItem } from "./autopilotApi";
-import type { BudgetStatus } from "./budget";
+import { useAutopilotData } from "./useAutopilotData";
 import AutomationsPage from "./AutomationsPage";
 import RemoteRunsPage from "./RemoteRunsPage";
 import BudgetMeter from "./BudgetMeter";
@@ -154,12 +153,6 @@ export default function App() {
   const [modelDot, setModelDot] = useState<ProviderDotState>("ready");
   const [attention, setAttention] = useState<InitiativeRollup[]>([]);
   const [verifiedRequirements, setVerifiedRequirements] = useState(0);
-  // M10 S5: the open Inbox items for the project (null until the endpoint has
-  // answered; a daemon without it leaves it null and the older attention
-  // counts stand), and the current initiative's autopilot status and dollar cap.
-  const [inboxItems, setInboxItems] = useState<InboxItem[] | null>(null);
-  const [autopilot, setAutopilot] = useState<AutopilotStatus | null>(null);
-  const [capUsd, setCapUsd] = useState<number | null>(null);
   const [initiativesLoaded, setInitiativesLoaded] = useState(false);
   // Wave 3: stale items (A4 #5), cost/time (C3) and the timeline (C1) for
   // whichever initiative is currently open. Empty/null until it loads or
@@ -324,26 +317,6 @@ export default function App() {
     );
   }, [reportOutcome]);
 
-  // The Inbox and the current initiative's autopilot status (sidebar and
-  // Now/Next strip). Each keeps a null on any failure: a daemon that predates
-  // them just shows nothing extra, and an ordinary HTTP error is not the
-  // daemon being down.
-  const loadAutopilotData = useCallback(async (pid: string, iniId: string) => {
-    const [inbox, ap] = await Promise.all([
-      getInbox(pid).catch(() => null),
-      iniId ? getAutopilot(pid, iniId).catch(() => null) : Promise.resolve(null),
-    ]);
-    setInboxItems(inbox);
-    setAutopilot(ap);
-    if (ap?.enabled) {
-      get<BudgetStatus>(resource(pid, iniId, "budget"))
-        .then((b) => setCapUsd(b?.cap_usd ?? null))
-        .catch(() => setCapUsd(null));
-    } else {
-      setCapUsd(null);
-    }
-  }, []);
-
   useEffect(() => {
     if (authed) loadProjects();
   }, [loadProjects, authed]);
@@ -427,6 +400,12 @@ export default function App() {
     ? initiatives.find((i) => i.id === initiativeId) ?? null
     : null;
   const currentInitiativeId = currentInitiative?.id ?? "";
+  // M10 S5: the Inbox and the open initiative's autopilot status, read once
+  // here and handed to every page and widget that shows them.
+  const apData = useAutopilotData(projectId ?? "", currentInitiativeId);
+  const inboxItems = apData.inbox.items;
+  const autopilot = apData.status;
+  const capUsd = apData.capUsd;
   // Every route that names an initiative renders NotFound, and nothing else,
   // when the id resolves to none in this project. Only phase routes used to
   // check: a decision, health, doc, diff or changed link with a stale id
@@ -488,12 +467,11 @@ export default function App() {
     if (!projectId) return;
     loadInitiatives(projectId);
     loadAttention(projectId);
-    loadAutopilotData(projectId, currentInitiativeId);
     if (currentInitiativeId) {
       loadInitiativeData(projectId, currentInitiativeId);
       loadWave3Data(projectId, currentInitiativeId);
     }
-  }, [projectId, currentInitiativeId, loadInitiatives, loadAttention, loadInitiativeData, loadWave3Data, loadAutopilotData]);
+  }, [projectId, currentInitiativeId, loadInitiatives, loadAttention, loadInitiativeData, loadWave3Data]);
   const projectStreamLive = useProjectChanges(projectId ?? "", refresh);
   useEffect(() => {
     if (!projectId) return;
@@ -850,7 +828,12 @@ export default function App() {
           />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "build" && (
-          <BuildPage projectId={projectId} initiativeId={currentInitiative.id} />
+          <BuildPage
+            projectId={projectId}
+            initiativeId={currentInitiative.id}
+            autopilot={autopilot}
+            autopilotUnavailable={apData.unavailable}
+          />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "plan" && (
           <PlanPage
@@ -870,7 +853,12 @@ export default function App() {
           />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "verify" && (
-          <VerifyPage projectId={projectId} initiativeId={currentInitiative.id} />
+          <VerifyPage
+            projectId={projectId}
+            initiativeId={currentInitiative.id}
+            autopilot={autopilot}
+            autopilotUnavailable={apData.unavailable}
+          />
         )}
         {route.name === "phase" && currentInitiative && route.phase !== "define" && route.phase !== "explore" && route.phase !== "build" && route.phase !== "plan" && route.phase !== "design" && route.phase !== "verify" && (
           <PhasePage
@@ -922,9 +910,17 @@ export default function App() {
         {route.name === "changed" && currentInitiative && (
           <ChangedPage projectId={projectId} initiativeId={route.id} />
         )}
-        {route.name === "inbox" && !missingInitiative && <InboxPage projectId={projectId} initiativeId={route.id} />}
+        {route.name === "inbox" && !missingInitiative && (
+          <InboxPage projectId={projectId} initiativeId={route.id} inbox={apData.inbox} onReload={apData.reload} />
+        )}
         {route.name === "release" && currentInitiative && (
-          <ReleasePage projectId={projectId} initiativeId={route.id} />
+          <ReleasePage
+            projectId={projectId}
+            initiativeId={route.id}
+            autopilot={autopilot}
+            autopilotUnavailable={apData.unavailable}
+            onChanged={apData.reload}
+          />
         )}
         {route.name === "automations" && <AutomationsPage projectId={projectId} />}
         {route.name === "runs" && <RemoteRunsPage projectId={projectId} initiatives={initiatives} />}

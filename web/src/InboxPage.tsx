@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { announce } from "./announce";
-import { getInbox, runInboxAction, type InboxAction, type InboxItem } from "./autopilotApi";
+import {
+  inboxActionError,
+  isDiscard,
+  needsAnswer,
+  runInboxAction,
+  withAnswer,
+  type InboxAction,
+  type InboxItem,
+} from "./autopilotApi";
 import { errMessage } from "./buildLogic";
+import DiscardConfirm from "./DiscardConfirm";
 import PhaseHeader from "./PhaseHeader";
 import { INBOX_EMPTY, itemActions, kindLabel, sortInbox } from "./inbox";
 import { phaseHref } from "./router";
-import { useProjectChanges } from "./useEventStream";
+import type { InboxState } from "./useAutopilotData";
 
 // where an item's own page is: the release review, Build for a parked task,
 // Verify for a manual criterion, Define for the judgments.
@@ -29,63 +38,102 @@ function itemHref(item: InboxItem): string {
 // manual criteria and a release awaiting approval. It absorbs the old
 // cross-initiative Needs-you queue (`#/queue` redirects here). Each item says
 // what it is, why, and carries the buttons the server offers to resolve it.
+//
+// It does not fetch: the shell reads the inbox once (useAutopilotData) and
+// hands it down, and `onReload` refetches it after an action.
 export default function InboxPage({
   projectId,
   initiativeId,
+  inbox,
+  onReload,
 }: {
   projectId: string;
   // When set, only that initiative's items (`#/i/:id/inbox`).
   initiativeId?: string;
+  inbox: InboxState;
+  onReload: () => Promise<void>;
 }) {
-  const [items, setItems] = useState<InboxItem[] | null>(null);
-  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  // The action waiting on a discard confirmation, by item id.
+  const [confirming, setConfirming] = useState<{ itemId: string; action: InboxAction } | null>(null);
+  // Typed answers for an action whose body has an "<answer>" placeholder.
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const rootRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
-    try {
-      setItems(await getInbox(projectId, initiativeId));
-      setLoadError("");
-    } catch (e) {
-      // Keep what was shown on a failed refresh; say so only if there is
-      // nothing at all.
-      setItems((prev) => prev ?? []);
-      setLoadError(errMessage(e));
+  const all = inbox.items;
+  const items = all === null ? null : initiativeId ? all.filter((i) => i.initiative_id === initiativeId) : all;
+  const sorted = sortInbox(items ?? []);
+
+  // After an action resolves an item the list shifts. Focus goes to the item
+  // now at the same place (the next one), else to the list's heading, so a
+  // keyboard user is not dropped at the top of the page.
+  const refocus = (index: number) => {
+    setTimeout(() => {
+      const root = rootRef.current;
+      if (!root) return;
+      const rows = root.querySelectorAll<HTMLElement>("li.inbox-item");
+      const target = rows.length > 0 ? rows[Math.min(index, rows.length - 1)] : root.querySelector<HTMLElement>(".inbox-empty, .inbox-heading");
+      target?.focus();
+    }, 0);
+  };
+
+  const perform = async (item: InboxItem, action: InboxAction, index: number) => {
+    if (busy[item.id]) return;
+    const refusal = inboxActionError(action, projectId);
+    if (refusal) {
+      setErrors((e) => ({ ...e, [item.id]: refusal }));
+      announce(refusal);
+      return;
     }
-  }, [projectId, initiativeId]);
-
-  // Refetch on change (the project's event stream); the timer is the backstop.
-  const streamLive = useProjectChanges(projectId, load);
-  useEffect(() => {
-    load();
-    const id = setInterval(load, streamLive ? 30000 : 5000);
-    return () => clearInterval(id);
-  }, [load, streamLive]);
-
-  const act = async (item: InboxItem, action: InboxAction) => {
+    let toSend = action;
+    if (needsAnswer(action)) {
+      const text = (answers[item.id] ?? "").trim();
+      if (!text) {
+        setErrors((e) => ({ ...e, [item.id]: "Type an answer first." }));
+        return;
+      }
+      toSend = withAnswer(action, text);
+    }
     setBusy((b) => ({ ...b, [item.id]: action.label }));
     setErrors((e) => ({ ...e, [item.id]: "" }));
+    let ok = false;
     try {
-      await runInboxAction(action);
+      await runInboxAction(toSend, projectId);
+      ok = true;
       announce(`${action.label}: done.`);
     } catch (e) {
       const msg = errMessage(e);
       setErrors((prev) => ({ ...prev, [item.id]: msg }));
       announce(`${action.label}: ${msg}`);
+    }
+    // Busy lasts until the list has been reread: a second click in the gap
+    // would resend the action against an item that has already gone.
+    try {
+      await onReload();
     } finally {
       setBusy((b) => {
         const next = { ...b };
         delete next[item.id];
         return next;
       });
-      await load();
+    }
+    if (ok) {
+      setConfirming(null);
+      refocus(index);
     }
   };
 
-  const sorted = sortInbox(items ?? []);
+  const click = (item: InboxItem, action: InboxAction, index: number) => {
+    if (isDiscard(action)) {
+      setConfirming({ itemId: item.id, action });
+      return;
+    }
+    void perform(item, action, index);
+  };
 
   return (
-    <div className="phase-page inbox-page">
+    <div className="phase-page inbox-page" ref={rootRef}>
       <PhaseHeader
         title="Inbox"
         purpose={initiativeId ? "What is waiting on you in this initiative." : "Everything waiting on you, across every initiative."}
@@ -98,59 +146,96 @@ export default function InboxPage({
         </p>
       )}
 
-      {items === null && <p className="muted">Loading…</p>}
-      {items !== null && sorted.length === 0 && (
-        <p className="muted inbox-empty">
-          {INBOX_EMPTY}
-          {loadError && " (The inbox could not be loaded: " + loadError + ")"}
+      {inbox.missing && (
+        <p className="muted inbox-empty" role="status">
+          This daemon has no Inbox yet (it predates autopilot). What needs you is on each initiative's Define
+          page, and the sidebar's Needs you rows count it.
         </p>
+      )}
+      {!inbox.missing && inbox.error && (
+        <p className="error inbox-error" role="alert">
+          {all === null ? "The inbox could not be loaded: " : "The inbox could not be refreshed, showing the last one: "}
+          {inbox.error}{" "}
+          <button type="button" className="cs-secondary" onClick={() => void onReload()}>
+            Retry
+          </button>
+        </p>
+      )}
+      {!inbox.missing && !inbox.error && items === null && <p className="muted">Loading…</p>}
+      {!inbox.missing && items !== null && sorted.length === 0 && !inbox.error && (
+        <p className="muted inbox-empty" tabIndex={-1}>{INBOX_EMPTY}</p>
       )}
 
       {sorted.length > 0 && (
-        <ul className="inbox-list" aria-label="Items waiting on you">
-          {sorted.map((item) => {
-            const actions = itemActions(item);
-            const href = itemHref(item);
-            const working = busy[item.id];
-            return (
-              <li key={item.id} className="inbox-item" data-kind={item.kind}>
-                <div className="inbox-head">
-                  <span className="idchip chip-inactive">{kindLabel(item.kind)}</span>
-                  <span className="inbox-title">{item.title}</span>
-                </div>
-                {item.detail && <p className="inbox-detail">{item.detail}</p>}
-                {item.reason && (
-                  <p className="inbox-reason muted">
-                    Reason: <code>{item.reason}</code>
-                  </p>
-                )}
-                <div className="inbox-actions">
-                  {actions.map((a, i) => (
-                    <button
-                      key={`${a.label}-${i}`}
-                      type="button"
-                      className={i === 0 ? "cs-green" : "cs-secondary"}
-                      disabled={!!working}
-                      onClick={() => act(item, a)}
-                    >
-                      {working === a.label ? `${a.label}…` : a.label}
-                    </button>
-                  ))}
-                  {href && (
-                    <a className="inbox-open" href={href} aria-label={`Open ${item.title}`}>
-                      Open
-                    </a>
+        <section aria-labelledby="inbox-heading">
+          <h2 id="inbox-heading" className="section-title inbox-heading" tabIndex={-1}>
+            Waiting on you ({sorted.length})
+          </h2>
+          <ul className="inbox-list">
+            {sorted.map((item, index) => {
+              const actions = itemActions(item);
+              const href = itemHref(item);
+              const working = busy[item.id];
+              const answerAction = actions.find(needsAnswer);
+              return (
+                <li key={item.id} className="inbox-item" data-kind={item.kind} tabIndex={-1}>
+                  <div className="inbox-head">
+                    <span className="idchip chip-inactive">{kindLabel(item.kind)}</span>
+                    <span className="inbox-title">{item.title}</span>
+                  </div>
+                  {item.detail && <p className="inbox-detail">{item.detail}</p>}
+                  {item.reason && (
+                    <p className="inbox-reason muted">
+                      Reason: <code>{item.reason}</code>
+                    </p>
                   )}
-                </div>
-                {errors[item.id] && (
-                  <p className="error" role="alert">
-                    {errors[item.id]}
-                  </p>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                  {answerAction && (
+                    <div className="inbox-answer">
+                      <label htmlFor={`inbox-answer-${index}`}>Your answer for {item.title}</label>
+                      <input
+                        id={`inbox-answer-${index}`}
+                        className="text-input"
+                        value={answers[item.id] ?? ""}
+                        disabled={!!working}
+                        onChange={(e) => setAnswers((a) => ({ ...a, [item.id]: e.target.value }))}
+                      />
+                    </div>
+                  )}
+                  <div className="inbox-actions">
+                    {actions.map((a, i) => (
+                      <button
+                        key={`${a.label}-${i}`}
+                        type="button"
+                        className={i === 0 ? "cs-green" : "cs-secondary"}
+                        disabled={!!working}
+                        onClick={() => click(item, a, index)}
+                      >
+                        {working === a.label ? `${a.label}…` : a.label}
+                      </button>
+                    ))}
+                    {href && (
+                      <a className="inbox-open" href={href} aria-label={`Open ${item.title}`}>
+                        Open
+                      </a>
+                    )}
+                  </div>
+                  {confirming?.itemId === item.id && (
+                    <DiscardConfirm
+                      busy={!!working}
+                      onConfirm={() => void perform(item, confirming.action, index)}
+                      onCancel={() => setConfirming(null)}
+                    />
+                  )}
+                  {errors[item.id] && (
+                    <p className="error" role="alert">
+                      {errors[item.id]}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
     </div>
   );

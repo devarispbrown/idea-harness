@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AutopilotReport, AutopilotStatus, AutopilotTask } from "./autopilotApi";
 import {
+  isDriven,
+  readOnlyFor,
   autopilotNext,
   autopilotOn,
   changeSetActionable,
@@ -59,6 +61,38 @@ describe("autopilotOn", () => {
     expect(autopilotOn(undefined)).toBe(false);
     expect(autopilotOn(status({ enabled: false, state: "off" }))).toBe(false);
     expect(autopilotOn(status())).toBe(true);
+  });
+});
+
+describe("isDriven: the project setting is not the initiative's", () => {
+  it("is false when the project has autopilot on but the server says this initiative is not driven", () => {
+    const notDriven = status({ enabled: true, driven: false });
+    expect(isDriven(notDriven)).toBe(false);
+    expect(statusLabel(notDriven)).toBeNull();
+    // Every manual button stays, even for a change set a task names.
+    expect(changeSetActionable(notDriven, "CHG-1")).toBe(true);
+    const withTask = status({ enabled: true, driven: false, tasks: [task({ change_set: "CHG-1", status: "applied" })] });
+    expect(changeSetActionable(withTask, "CHG-1")).toBe(true);
+  });
+
+  it("trusts driven:true even if enabled is false", () => {
+    expect(isDriven(status({ enabled: false, driven: true }))).toBe(true);
+  });
+
+  it("falls back, until the server sends driven, to evidence of a run: tasks, a report or an idea/ branch", () => {
+    const bare = { enabled: true, state: "running" as const, why: "", driver_running: false, branch: "", start_branch: "", merge: null };
+    expect(isDriven({ ...bare, tasks: [], report: null })).toBe(false);
+    expect(isDriven({ ...bare, tasks: [task()], report: null })).toBe(true);
+    expect(isDriven({ ...bare, tasks: [], report: report() })).toBe(true);
+    expect(isDriven({ ...bare, tasks: [], report: null, branch: "idea/export" })).toBe(true);
+    expect(isDriven({ ...bare, enabled: false, tasks: [task()], report: report() })).toBe(false);
+  });
+
+  it("stays read-only when the status could not be read and nothing is known, but not for a plain 'off'", () => {
+    expect(readOnlyFor(null, true)).toBe(true);
+    expect(readOnlyFor(null, false)).toBe(false);
+    expect(readOnlyFor(status(), true)).toBe(true);
+    expect(readOnlyFor(status({ driven: false }), true)).toBe(false);
   });
 });
 
@@ -124,8 +158,8 @@ describe("read-only rule", () => {
   it("hides them for a change set whose task is not parked, and shows them for one that is", () => {
     expect(changeSetActionable(ap, "CHG-1")).toBe(false);
     expect(changeSetActionable(ap, "CHG-2")).toBe(true);
-    // A change set no task claims has no parked owner.
-    expect(changeSetActionable(ap, "CHG-9")).toBe(false);
+    // A change set no autopilot task owns is not autopilot's to handle.
+    expect(changeSetActionable(ap, "CHG-9")).toBe(true);
   });
 
   it("lists parked tasks", () => {

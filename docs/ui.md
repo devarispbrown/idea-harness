@@ -97,8 +97,8 @@ The sidebar shows:
   cap meters — agent **minutes** against the minute cap, and **measured dollars** against the
   initiative's dollar cap (`GET …/budget`). Dollars the executor never reported are not in that
   figure; the card says so. **Review release** and **Open Inbox** links appear when they apply. It
-  is fed by `GET …/autopilot`, polled with the rest of the shell's data (the project event stream
-  refetches it, and the timer is the backstop);
+  is fed by `GET …/autopilot`, read once by the shell (`useAutopilotData`, the same read as the Inbox; the project event stream
+  refetches it, and a timer no faster than every 15 s is the backstop);
 - the **Phases** rail (below);
 - a footer with the **model chip** — the last segment of `default_model`, or `demo` when none is
   set — which opens Settings; inside an initiative, **Activity ↗** (its What changed timeline) and
@@ -380,11 +380,19 @@ the deny code: it cannot be approved, overridden or applied, and the task is re-
 
 ### With autopilot on (read-only)
 
-When `GET …/autopilot` reports `enabled`, Build is a progress view and nothing asks for a click
+"Autopilot on" for these pages means `GET …/autopilot` says autopilot **drives this initiative**
+(`driven: true`; `enabled` is the project's setting and is not enough). Until a daemon sends
+`driven`, an enabled status counts only when it shows a run: tasks, a report or an `idea/` branch
+(`isDriven` in `autopilot.ts`). The shell reads the status once and hands it to Build, Verify and
+Release (`useAutopilotData`); only a `404` means off. Any other failed read keeps the last status,
+shows "Autopilot status unavailable, retrying…", and never turns the page back into a manual one —
+if nothing was ever read, the manual buttons stay hidden until it is.
+
+When autopilot drives the initiative, Build is a progress view and nothing asks for a click
 (`AutopilotBuild.tsx`). It shows the run's status and one-line reason, "*n* of *m* tasks applied",
 the release branch, and **tasks by wave** — each with its status (`waiting`, `running`, `applied`,
 `parked`, `cancelled`), "round *N* of *M*", the change set it produced and **Last failure** — then the
-**Commits** list (short sha, task, change set). A parked task also says why and links to the Inbox.
+**Commits** list (short sha, task, change set). Waves are labelled by position (the server numbers them from 0). A parked task also says why and links to the Inbox.
 The `GET …/next` answer is shown as copy: `gate CHG-n` and `parked` read as autopilot's own step and
 as "resolve it in the Inbox" (see the Now · Needs you · Next strip).
 
@@ -503,9 +511,16 @@ server lists for it, run exactly as described (`method`, `path`, `body`): a deci
 parked task's **Re-run parked tasks** (`POST …/autopilot/resume`), a release's **Merge**. The
 kinds are `release`, `parked_task`, `finding`, `decision`, `question` and `manual_criterion`, and
 a kind this client does not know yet still renders. A release comes first, then parked tasks, then
-the rest, oldest first. A failed action shows its message on that item. When nothing is open the
-page says "Nothing needs you." It refetches on the project event stream, with a timer as the
-backstop. `#/queue` redirects here.
+the rest, oldest first. A failed action shows its message on that item, and an item's buttons stay
+disabled until the list has been reread. After an action, focus moves to the item now in its place
+(or the list's heading). Only `POST` to this project's decision resolve, question answer, finding
+disposition, autopilot resume, verify and release approve/discard paths is sent; anything else is
+refused with a message and nothing is posted. **Discard** asks first, in the same dialog as the
+Release page. An action whose body has an `<answer>` placeholder shows a field and sends what was
+typed. When nothing is open the page says "Nothing needs you."; a failed first load shows the error
+with **Retry**, and a daemon with no `/inbox` (404) says so. The shell reads the inbox once and
+refetches it on the project event stream, with a timer no faster than every 15 s as the backstop.
+`#/queue` redirects here.
 
 ### Release
 
@@ -515,7 +530,7 @@ branch, in this order:
 1. **Merge outcome** — `idea/<slug> → <start branch>` and what happened to the merge: merged (with
    the short sha), or why it was skipped (for example `autopilot.release_gate` is on).
 2. **Hotspots** — what to read first, ranked: open suppression and verify-tamper findings, the
-   test-count delta when the server sends one, protected-path findings, then manual criteria still
+   test-count delta when the server sends one (`report.hotspots.test_count_delta`), protected-path findings, then manual criteria still
    open. A change set carrying a hotspot is flagged in the diff below. A resolved finding is not a
    hotspot.
 3. **Spend** — measured dollars (against the dollar cap), the agent minutes *not* in that figure,
@@ -530,7 +545,11 @@ page has **one primary button, "Merge into `<start branch>`"** (`POST …/releas
 `{"pr": false}`), **Open PR** (`{"pr": true}`; the returned URL is shown as a link) and
 **Discard** (`POST …/release/discard`, after a confirmation). Once merged, the same page is a
 read-only record with no buttons. While autopilot is still working, or parked, there is no merge
-button. With autopilot off the page says so and points at Build.
+button. With autopilot off the page says so and points at Build. Each data source (tasks, change
+sets, requirements, findings, budget) is read and reported on its own: a failed one shows a
+warning, and **Merge and Open PR stay disabled** until the tasks, change sets and findings have
+loaded — the page never offers a merge on hotspots it could not read. The page does not poll the
+status; it comes from the shell.
 
 **Command palette** — `⌘K` / `Ctrl-K` opens a filter box over every page: inside an initiative its
 six phases, **Gaps**, **Outcomes**, **Quality**, **Activity** (What changed) and **Graph health**;

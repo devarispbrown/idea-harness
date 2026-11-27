@@ -1,9 +1,9 @@
 // HAND-WRITTEN API CONTRACT for the M10 autopilot endpoints (slice S5).
 //
-// These types and the fetchers below mirror the S4/S5 shared contract
-// (docs/plans/milestone-10-autopilot.md section 4.6). The server side (S4)
-// adds the same shapes to docs/openapi.yaml. This repo has no generated TS
-// client, so this ONE file is the single place to check against, or swap for
+// These types and the fetchers below mirror what slice S4 adds to
+// docs/openapi.yaml (branch m10-s4-cli: getAutopilotStatus, getInbox,
+// resumeAutopilot, approveRelease, discardRelease). This repo has no generated
+// TS client, so this ONE file is the single place to check against, or swap for
 // generated types, after S4 merges. Nothing else in web/src redeclares them.
 //
 //   GET  /projects/{p}/initiatives/{id}/autopilot          -> AutopilotStatus
@@ -11,7 +11,7 @@
 //   GET  /projects/{p}/inbox[?initiative=<id>]             -> { items: InboxItem[] }
 //   POST /projects/{p}/initiatives/{id}/release/approve    {pr} -> MergeOutcome
 //   POST /projects/{p}/initiatives/{id}/release/discard    -> 204
-import { api, get, post, resource } from "./api";
+import { api, get, HttpError, post, resource } from "./api";
 
 export type AutopilotState =
   | "running"
@@ -28,12 +28,13 @@ export type AutopilotTaskStatus = "waiting" | "running" | "applied" | "parked" |
 export interface AutopilotTask {
   code: string;
   title: string;
+  // 0 for the tasks that can run first, one more for each level they wait on.
   wave: number;
   status: AutopilotTaskStatus;
   round: number;
   max_rounds: number;
   last_failure: string;
-  // "CHG-1" or "" when the task has no change set yet.
+  // "CHG-1", or "" before the task has a change set.
   change_set: string;
   park_reason: string;
 }
@@ -57,8 +58,38 @@ export interface AutopilotManualCriterion {
   manual_reason?: string;
 }
 
-// The existing workflow.AutopilotReport JSON, field names unchanged. Go
-// encodes a nil slice as null, so every list is read through `?? []`.
+export interface AutopilotMerge {
+  merged: boolean;
+  skipped_reason: string;
+  merge_sha: string;
+}
+
+export interface ReportCriterion {
+  key: string;
+  text: string;
+  status: "pass" | "fail" | "needs_you" | "waived" | "unverified";
+  command: string;
+  exit_code: number | null;
+  manual_reason: string;
+}
+
+export interface ReportRequirement {
+  code: string;
+  title: string;
+  status: "verified" | "failed" | "needs_you" | "pending";
+  criteria: ReportCriterion[];
+}
+
+export interface ReportHotspots {
+  suppression?: string[] | null;
+  tamper?: string[] | null;
+  protected_paths?: string[] | null;
+  // Tests added minus tests removed; null while the harness does not measure it.
+  test_count_delta?: number | null;
+}
+
+// The workflow.AutopilotReport JSON. Go encodes a nil slice as null, so every
+// list is read through `?? []`.
 export interface AutopilotReport {
   rounds_per_task?: Record<string, number> | null;
   rounds: number;
@@ -74,10 +105,18 @@ export interface AutopilotReport {
   max_rounds_per_task: number;
   max_rounds: number;
   max_minutes: number;
-  // Not in the S4 contract today. When the server starts sending the change in
-  // the number of tests across the release, the Release page shows it as a
-  // hotspot; until then it is simply absent.
+  branch?: string;
+  start_branch?: string;
+  requirements?: ReportRequirement[] | null;
+  hotspots?: ReportHotspots | null;
+  merge?: AutopilotMerge | null;
+  inbox_count?: number;
+  demo?: boolean;
+  commits_unsigned?: boolean;
+  // Also sent at the top level of the report; `hotspots.test_count_delta` is
+  // the one the Release page reads.
   test_count_delta?: number | null;
+  summary?: string;
 }
 
 export interface MergeOutcome {
@@ -88,13 +127,18 @@ export interface MergeOutcome {
 }
 
 export interface AutopilotStatus {
+  // The PROJECT's autopilot setting. It does not say that this initiative is
+  // run by autopilot: see `driven`, and isDriven() in autopilot.ts.
   enabled: boolean;
+  // True when autopilot is driving THIS initiative. S4 adds it; a daemon that
+  // does not send it yet is read through isDriven()'s fallback.
+  driven?: boolean;
   state: AutopilotState;
   why: string;
   driver_running: boolean;
   branch: string;
   start_branch: string;
-  merge: { merged: boolean; skipped_reason: string; merge_sha: string } | null;
+  merge: AutopilotMerge | null;
   tasks?: AutopilotTask[] | null;
   report?: AutopilotReport | null;
 }
@@ -109,9 +153,10 @@ export type InboxKind =
 
 export interface InboxAction {
   label: string;
-  method: "POST";
-  // With or without the /api/v1 prefix; see inboxActionPath.
+  method: string;
+  // The full path, `/api/v1/projects/...`.
   path: string;
+  // A string value of "<answer>" is a placeholder the person fills in.
   body: Record<string, unknown> | null;
 }
 
@@ -128,6 +173,12 @@ export interface InboxItem {
 
 export function getAutopilot(projectId: string, initiativeId: string): Promise<AutopilotStatus> {
   return get<AutopilotStatus>(resource(projectId, initiativeId, "autopilot"));
+}
+
+// isNotFound is "this daemon has no such endpoint (or resource)". It is the
+// ONLY failure that means autopilot is off; every other one is a failed read.
+export function isNotFound(e: unknown): boolean {
+  return e instanceof HttpError && e.status === 404;
 }
 
 // getNextToken reads the machine token from the EXISTING `GET .../next`
@@ -156,13 +207,66 @@ export function discardRelease(projectId: string, initiativeId: string): Promise
   return api<void>("POST", resource(projectId, initiativeId, "release/discard"));
 }
 
+// ---- inbox actions -----------------------------------------------------------
+//
+// An inbox item carries the call that resolves it, and this client performs
+// it. The server is trusted for WHICH call, not for any call at all: a path
+// that is not one the inbox builder can produce is refused, so a bad or
+// tampered item cannot make the page POST somewhere else.
+
+const ID = "[^/]+";
+const ALLOWED_SUFFIXES: RegExp[] = [
+  new RegExp(`^/decisions/${ID}/resolve$`),
+  new RegExp(`^/questions/${ID}/answer$`),
+  new RegExp(`^/findings/${ID}/disposition$`),
+  new RegExp(`^/initiatives/${ID}/autopilot/resume$`),
+  new RegExp(`^/initiatives/${ID}/verify$`),
+  new RegExp(`^/initiatives/${ID}/release/approve$`),
+  new RegExp(`^/initiatives/${ID}/release/discard$`),
+];
+
+// inboxActionError is "" when the action may be sent, else why not.
+export function inboxActionError(action: InboxAction, projectId: string): string {
+  if (action.method !== "POST") return `Refused: the inbox sent "${action.method}", and only POST is allowed.`;
+  const prefix = `/api/v1/projects/${encodeURIComponent(projectId)}`;
+  if (!action.path.startsWith(prefix + "/")) return "Refused: the action is not for this project.";
+  const rest = action.path.slice(prefix.length);
+  if (rest.includes("..") || rest.includes("?") || rest.includes("#")) return "Refused: the action's path is not valid.";
+  if (!ALLOWED_SUFFIXES.some((re) => re.test(rest))) return "Refused: the action is not one the inbox is known to send.";
+  return "";
+}
+
+// isDiscard is an action that removes the release branch, which is confirmed.
+export function isDiscard(action: InboxAction): boolean {
+  return /\/discard$/.test(action.path);
+}
+
+export const ANSWER_PLACEHOLDER = "<answer>";
+
+// needsAnswer is an action whose body has a value the person must type.
+export function needsAnswer(action: InboxAction): boolean {
+  return Object.values(action.body ?? {}).some((v) => v === ANSWER_PLACEHOLDER);
+}
+
+// withAnswer fills the placeholder; every other field is sent as given.
+export function withAnswer(action: InboxAction, answer: string): InboxAction {
+  const body: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(action.body ?? {})) body[k] = v === ANSWER_PLACEHOLDER ? answer : v;
+  return { ...action, body };
+}
+
 // inboxActionPath turns an action's path into one `api()` accepts (it prefixes
-// /api/v1 itself). The server may send the path with or without that prefix.
+// /api/v1 itself).
 export function inboxActionPath(path: string): string {
   return path.replace(/^\/api\/v1(?=\/)/, "");
 }
 
-// runInboxAction performs one action exactly as the server described it.
-export function runInboxAction(action: InboxAction): Promise<unknown> {
-  return api<unknown>(action.method, inboxActionPath(action.path), action.body ?? undefined);
+// runInboxAction performs one allowed action exactly as the server described
+// it, and throws, sending nothing, for one that is not allowed or still has an
+// unanswered placeholder.
+export function runInboxAction(action: InboxAction, projectId: string): Promise<unknown> {
+  const refusal = inboxActionError(action, projectId);
+  if (refusal) return Promise.reject(new Error(refusal));
+  if (needsAnswer(action)) return Promise.reject(new Error("Type an answer first."));
+  return api<unknown>("POST", inboxActionPath(action.path), action.body ?? undefined);
 }

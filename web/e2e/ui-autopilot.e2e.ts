@@ -13,6 +13,7 @@ let page: Page;
 let pid = "";
 let iid = "";
 const posts: { path: string; body: unknown }[] = [];
+let statusFails = false;
 
 async function api<T>(path: string): Promise<T> {
   return page.evaluate(async (p) => {
@@ -29,6 +30,7 @@ const json = (route: Route, body: unknown, status = 200) =>
 function autopilotStatus(over: Record<string, unknown> = {}) {
   return {
     enabled: true,
+    driven: true,
     state: "complete",
     why: "All tasks applied.",
     driver_running: false,
@@ -90,7 +92,9 @@ test.beforeAll(async ({ browser }, testInfo) => {
   await page.exposeFunction("__setInbox", (items: unknown[]) => {
     inbox = items;
   });
-  await page.route(`**/api/v1/projects/${pid}/initiatives/${iid}/autopilot`, (route) => json(route, autopilotStatus()));
+  await page.route(`**/api/v1/projects/${pid}/initiatives/${iid}/autopilot`, (route) =>
+    statusFails ? json(route, { error: "boom" }, 500) : json(route, autopilotStatus()),
+  );
   await page.route(`**/api/v1/projects/${pid}/initiatives/${iid}/next`, (route) => json(route, { action: "parked" }));
   await page.route(`**/api/v1/projects/${pid}/initiatives/${iid}/autopilot/resume`, async (route) => {
     posts.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
@@ -152,6 +156,17 @@ test("Build is a read-only progress view under autopilot", async () => {
   await expect(page.locator(".ap-status")).toContainText("Ready for review");
   await expect(page.locator(".ap-status")).toContainText("12 of 60 min");
   await expectAccessible(page, "build (autopilot)");
+});
+
+test("a failing status endpoint never turns Build back into a manual page", async () => {
+  statusFails = true;
+  try {
+    await page.goto(`/#/p/${pid}/i/${iid}/build`);
+    await expect(page.getByText(/Autopilot status unavailable, retrying/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^(Run next task|Run TASK|Continue|Approve|Apply)/ })).toHaveCount(0);
+  } finally {
+    statusFails = false;
+  }
 });
 
 test("Verify shows pass or fail with evidence and no Pass button without a manual criterion", async () => {

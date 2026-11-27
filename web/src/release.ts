@@ -121,7 +121,9 @@ export function hotspots(findings: ReleaseFinding[], report: AutopilotReport | n
     if (!kind) continue;
     out.push({ kind, title: f.finding, detail: f.evidence ?? "" });
   }
-  const delta = report?.test_count_delta;
+  // `report.hotspots.test_count_delta` is the field; the report's top-level
+  // copy is the fallback for a daemon that only sends that one.
+  const delta = report?.hotspots?.test_count_delta ?? report?.test_count_delta;
   if (typeof delta === "number" && delta !== 0) {
     out.push({
       kind: "test_delta",

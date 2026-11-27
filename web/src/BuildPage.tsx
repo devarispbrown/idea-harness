@@ -48,8 +48,9 @@ import NoteField from "./NoteField";
 import InlinePanel from "./InlinePanel";
 import { announce } from "./announce";
 import AutopilotBuild from "./AutopilotBuild";
-import { getAutopilot, getNextToken, type AutopilotStatus } from "./autopilotApi";
-import { autopilotOn, changeSetActionable, describeNextToken } from "./autopilot";
+import { getNextToken, type AutopilotStatus } from "./autopilotApi";
+import AutopilotUnavailable from "./AutopilotUnavailable";
+import { autopilotOn, changeSetActionable, describeNextToken, readOnlyFor } from "./autopilot";
 
 // What a screen reader hears when a change-set action lands (announce.ts):
 // the chip changing colour is the only other sign.
@@ -200,9 +201,16 @@ interface Operation {
 export default function BuildPage({
   projectId,
   initiativeId,
+  autopilot = null,
+  autopilotUnavailable = false,
 }: {
   projectId: string;
   initiativeId: string;
+  // M10 S5: autopilot's status for this initiative, read once by the shell
+  // (null when unknown, or when the daemon has no autopilot endpoint), and
+  // whether the last read of it failed.
+  autopilot?: AutopilotStatus | null;
+  autopilotUnavailable?: boolean;
 }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [changeSets, setChangeSets] = useState<ChangeSet[]>([]);
@@ -218,12 +226,28 @@ export default function BuildPage({
   const revertCancelRef = useRef<HTMLButtonElement>(null);
   const [executorName, setExecutorName] = useState("internal");
   const [initiative, setInitiative] = useState<Initiative | null>(null);
-  // M10 S5: the autopilot status (null before it loads, or against a daemon
-  // with no such endpoint) and the /next token. With autopilot on, this page is
-  // a read-only progress view; every action button below is gated on it.
-  const [autopilot, setAutopilot] = useState<AutopilotStatus | null>(null);
+  // M10 S5: with autopilot driving this initiative the page is a read-only
+  // progress view and every action button below is gated on `readOnly`. That
+  // also holds while the status cannot be read and nothing is known of it.
+  const driven = autopilotOn(autopilot);
+  const readOnly = readOnlyFor(autopilot, autopilotUnavailable);
+  // The /next token (`gate CHG-n`, `parked`), refetched whenever the shell
+  // reads a new status, not on a timer of its own.
   const [nextToken, setNextToken] = useState("");
-  const readOnly = autopilotOn(autopilot);
+  useEffect(() => {
+    if (!driven) {
+      setNextToken("");
+      return;
+    }
+    let live = true;
+    getNextToken(projectId, initiativeId).then(
+      (t) => live && setNextToken(t),
+      () => live && setNextToken(""),
+    );
+    return () => {
+      live = false;
+    };
+  }, [driven, autopilot, projectId, initiativeId]);
   // "Setup & details" is collapsed by default, but opens on its own while the
   // initiative is stopped at its cap: the budget card inside it is where the
   // cap is raised. Latched, not derived -- once the cap is raised the card's
@@ -283,7 +307,7 @@ export default function BuildPage({
   const [prChecksError, setPrChecksError] = useState("");
 
   const load = useCallback(async () => {
-    const [t, c, f, ex, ini, ops, guide, ap] = await Promise.all([
+    const [t, c, f, ex, ini, ops, guide] = await Promise.all([
       get<Task[]>(`/projects/${projectId}/initiatives/${initiativeId}/tasks`).catch(() => []),
       get<ChangeSet[]>(resource(projectId, initiativeId, "change-sets")).catch(() => []),
       get<Finding[]>(resource(projectId, initiativeId, "findings")).catch(() => []),
@@ -296,15 +320,7 @@ export default function BuildPage({
       get<Pick<Initiative, "next_task" | "run_blocked_reason" | "partial_work">>(
         `/projects/${projectId}/initiatives/${initiativeId}/guidance`,
       ).catch(() => null),
-      getAutopilot(projectId, initiativeId).catch(() => null),
     ]);
-    setAutopilot(ap);
-    if (autopilotOn(ap)) {
-      // `gate CHG-n` and `parked` are the answers autopilot adds to /next.
-      getNextToken(projectId, initiativeId).then(setNextToken, () => setNextToken(""));
-    } else {
-      setNextToken("");
-    }
     setTasks(t ?? []);
     setChangeSets(c ?? []);
     setFindings(f ?? []);
@@ -783,7 +799,8 @@ export default function BuildPage({
       )}
       {runError && <p className="error">{runError}</p>}
 
-      {readOnly && autopilot && (
+      <AutopilotUnavailable show={autopilotUnavailable} />
+      {driven && autopilot && (
         <AutopilotBuild
           autopilot={autopilot}
           next={describeNextToken(nextToken)}
@@ -795,7 +812,7 @@ export default function BuildPage({
       {changeSets.map((cs) => {
         // Under autopilot a change set's buttons show only when its task is
         // parked; otherwise autopilot reviews and applies it itself.
-        const actionable = changeSetActionable(autopilot, cs.human_id);
+        const actionable = driven ? changeSetActionable(autopilot, cs.human_id) : !readOnly;
         const deny = denyFor(cs);
         if (deny) {
           const isSecret = deny.code === "secret_sweep";

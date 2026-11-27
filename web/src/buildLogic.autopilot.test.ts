@@ -11,8 +11,15 @@ describe("tasksByWave", () => {
     expect(groups[1].tasks.map((x) => x.code)).toEqual(["T3", "T4"]);
   });
 
-  it("puts a task with no wave in wave 1 rather than dropping it", () => {
-    expect(tasksByWave([t("T1", 0)])).toEqual([{ wave: 1, tasks: [t("T1", 0)] }]);
+  it("keeps the server's 0-based waves apart: wave 0 and wave 1 are two groups", () => {
+    const groups = tasksByWave([t("T2", 1), t("T1", 0)]);
+    expect(groups.map((g) => g.wave)).toEqual([0, 1]);
+    expect(groups[0].tasks.map((x) => x.code)).toEqual(["T1"]);
+  });
+
+  it("puts a task with no wave number in the first wave rather than dropping it", () => {
+    const groups = tasksByWave([{ code: "T1" } as { code: string; wave: number }, t("T2", 1)]);
+    expect(groups.map((g) => g.wave)).toEqual([0, 1]);
   });
 
   it("is empty for no tasks", () => {

@@ -54,8 +54,12 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `<start branch>`" button plus Open PR and Discard — or, once merged, is a read-only record. The
   sidebar and the Now strip show Autopilot running, Parked (n), Ready for review or Merged, with
   minute and measured-dollar meters. Build and the strip also explain the `gate CHG-n` and
-  `parked` answers of `GET …/next` instead of treating them as commands. The client types for the
-  new endpoints are hand-written in `web/src/autopilotApi.ts` until `docs/openapi.yaml` carries them.
+  `parked` answers of `GET …/next` instead of treating them as commands. Pages go read-only only
+  when autopilot drives that initiative (`driven`, not the project's `enabled`); a failed status read
+  keeps the last status and never turns them manual; the Release page disables Merge until its
+  findings and tasks have loaded; and the Inbox only sends allowlisted `POST` actions and confirms a
+  discard. The client types for the new endpoints are hand-written in `web/src/autopilotApi.ts`
+  until `docs/openapi.yaml` carries them.
 - **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
   `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD
   passes its review the daemon starts one driver, which is `idea next --until-human` running in the

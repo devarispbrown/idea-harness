@@ -3,11 +3,29 @@
 // `/next` tokens `gate CHG-n` and `parked` mean. No DOM, so it is unit-testable.
 import type { AutopilotReport, AutopilotStatus, AutopilotTask } from "./autopilotApi";
 
-// autopilotOn is the one question every page asks: is this initiative driven
-// by autopilot? A missing or failed status reads as "no", so Build and Verify
-// stay exactly as they were against an older daemon.
-export function autopilotOn(ap: AutopilotStatus | null | undefined): boolean {
-  return !!ap && ap.enabled === true;
+// isDriven is the one question every page asks: is autopilot driving THIS
+// initiative? `enabled` is the project's setting and says nothing about one
+// initiative, so it is not used for that. The server's `driven` is the answer.
+// Until a daemon sends it, an enabled status counts as driving this initiative
+// only when there is evidence of a run: tasks, a report, or an `idea/` release
+// branch. A missing status is "no", so Build and Verify stay exactly as they
+// were against an older daemon.
+export function isDriven(ap: AutopilotStatus | null | undefined): boolean {
+  if (!ap) return false;
+  if (typeof ap.driven === "boolean") return ap.driven;
+  if (ap.enabled !== true) return false;
+  return (ap.tasks ?? []).length > 0 || !!ap.report || (ap.branch ?? "").startsWith("idea/");
+}
+
+// autopilotOn is isDriven under the name the pages already use.
+export const autopilotOn = isDriven;
+
+// readOnlyFor is whether a page hides its manual actions. It does when
+// autopilot drives the initiative, and also when the status could not be read
+// and nothing is known of it (`unavailable` with no last status): a failed
+// fetch must never put manual buttons in front of a run that may be driven.
+export function readOnlyFor(ap: AutopilotStatus | null | undefined, unavailable: boolean): boolean {
+  return isDriven(ap) || (unavailable && !ap);
 }
 
 export function tasksOf(ap: AutopilotStatus | null | undefined): AutopilotTask[] {
@@ -125,8 +143,12 @@ export function taskOfChangeSet(ap: AutopilotStatus | null | undefined, changeSe
 // on: only when the change set's task is parked, because that is the one case
 // where autopilot has stopped and a person has to decide.
 export function changeSetActionable(ap: AutopilotStatus | null | undefined, changeSetHumanId: string): boolean {
-  if (!autopilotOn(ap)) return true;
-  return taskOfChangeSet(ap, changeSetHumanId)?.status === "parked";
+  if (!isDriven(ap)) return true;
+  const owner = taskOfChangeSet(ap, changeSetHumanId);
+  // No autopilot task owns it (made by hand, before autopilot, or by another
+  // run): autopilot is not handling it, so a person has to.
+  if (!owner) return true;
+  return owner.status === "parked";
 }
 
 // ---- /next tokens ---------------------------------------------------------

@@ -4377,6 +4377,7 @@ body { overflow-x: clip; }
 .rel-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 .rel-merge { padding: 8px 16px; font-size: 13px; }
 .rel-confirm { border: 1px solid var(--failing-line); background: var(--failing-bg); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.rel-branch, .rel-branch code { overflow-wrap: anywhere; }
 .rel-outcome-text { margin: 4px 0 0; }
 .rel-hotspot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .rel-hotspot { border-left: 3px solid var(--needs-you-line); padding: 4px 10px; overflow-wrap: anywhere; }

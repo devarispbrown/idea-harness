@@ -634,11 +634,13 @@ export interface WaveGroup<T extends WaveTask> {
 }
 
 // tasksByWave groups tasks by wave, earliest wave first. Within a wave the
-// server's order is kept (stable); a task with no wave counts as wave 1.
+// server's order is kept (stable). The server numbers waves from 0, so the key
+// is the number as sent (a missing one is 0) and the page labels waves by
+// position, "Wave 1" for the earliest, never by the raw number.
 export function tasksByWave<T extends WaveTask>(tasks: T[]): WaveGroup<T>[] {
   const groups = new Map<number, T[]>();
   for (const t of tasks) {
-    const w = t.wave > 0 ? t.wave : 1;
+    const w = Number.isFinite(t.wave) ? t.wave : 0;
     const list = groups.get(w);
     if (list) list.push(t);
     else groups.set(w, [t]);

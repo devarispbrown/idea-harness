@@ -67,6 +67,12 @@ describe("hotspots", () => {
     expect(spots[4].detail).toBe("needs a browser");
   });
 
+  it("reads the test-count delta from report.hotspots, ahead of the top-level copy", () => {
+    const spots = hotspots([], report({ test_count_delta: 5, hotspots: { test_count_delta: -1 } }));
+    expect(spots).toEqual([{ kind: "test_delta", title: "1 fewer test than before", detail: "" }]);
+    expect(hotspots([], report({ hotspots: { test_count_delta: null } }))).toEqual([]);
+  });
+
   it("leaves out resolved findings, ordinary findings and a zero or missing delta", () => {
     const spots = hotspots(
       [f({ id: "a", disposition: "accepted" }), f({ id: "b", category: "tests", finding: "a test fails" })],
