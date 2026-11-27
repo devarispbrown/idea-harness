@@ -162,6 +162,9 @@ test("a failing status endpoint never turns Build back into a manual page", asyn
   statusFails = true;
   try {
     await page.goto(`/#/p/${pid}/i/${iid}/build`);
+    // A hash change keeps the app (and its last good status) alive; reload so
+    // the first read the page makes is the failing one.
+    await page.reload();
     await expect(page.getByText(/Autopilot status unavailable, retrying/)).toBeVisible();
     await expect(page.getByRole("button", { name: /^(Run next task|Run TASK|Continue|Approve|Apply)/ })).toHaveCount(0);
   } finally {

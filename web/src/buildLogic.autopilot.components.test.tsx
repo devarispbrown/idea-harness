@@ -141,6 +141,24 @@ describe("Build under autopilot", () => {
     expect(screen.queryByText(/status unavailable/)).toBeNull();
   });
 
+  it("switching initiative drops the previous one's read-only state and /next copy at once", async () => {
+    const base2 = "/api/v1/projects/p1/initiatives/i2";
+    fakeDaemon({
+      ...buildRoutes,
+      [`GET ${base2}/tasks`]: tasks,
+      [`GET ${base2}/change-sets`]: changeSets,
+    });
+    const { rerender } = render(<BuildPage projectId="p1" initiativeId="i1" autopilot={autopilot()} />);
+    await screen.findByText("Wave 1");
+    await screen.findByText(/Autopilot is reviewing CHG-1/);
+    // The shell scopes the status to the open initiative, so i2 gets null until its own read lands.
+    rerender(<BuildPage projectId="p1" initiativeId="i2" autopilot={null} />);
+    await waitFor(() => expect(screen.queryByText("Wave 1")).toBeNull());
+    expect(screen.queryByText(/Autopilot is reviewing/)).toBeNull();
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    expect(screen.getAllByRole("button", { name: /^Approve/ }).length).toBeGreaterThanOrEqual(2);
+  });
+
   it("does not fetch the autopilot status itself", async () => {
     const { requests } = fakeDaemon({ [`GET ${base}/tasks`]: tasks, [`GET ${base}/change-sets`]: changeSets });
     render(<BuildPage projectId="p1" initiativeId="i1" autopilot={null} />);

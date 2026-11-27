@@ -234,6 +234,10 @@ export default function BuildPage({
   // The /next token (`gate CHG-n`, `parked`), refetched whenever the shell
   // reads a new status, not on a timer of its own.
   const [nextToken, setNextToken] = useState("");
+  // A token read for another initiative is not this one's.
+  useEffect(() => {
+    setNextToken("");
+  }, [initiativeId]);
   useEffect(() => {
     if (!driven) {
       setNextToken("");
