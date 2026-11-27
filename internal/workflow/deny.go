@@ -86,18 +86,7 @@ const maxSuppressionEvidenceLines = 50
 // The comparison is raw base against raw post-image; only the Evidence lines
 // are redacted.
 func (e *Engine) recordSuppressionFindings(ctx context.Context, cs *domain.ChangeSet, files []domain.FileChange, read, readBase func(domain.FileChange) (string, bool)) error {
-	in := make([]review.SuppressionFile, 0, len(files))
-	for _, fc := range files {
-		sf := review.SuppressionFile{Path: fc.Path, Deleted: fc.IsDelete(), HasBase: fc.BaseDigest != ""}
-		if sf.HasBase {
-			sf.Base, sf.BaseKnown = readBase(fc)
-		}
-		if !sf.Deleted {
-			sf.Post, sf.PostKnown = read(fc)
-		}
-		in = append(in, sf)
-	}
-	rep := review.DetectSuppression(in)
+	rep := review.DetectSuppression(suppressionInputs(files, read, readBase))
 	var gating, advisory []review.SuppressionHit
 	for _, h := range rep.Hits {
 		if h.Gating {
@@ -156,6 +145,25 @@ func (e *Engine) recordSuppressionFindings(ctx context.Context, cs *domain.Chang
 		Impact:         "shown for review; does not block approval",
 		Recommendation: "Check that each suppression is justified; none of these change what the harness's own build/test checks report on their own.",
 	})
+}
+
+// suppressionInputs reads each changed file's base and post-image for
+// review.DetectSuppression. recordSuppressionFindings and the verify-tamper
+// check (acverify_tamper.go) both feed the one detector from this, so the two
+// cannot disagree about what a change set did to a test.
+func suppressionInputs(files []domain.FileChange, read, readBase func(domain.FileChange) (string, bool)) []review.SuppressionFile {
+	in := make([]review.SuppressionFile, 0, len(files))
+	for _, fc := range files {
+		sf := review.SuppressionFile{Path: fc.Path, Deleted: fc.IsDelete(), HasBase: fc.BaseDigest != ""}
+		if sf.HasBase {
+			sf.Base, sf.BaseKnown = readBase(fc)
+		}
+		if !sf.Deleted {
+			sf.Post, sf.PostKnown = read(fc)
+		}
+		in = append(in, sf)
+	}
+	return in
 }
 
 // suppressionKinds names the distinct classes in hits, in first-seen order.

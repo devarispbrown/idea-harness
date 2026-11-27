@@ -978,7 +978,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			// The whole output, not the capped evidence (runDeterministicChecks);
 			// a check that stored nothing of its own (patch_applies) has none.
 			swept := f.Evidence
-			if full, ok := fullOutput[f.Category]; ok && full != "" {
+			if full, ok := fullOutput[checkRawKey(f)]; ok && full != "" {
 				swept = full
 			}
 			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, swept), allowlist)
@@ -1108,16 +1108,24 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// work root, like the credential sweep above, so a change set the sweep
 	// denied is covered too. The base is read raw (rawBaseContent), never
 	// through the redactor.
-	if err := e.recordProducedContentFindings(ctx, cs, files, func(fc domain.FileChange) (string, bool) {
+	readPost := func(fc domain.FileChange) (string, bool) {
 		content, err := os.ReadFile(filepath.Join(req.WorkRoot, filepath.FromSlash(fc.Path)))
 		if err != nil {
 			return "", false
 		}
 		return string(content), true
-	}, func(fc domain.FileChange) (string, bool) {
+	}
+	readBase := func(fc domain.FileChange) (string, bool) {
 		data, ok := e.rawBaseContent(fc)
 		return string(data), ok
-	}); err != nil {
+	}
+	if err := e.recordProducedContentFindings(ctx, cs, files, readPost, readBase); err != nil {
+		return domain.ChangeSet{}, err
+	}
+	// The same detector, narrowed to what the acceptance criteria's verify
+	// commands run: a blocking finding when the change set deletes, skips or
+	// edits it. Like the checks above, it needs no review to be seen.
+	if err := e.recordVerifyTamperFindings(ctx, cs, files, readPost, readBase); err != nil {
 		return domain.ChangeSet{}, err
 	}
 
@@ -2325,11 +2333,38 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 	// (review #5, ICP re-run).
 	detectedBuild, detectedTest := detectCheckCommands(e.workspaceRoot)
 	appendFinding(e.checkPatchApplies(cs, files))
-	var fullBuild, fullTests string
+	var fullBuild, fullTests checkRaw
 	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", checkDescriptions["build"], e.cfg.BuildCmd, detectedBuild, &fullBuild))
 	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", checkDescriptions["tests"], e.cfg.TestCmd, detectedTest, &fullTests))
-	raw["build"], raw["tests"] = fullBuild, fullTests
+	raw["build"], raw["tests"] = fullBuild.Output, fullTests.Output
+
+	// The acceptance criteria's own verify commands, after build and tests, in
+	// the same sandbox. Skipped once either of those has blocked: the change
+	// set is rejected regardless, and a verify run against code that does not
+	// build would only add noise to the output the agent reads next.
+	if !blocked {
+		vf, vblocked, vraw := e.runVerifyChecks(ctx, cs, workRoot)
+		for _, f := range vf {
+			appendFinding(f)
+		}
+		for k, v := range vraw {
+			raw[k] = v
+		}
+		blocked = blocked || vblocked
+	}
 	return out, blocked, raw
+}
+
+// checkRaw is what checkCommand saw of one run, before the evidence cap and
+// the redactor: the complete output (the credential sweep reads it, not the
+// stored evidence), the exit code, and the header lines (image, mounts) the
+// evidence starts with. Ran is false when the command never ran: no sandbox
+// image, or a sandbox that would not start.
+type checkRaw struct {
+	Output   string
+	ExitCode int
+	Ran      bool
+	Prefix   string
 }
 
 // checkDescriptions is the description checkCommand writes into each
@@ -2393,7 +2428,7 @@ func (e *Engine) checkPatchApplies(cs *domain.ChangeSet, files []domain.FileChan
 // from the other printed `set tests_cmd in harness.yaml`, and following that
 // advice literally makes `idea config validate` exit 1 with
 // `additional properties 'tests_cmd' not allowed`.
-func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand, fullOutput *string) domain.Finding {
+func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand, raw *checkRaw) domain.Finding {
 	base := domain.Finding{
 		InitiativeID: cs.InitiativeID,
 		TargetType:   "change_set",
@@ -2493,8 +2528,9 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 		return base
 	}
 	out := stdout + stderr
-	if fullOutput != nil {
-		*fullOutput = out // before the evidence cap below cuts it: the sweep reads this
+	if raw != nil {
+		// Before the evidence cap below cuts it: the sweep reads this.
+		*raw = checkRaw{Output: out, ExitCode: exitCode, Ran: true, Prefix: imagePrefix}
 	}
 	// cap is the byte cap applied to this check's stored evidence. "tests"
 	// gets a far larger cap than the general 2000 bytes (review C1 fix:
