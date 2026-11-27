@@ -39,6 +39,23 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   when the run parked or its merge was skipped; release approve and discard answer 409 while a
   driver is working, and discard only once the run is complete or failed.
 
+- **The autopilot UI: Inbox, read-only Build and Verify, Release page, run status (milestone 10,
+  slice S5).** `#/inbox` lists every open human item — decisions, questions, blocking findings,
+  parked tasks with their reason, manual criteria and a release awaiting approval — each with the
+  buttons the server offers for it, and says "Nothing needs you." when empty; it absorbs the Needs
+  you queue (`#/queue` redirects), and the Now strip's "Needs you" count links to it. When an
+  initiative's autopilot is on, Build shows tasks by wave with "round N of M", the last failure and
+  the commit list, Verify shows each criterion's pass or fail with its command, exit code and
+  output tail (or its manual reason), and Approve, Apply, Pass and the other buttons show only for
+  a parked task or an open manual criterion; with autopilot off both pages are unchanged.
+  `#/i/<id>/release` groups the diff by requirement under the hotspots (open suppression and
+  tamper findings, test-count delta, protected paths, open manual criteria), summarises measured
+  spend, unmeasured agent minutes and rounds against their caps, and has one "Merge into
+  `<start branch>`" button plus Open PR and Discard — or, once merged, is a read-only record. The
+  sidebar and the Now strip show Autopilot running, Parked (n), Ready for review or Merged, with
+  minute and measured-dollar meters. Build and the strip also explain the `gate CHG-n` and
+  `parked` answers of `GET …/next` instead of treating them as commands. The client types for the
+  new endpoints are hand-written in `web/src/autopilotApi.ts` until `docs/openapi.yaml` carries them.
 - **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
   `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD
   passes its review the daemon starts one driver, which is `idea next --until-human` running in the
@@ -155,6 +172,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`docs/ui.md` no longer says the sidebar reads `0 requirements verified`.** `App.tsx` loads the
+  requirements and passes the real `verifiedRequirementCount` as `verifiedRequirements`; the
+  hard-coded `0` the page described was fixed earlier and the doc was never corrected.
 - **"Raise the cap" now lands on a visible cap control.** Build's collapsed "Setup & details" row
   hid the budget card, so following the link from a cap-stopped initiative showed no way to raise
   the cap. The row now opens itself while the initiative is stopped at its spending cap.
