@@ -50,7 +50,7 @@ func TestAttachCriterionEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := AttachCriterionEvidence(ctx, db, reqs); err != nil {
+	if err := AttachCriterionEvidence(ctx, db, nil, reqs); err != nil {
 		t.Fatal(err)
 	}
 	e := reqs[0].AcceptanceCriteria[0].Evidence

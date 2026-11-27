@@ -46,6 +46,12 @@ func apTestStatus(state string, driver bool, tasks []map[string]any) map[string]
 	}
 }
 
+// apMerged is a finished status whose release was merged.
+func apMerged(st map[string]any) map[string]any {
+	st["merge"] = map[string]any{"merged": true, "skipped_reason": "", "merge_sha": "0123456789abcdef"}
+	return st
+}
+
 func apTask(code, title, status string, round int, last string) map[string]any {
 	return map[string]any{"code": code, "title": title, "wave": 0, "status": status, "round": round, "max_rounds": 3,
 		"last_failure": last, "change_set": "CHG-1", "park_reason": ""}
@@ -186,7 +192,7 @@ func TestRunUntilDoneFollowsTheDriver(t *testing.T) {
 		first, // `run` reads the status once, then follows it
 		first,
 		apTestStatus("running", true, []map[string]any{apTask("TASK-1", "export endpoint", "applied", 2, ""), apTask("TASK-2", "CSV writer", "running", 1, "tests failed")}),
-		apTestStatus("complete", false, []map[string]any{apTask("TASK-1", "export endpoint", "applied", 2, ""), apTask("TASK-2", "CSV writer", "applied", 1, "")}),
+		apMerged(apTestStatus("complete", false, []map[string]any{apTask("TASK-1", "export endpoint", "applied", 2, ""), apTask("TASK-2", "CSV writer", "applied", 1, "")})),
 	)
 	out, _, err := run(t, "run", "--until-done")
 	if err != nil {
@@ -209,14 +215,54 @@ func TestRunStartsADriverWhenNoneRuns(t *testing.T) {
 	waiting := apTestStatus("waiting", false, nil)
 	f.statusSequence(
 		waiting, waiting, waiting, waiting,
-		apTestStatus("complete", false, []map[string]any{apTask("TASK-1", "a", "applied", 1, "")}),
+		apMerged(apTestStatus("complete", false, []map[string]any{apTask("TASK-1", "a", "applied", 1, "")})),
 	)
-	f.json("POST /api/v1/projects/{projectId}/initiatives/{id}/autopilot/resume", map[string]any{})
+	posts := f.recordPosts("/api/v1/projects/p1/initiatives/ini-1/autopilot/resume")
 	if _, _, err := run(t, "run"); err != nil {
 		t.Fatal(err)
 	}
-	if !f.asked("POST /api/v1/projects/p1/initiatives/ini-1/autopilot/resume") {
+	if len(*posts) == 0 {
 		t.Fatalf("no driver was started: %v", f.requests)
+	}
+	// It only starts the driver: it never asks the daemon to unpark anything.
+	for _, p := range *posts {
+		if !strings.HasSuffix(p, `{"start_driver_only":true}`) {
+			t.Fatalf("run sent %s to the resume route; it must send start_driver_only and nothing else", p)
+		}
+	}
+}
+
+func TestWatchNeverUnparks(t *testing.T) {
+	fastPolling(t)
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	waiting := apTestStatus("waiting", false, nil)
+	f.statusSequence(waiting, waiting, waiting, waiting, waiting, waiting, waiting)
+	posts := f.recordPosts("/api/v1/projects/p1/initiatives/ini-1/autopilot/resume")
+	_, _, _ = run(t, "watch")
+	for _, p := range *posts {
+		if !strings.HasSuffix(p, `{"start_driver_only":true}`) {
+			t.Fatalf("watch sent %s to the resume route", p)
+		}
+	}
+}
+
+// A run that completed but whose merge was skipped is not a clean exit.
+func TestRunExitsGateUnmetWhenTheMergeWasSkipped(t *testing.T) {
+	fastPolling(t)
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	f.statusSequence(apTestStatus("complete", false, []map[string]any{apTask("TASK-1", "a", "applied", 1, "")}))
+	out, _, err := run(t, "run")
+	if err == nil {
+		t.Fatalf("a completed run with a skipped merge exited 0:\n%s", out)
+	}
+	c := classify(err)
+	if c.ExitCode != 5 || !strings.Contains(c.Hint, "idea release approve") || !strings.Contains(err.Error(), "merge was skipped") {
+		t.Fatalf("exit %d, hint %q, err %v", c.ExitCode, c.Hint, err)
+	}
+	if !strings.Contains(out, "Run report") {
+		t.Errorf("no report printed:\n%s", out)
 	}
 }
 
@@ -328,21 +374,21 @@ func TestWatchTable(t *testing.T) {
 
 func apInbox() map[string]any {
 	return map[string]any{"items": []map[string]any{
-		{"id": "decision:DEC-1", "kind": "decision", "initiative_id": "ini-1", "title": "DEC-1: Which format?", "detail": "", "reason": "", "created_at": "2026-11-27T10:00:00Z",
+		{"id": "ini-1:decision:DEC-1", "kind": "decision", "initiative_id": "ini-1", "title": "DEC-1: Which format?", "detail": "", "reason": "", "created_at": "2026-11-27T10:00:00Z",
 			"actions": []map[string]any{
 				{"label": "csv (recommended)", "method": "POST", "path": "/api/v1/projects/p1/decisions/d1/resolve", "body": map[string]any{"resolution": "csv"}},
 				{"label": "tsv", "method": "POST", "path": "/api/v1/projects/p1/decisions/d1/resolve", "body": map[string]any{"resolution": "tsv"}},
 			}},
-		{"id": "question:q1", "kind": "question", "initiative_id": "ini-1", "title": "Who reads it?", "detail": "", "reason": "", "created_at": "2026-11-27T10:01:00Z",
+		{"id": "ini-1:question:q1", "kind": "question", "initiative_id": "ini-1", "title": "Who reads it?", "detail": "", "reason": "", "created_at": "2026-11-27T10:01:00Z",
 			"actions": []map[string]any{{"label": "Answer", "method": "POST", "path": "/api/v1/projects/p1/questions/q1/answer", "body": map[string]any{"answer": "<answer>"}}}},
-		{"id": "parked:TASK-2", "kind": "parked_task", "initiative_id": "ini-1", "title": "TASK-2 is parked: fix_rounds_exhausted", "detail": "no progress", "reason": "fix_rounds_exhausted", "created_at": "2026-11-27T10:02:00Z",
+		{"id": "ini-1:parked:TASK-2", "kind": "parked_task", "initiative_id": "ini-1", "title": "TASK-2 is parked: fix_rounds_exhausted", "detail": "no progress", "reason": "fix_rounds_exhausted", "created_at": "2026-11-27T10:02:00Z",
 			"actions": []map[string]any{{"label": "Give it one more round", "method": "POST", "path": "/api/v1/projects/p1/initiatives/ini-1/autopilot/resume", "body": map[string]any{"task": "TASK-2"}}}},
-		{"id": "manual:REQ-1#1", "kind": "manual_criterion", "initiative_id": "ini-1", "title": "REQ-1 needs you", "detail": "", "reason": "", "created_at": "2026-11-27T10:03:00Z",
+		{"id": "ini-1:manual:REQ-1#1", "kind": "manual_criterion", "initiative_id": "ini-1", "title": "REQ-1 needs you", "detail": "", "reason": "", "created_at": "2026-11-27T10:03:00Z",
 			"actions": []map[string]any{
 				{"label": "Mark REQ-1 verified", "method": "POST", "path": "/api/v1/projects/p1/initiatives/ini-1/verify", "body": map[string]any{"requirement": "REQ-1", "pass": true}},
 				{"label": "Mark REQ-1 failed", "method": "POST", "path": "/api/v1/projects/p1/initiatives/ini-1/verify", "body": map[string]any{"requirement": "REQ-1", "fail": true}},
 			}},
-		{"id": "finding:f1", "kind": "finding", "initiative_id": "ini-1", "title": "x", "detail": "", "reason": "x", "created_at": "2026-11-27T10:04:00Z",
+		{"id": "ini-1:finding:f1", "kind": "finding", "initiative_id": "ini-1", "title": "x", "detail": "", "reason": "x", "created_at": "2026-11-27T10:04:00Z",
 			"actions": []map[string]any{
 				{"label": "Accept the risk", "method": "POST", "path": "/api/v1/projects/p1/findings/f1/disposition", "body": map[string]any{"disposition": "accepted_risk"}},
 				{"label": "Reject the finding", "method": "POST", "path": "/api/v1/projects/p1/findings/f1/disposition", "body": map[string]any{"disposition": "rejected"}},

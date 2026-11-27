@@ -26,17 +26,19 @@ func TestAutopilotNotify(t *testing.T) {
 	pushLike := &recorder{name: "push"}
 	emailLike := &recorder{name: "email"}
 	linearLike := &recorder{name: "linear"}
-	on := true
+	driven := map[string]bool{}
 	d := NewDispatcher(db, "p1", []Subscriber{
-		QuietUnderAutopilot(slackLike, func() bool { return on }),
-		QuietUnderAutopilot(pushLike, func() bool { return on }),
-		QuietUnderAutopilot(emailLike, func() bool { return on }),
+		QuietUnderAutopilot(slackLike, func(id string) bool { return driven[id] }),
+		QuietUnderAutopilot(pushLike, func(id string) bool { return driven[id] }),
+		QuietUnderAutopilot(emailLike, func(id string) bool { return driven[id] }),
 		linearLike,
 	}, nil, Options{})
 	if err := d.Init(ctx); err != nil {
 		t.Fatal(err)
 	}
 	ini := newInitiative(t, db, "CSV export")
+	driven[ini.ID] = true
+	hand := newInitiative(t, db, "Built by hand")
 
 	journal := func(eventType string, rec map[string]any) {
 		t.Helper()
@@ -112,8 +114,22 @@ func TestAutopilotNotify(t *testing.T) {
 	if !has(linearLike.kindsGot(), KindChangeSetReady) {
 		t.Fatal("the unwrapped subscriber lost change_set.ready_for_review")
 	}
-	// Off again: the ping is back.
-	on = false
+	// An initiative built by hand in the same project is not muted: the mute is
+	// per initiative, not the project's setting.
+	newReadyChangeSet(t, db, hand.ID)
+	d.Tick(ctx)
+	if !has(slackLike.kindsGot(), KindChangeSetReady) || !has(pushLike.kindsGot(), KindChangeSetReady) {
+		t.Fatal("a hand-built initiative's change set was muted because another initiative is driven")
+	}
+	// A driven initiative is still muted afterwards.
+	before := countKind(slackLike.kindsGot(), KindChangeSetReady)
+	newReadyChangeSet(t, db, ini.ID)
+	d.Tick(ctx)
+	if countKind(slackLike.kindsGot(), KindChangeSetReady) != before {
+		t.Fatal("a driven initiative's change set pinged")
+	}
+	// Not driven any more: the ping is back.
+	delete(driven, ini.ID)
 	newReadyChangeSet(t, db, ini.ID)
 	d.Tick(ctx)
 	if !has(slackLike.kindsGot(), KindChangeSetReady) {
@@ -139,6 +155,16 @@ func newReadyChangeSet(t *testing.T, db *store.DB, initiativeID string) string {
 		}
 	}
 	return cs.HumanID
+}
+
+func countKind(kinds []Kind, k Kind) int {
+	n := 0
+	for _, x := range kinds {
+		if x == k {
+			n++
+		}
+	}
+	return n
 }
 
 func has(kinds []Kind, k Kind) bool {

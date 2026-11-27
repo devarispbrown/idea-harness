@@ -65,7 +65,7 @@ type ReportHotspots struct {
 var exitCodeRe = regexp.MustCompile(`→ exit (-?\d+)`)
 
 // fillReport adds the second half of the report to rep.
-func (e *Engine) fillReport(ctx context.Context, initiativeID string, rep *AutopilotReport) error {
+func (e *Engine) fillReport(ctx context.Context, initiativeID string, rep *AutopilotReport, entries []apEntry) error {
 	ini, err := e.db.GetInitiative(ctx, initiativeID)
 	if err != nil {
 		return err
@@ -77,15 +77,12 @@ func (e *Engine) fillReport(ctx context.Context, initiativeID string, rep *Autop
 	if rep.Requirements, err = e.reportRequirements(ctx, initiativeID); err != nil {
 		return err
 	}
-	if rep.Hotspots, err = e.reportHotspots(ctx, initiativeID); err != nil {
+	if rep.Hotspots, err = e.reportHotspots(ctx, initiativeID, apFold(entries)); err != nil {
 		return err
 	}
-	entries, err := e.apJournal(ctx, initiativeID)
-	if err != nil {
-		return err
-	}
-	rep.Merge = e.releaseMerge(ctx, ini, entries)
-	items, err := e.inboxFor(ctx, ini, rep)
+	rg := &relGit{e: e, ini: ini}
+	rep.Merge = e.releaseMerge(ctx, ini, entries, rg)
+	items, err := e.inboxFor(ctx, ini, rep, entries, rg)
 	if err != nil {
 		return err
 	}
@@ -192,13 +189,9 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 // changed that run by themselves. A finding is "open at the end" when its
 // change set was applied, or is the newest of a task autopilot parked, and
 // nothing resolved it.
-func (e *Engine) reportHotspots(ctx context.Context, initiativeID string) (ReportHotspots, error) {
+func (e *Engine) reportHotspots(ctx context.Context, initiativeID string, st apState) (ReportHotspots, error) {
 	hs := ReportHotspots{Suppression: []string{}, Tamper: []string{}, ProtectedPaths: []string{}}
 	sets, err := e.db.ListChangeSets(ctx, initiativeID)
-	if err != nil {
-		return hs, err
-	}
-	st, err := e.apState(ctx, initiativeID)
 	if err != nil {
 		return hs, err
 	}
@@ -255,7 +248,7 @@ func (e *Engine) reportHotspots(ctx context.Context, initiativeID string) (Repor
 
 // releaseMerge folds the journal into how the release ended. nil means the
 // run has not reached a decision about the branch.
-func (e *Engine) releaseMerge(ctx context.Context, ini domain.Initiative, entries []apEntry) *ReleaseMerge {
+func (e *Engine) releaseMerge(ctx context.Context, ini domain.Initiative, entries []apEntry, rg *relGit) *ReleaseMerge {
 	var m *ReleaseMerge
 	for _, en := range entries {
 		switch en.Type {
@@ -267,11 +260,31 @@ func (e *Engine) releaseMerge(ctx context.Context, ini domain.Initiative, entrie
 	}
 	if (m == nil || !m.Merged) && strings.HasPrefix(ini.GitBranch, "idea/") && e.workspaceRoot != "" {
 		// Merged by hand (or by a restart that lost the event): git knows.
-		if release, merged := git.ReleaseBranchStatus(ctx, e.workspaceRoot, ini.GitBranch); release && merged {
+		if release, merged := rg.status(ctx); release && merged {
 			m = &ReleaseMerge{Merged: true}
 		}
 	}
 	return m
+}
+
+// relGit asks git about one initiative's release branch at most once per
+// request: the status read, the report and the inbox all want the answer.
+type relGit struct {
+	e       *Engine
+	ini     domain.Initiative
+	done    bool
+	release bool
+	merged  bool
+}
+
+func (r *relGit) status(ctx context.Context) (release, merged bool) {
+	if !r.done {
+		r.done = true
+		if strings.HasPrefix(r.ini.GitBranch, "idea/") && r.e.workspaceRoot != "" {
+			r.release, r.merged = git.ReleaseBranchStatus(ctx, r.e.workspaceRoot, r.ini.GitBranch)
+		}
+	}
+	return r.release, r.merged
 }
 
 // reportSummary is the report in one line.
@@ -366,40 +379,59 @@ func (e *Engine) apNotify(ctx context.Context, initiativeID, eventType string, r
 // change before it is reported as stuck.
 const DefaultNoProgressAfter = 15 * time.Minute
 
-// AutopilotWatchdog is the no-progress check: if the initiative's newest event
+// Watchdog is the no-progress check: if the initiative's newest event
 // is older than idle and no `autopilot.no_progress` has been journaled since
 // it, it journals one. The daemon calls it for every initiative that has a
 // driver running. It reports whether it fired.
-func (e *Engine) AutopilotWatchdog(ctx context.Context, initiativeID string, now time.Time, idle time.Duration) (bool, error) {
+//
+// It keeps a cursor: each check reads only the events after the last one it
+// saw, not the whole log. A running initiative (a step holds its claim: the
+// agent is working, or a check is running) counts as progress however quiet
+// the log is, so a long silent check never fires it.
+type Watchdog struct {
+	e     *Engine
+	id    string
+	since int64
+	last  time.Time
+	fired bool
+}
+
+// NewWatchdog starts watching an initiative from now.
+func (e *Engine) NewWatchdog(initiativeID string, now time.Time) *Watchdog {
+	return &Watchdog{e: e, id: initiativeID, last: now}
+}
+
+// Check looks for a stall as of now and journals autopilot.no_progress once
+// per stall. It reports whether it fired.
+func (w *Watchdog) Check(ctx context.Context, now time.Time, idle time.Duration) (bool, error) {
 	if idle <= 0 {
 		idle = DefaultNoProgressAfter
 	}
-	var last time.Time
-	var lastSeq int64
-	noProgressSeq := int64(-1)
-	since := int64(0)
 	for {
-		rows, err := e.db.ListEventsForInitiative(ctx, initiativeID, since, 500)
+		rows, err := w.e.db.ListEventsForInitiative(ctx, w.id, w.since, 500)
 		if err != nil {
 			return false, err
 		}
 		for _, r := range rows {
-			since = r.Seq
+			w.since = r.Seq
 			if r.EventType == apEvNoProgress {
-				noProgressSeq = r.Seq
 				continue
 			}
-			last, lastSeq = r.CreatedAt(), r.Seq
+			w.last, w.fired = r.CreatedAt(), false
 		}
 		if len(rows) < 500 {
 			break
 		}
 	}
-	if lastSeq == 0 || now.Sub(last) < idle || noProgressSeq > lastSeq {
+	if ini, err := w.e.db.GetInitiative(ctx, w.id); err == nil && ini.Status == domain.InitiativeRunning {
+		w.last, w.fired = now, false
+	}
+	if w.fired || now.Sub(w.last) < idle {
 		return false, nil
 	}
-	e.apNotify(ctx, initiativeID, apEvNoProgress, apRecord{
-		Why: fmt.Sprintf("nothing has changed for %d minutes while the run is working", int(now.Sub(last).Minutes())),
+	w.fired = true
+	w.e.apNotify(ctx, w.id, apEvNoProgress, apRecord{
+		Why: fmt.Sprintf("nothing has changed for %d minutes while the run is working", int(now.Sub(w.last).Minutes())),
 	})
 	return true, nil
 }

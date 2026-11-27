@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/git"
@@ -27,6 +26,12 @@ var (
 	ErrNotResumable = errors.New("workflow: this run is not parked on something resuming can clear")
 	// ErrInitiativeBusy: an operation holds the initiative.
 	ErrInitiativeBusy = errors.New("workflow: an operation is running on this initiative; try again when it ends")
+	// ErrAlreadyMerged: a pull request for a branch that is already in the start branch.
+	ErrAlreadyMerged = errors.New("workflow: the release is already merged into the branch it started from, so there is nothing to open a pull request for")
+	// ErrNothingToReview: the branch has no commits the start branch lacks.
+	ErrNothingToReview = errors.New("workflow: the release branch has no commits that the branch it started from lacks, so there is nothing to open a pull request for")
+	// ErrRunNotFinished: discarding a release whose run has not ended.
+	ErrRunNotFinished = errors.New("workflow: the run has not finished; a release can be discarded once it is complete or failed")
 )
 
 // AutopilotTaskView is one task of the plan as `idea watch` shows it.
@@ -68,11 +73,12 @@ func (e *Engine) AutopilotStatus(ctx context.Context, initiativeID string, drive
 	if err != nil {
 		return nil, err
 	}
-	rep, err := e.AutopilotReport(ctx, initiativeID)
+	// The event log is read once for the whole request.
+	entries, err := e.apJournal(ctx, initiativeID)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := e.apJournal(ctx, initiativeID)
+	rep, err := e.reportFrom(ctx, initiativeID, entries)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +338,7 @@ func (e *Engine) ResumeAutopilot(ctx context.Context, initiativeID, task string)
 			domain.InitiativeNeedsHumanJudgment); err != nil {
 			return err
 		}
-		e.apAppend(ctx, initiativeID, apEvUnpark, apRecord{Why: "resumed by a person"})
+		e.apAppendAs(ctx, initiativeID, apEvUnpark, apRecord{Why: "resumed by a person"}, store.HumanActor)
 	}
 	return nil
 }
@@ -366,6 +372,13 @@ func (e *Engine) ApproveRelease(ctx context.Context, initiativeID string, pr boo
 		return nil, ErrNoRelease
 	}
 	if pr {
+		start := git.ReleaseStartBranch(ctx, e.workspaceRoot, ini.GitBranch)
+		switch {
+		case merged:
+			return nil, ErrAlreadyMerged
+		case start != "" && git.IsAncestor(ctx, e.workspaceRoot, ini.GitBranch, start):
+			return nil, ErrNothingToReview
+		}
 		url, err := e.createPR(ctx, initiativeID, git.ReleaseStartBranch(ctx, e.workspaceRoot, ini.GitBranch))
 		if err != nil {
 			return nil, err
@@ -390,8 +403,8 @@ func (e *Engine) DiscardRelease(ctx context.Context, initiativeID string) error 
 	if err != nil {
 		return err
 	}
-	if ini.Status == domain.InitiativeRunning {
-		return ErrInitiativeBusy
+	if ini.Status != domain.InitiativeComplete && ini.Status != domain.InitiativeFailed {
+		return ErrRunNotFinished
 	}
 	if !strings.HasPrefix(ini.GitBranch, "idea/") || e.workspaceRoot == "" {
 		return ErrNoRelease
@@ -409,240 +422,3 @@ func (e *Engine) DiscardRelease(ctx context.Context, initiativeID string) error 
 	return nil
 }
 
-// Inbox -------------------------------------------------------------------------
-
-// InboxAction is a call that resolves an inbox item. Path is relative to the
-// project (`/decisions/<id>/resolve`); the daemon adds `/api/v1/projects/<id>`.
-type InboxAction struct {
-	Label  string         `json:"label"`
-	Method string         `json:"method"`
-	Path   string         `json:"path"`
-	Body   map[string]any `json:"body"`
-}
-
-// InboxItem is one open thing that needs a person.
-type InboxItem struct {
-	ID           string        `json:"id"`
-	Kind         string        `json:"kind"`
-	InitiativeID string        `json:"initiative_id"`
-	Title        string        `json:"title"`
-	Detail       string        `json:"detail"`
-	Reason       string        `json:"reason"`
-	CreatedAt    time.Time     `json:"created_at"`
-	Actions      []InboxAction `json:"actions"`
-}
-
-// AnswerPlaceholder stands in an action's body for the text the person types.
-const AnswerPlaceholder = "<answer>"
-
-// Inbox lists every open item that needs a person, for one initiative or (when
-// initiativeID is empty) the whole project, oldest first. It aggregates what
-// the engine already tracks; nothing is stored.
-func (e *Engine) Inbox(ctx context.Context, initiativeID string) ([]InboxItem, error) {
-	var inis []domain.Initiative
-	if initiativeID != "" {
-		ini, err := e.db.GetInitiative(ctx, initiativeID)
-		if err != nil {
-			return nil, err
-		}
-		inis = append(inis, ini)
-	} else {
-		all, err := e.db.ListInitiatives(ctx)
-		if err != nil {
-			return nil, err
-		}
-		inis = all
-	}
-	out := []InboxItem{}
-	for _, ini := range inis {
-		items, err := e.inboxFor(ctx, ini, nil)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, items...)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
-	return out, nil
-}
-
-// inboxFor is one initiative's items. base is the report to take the manual
-// criteria from, or nil to build one; it never builds the full report, which
-// itself counts the inbox.
-func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *AutopilotReport) ([]InboxItem, error) {
-	items := []InboxItem{}
-	ip := "/initiatives/" + ini.ID
-	post := func(label, path string, body map[string]any) InboxAction {
-		return InboxAction{Label: label, Method: "POST", Path: path, Body: body}
-	}
-
-	decisions, err := e.db.ListDecisions(ctx, ini.ID)
-	if err != nil {
-		return nil, err
-	}
-	for _, d := range decisions {
-		if d.Status != domain.DecisionOpen {
-			continue
-		}
-		it := InboxItem{ID: "decision:" + d.Code, Kind: "decision", InitiativeID: ini.ID,
-			Title: d.Code + ": " + oneLine(d.Question, 140), Detail: d.Question, CreatedAt: d.CreatedAt}
-		if d.Recommendation != "" {
-			it.Detail += "\nRecommendation: " + d.Recommendation
-		}
-		path := "/decisions/" + d.ID + "/resolve"
-		for _, opt := range d.Options {
-			label := opt
-			if opt == d.Recommendation {
-				label += " (recommended)"
-			}
-			it.Actions = append(it.Actions, post(label, path, map[string]any{"resolution": opt}))
-		}
-		if len(d.Options) == 0 {
-			if d.Recommendation != "" {
-				it.Actions = append(it.Actions, post("Accept the recommendation", path, map[string]any{"resolution": d.Recommendation}))
-			}
-			it.Actions = append(it.Actions, post("Decide", path, map[string]any{"resolution": AnswerPlaceholder}))
-		}
-		items = append(items, it)
-	}
-
-	questions, err := e.db.ListQuestions(ctx, ini.ID)
-	if err != nil {
-		return nil, err
-	}
-	for _, q := range questions {
-		if q.Status != domain.QuestionOpen {
-			continue
-		}
-		items = append(items, InboxItem{ID: "question:" + q.ID, Kind: "question", InitiativeID: ini.ID,
-			Title: oneLine(q.Question, 140), Detail: q.Question, CreatedAt: q.CreatedAt,
-			Actions: []InboxAction{post("Answer", "/questions/"+q.ID+"/answer", map[string]any{"answer": AnswerPlaceholder})}})
-	}
-
-	sets, err := e.db.ListChangeSets(ctx, ini.ID)
-	if err != nil {
-		return nil, err
-	}
-	csStatus := map[string]domain.ChangeSet{}
-	for _, cs := range sets {
-		csStatus[cs.ID] = cs
-	}
-	findings, err := e.db.ListFindingsByInitiative(ctx, ini.ID)
-	if err != nil {
-		return nil, err
-	}
-	// Change sets awaiting a person's review (an initiative built by hand, or
-	// a gate that was left on).
-	for _, cs := range sets {
-		if cs.Status != domain.ChangeSetReviewRequired {
-			continue
-		}
-		rp := "/change-sets/" + cs.ID + "/review"
-		items = append(items, InboxItem{ID: "review:" + cs.HumanID, Kind: "change_set", InitiativeID: ini.ID,
-			Title: cs.HumanID + " awaits review", Detail: "Review it with `idea review " + cs.HumanID + " approve`.", CreatedAt: cs.CreatedAt,
-			Actions: []InboxAction{
-				post("Approve", rp, map[string]any{"verdict": "approve"}),
-				post("Reject", rp, map[string]any{"verdict": "reject"}),
-			}})
-	}
-	for _, f := range findings {
-		if f.Advisory || !f.Severity.Blocking() || f.Disposition != "" || f.ResolvesBlocking() {
-			continue
-		}
-		// Only findings that still hold something: on a change set that waits
-		// for a decision, or on the PRD or plan of a parked initiative. A finding
-		// on a change set that was rejected or superseded is history.
-		if f.TargetType == "change_set" {
-			if cs, ok := csStatus[f.TargetID]; !ok || (cs.Status != domain.ChangeSetReviewRequired && cs.Status != domain.ChangeSetConflicted && cs.Status != domain.ChangeSetApproved) {
-				continue
-			}
-		} else if ini.Status != domain.InitiativeNeedsHumanJudgment {
-			continue
-		}
-		reason := string(f.Code)
-		if reason == "" {
-			reason = f.Category
-		}
-		it := InboxItem{ID: "finding:" + f.ID, Kind: "finding", InitiativeID: ini.ID,
-			Title: reason + ": " + oneLine(f.Finding, 140), Detail: strings.TrimSpace(f.Finding + "\n" + f.Recommendation),
-			Reason: reason, CreatedAt: f.CreatedAt}
-		fp := "/findings/" + f.ID + "/disposition"
-		it.Actions = append(it.Actions,
-			post("Accept the risk", fp, map[string]any{"disposition": string(domain.DispositionAcceptedRisk)}),
-			post("Reject the finding", fp, map[string]any{"disposition": string(domain.DispositionRejected)}))
-		items = append(items, it)
-	}
-
-	st, err := e.apState(ctx, ini.ID)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := e.apJournal(ctx, ini.ID)
-	if err != nil {
-		return nil, err
-	}
-	parkedAt := map[string]time.Time{}
-	for _, en := range entries {
-		if en.Type == apEvPark && en.Rec.Task != "" {
-			parkedAt[en.Rec.Task] = en.At
-		}
-	}
-	for _, p := range e.apParkedList(st) {
-		items = append(items, InboxItem{ID: "parked:" + p.Task, Kind: "parked_task", InitiativeID: ini.ID,
-			Title: p.Task + " is parked: " + string(p.Reason), Detail: p.Why, Reason: string(p.Reason), CreatedAt: parkedAt[p.Task],
-			Actions: []InboxAction{post("Give it one more round", ip+"/autopilot/resume", map[string]any{"task": p.Task})}})
-	}
-
-	if base == nil {
-		if base, err = e.autopilotReportBase(ctx, ini.ID); err != nil {
-			return nil, err
-		}
-	}
-	for _, mc := range base.ManualCriteria {
-		_, idx, _ := strings.Cut(mc.Key, ":")
-		detail := mc.Text
-		if mc.ManualReason != "" {
-			detail += " (" + mc.ManualReason + ")"
-		}
-		items = append(items, InboxItem{ID: "manual:" + mc.Requirement + "#" + idx, Kind: "manual_criterion", InitiativeID: ini.ID,
-			Title: mc.Requirement + " needs you: " + oneLine(mc.Text, 120), Detail: detail, CreatedAt: ini.UpdatedAt,
-			Actions: []InboxAction{
-				post("Mark "+mc.Requirement+" verified", ip+"/verify", map[string]any{"requirement": mc.Requirement, "pass": true}),
-				post("Mark "+mc.Requirement+" failed", ip+"/verify", map[string]any{"requirement": mc.Requirement, "fail": true}),
-			}})
-	}
-
-	if rel, ok := e.releaseWaiting(ctx, ini, entries); ok {
-		items = append(items, InboxItem{ID: "release:" + ini.ID, Kind: "release", InitiativeID: ini.ID,
-			Title: "Release " + ini.GitBranch + " is ready to merge", Detail: rel, CreatedAt: ini.UpdatedAt,
-			Actions: []InboxAction{
-				post("Merge into the start branch", ip+"/release/approve", map[string]any{"pr": false}),
-				post("Open a pull request", ip+"/release/approve", map[string]any{"pr": true}),
-				post("Discard the release", ip+"/release/discard", nil),
-			}})
-	}
-	return items, nil
-}
-
-// releaseWaiting reports whether a finished release's branch waits for a
-// person: autopilot.release_gate is on, or the automatic merge was skipped. The
-// string is why.
-func (e *Engine) releaseWaiting(ctx context.Context, ini domain.Initiative, entries []apEntry) (string, bool) {
-	if ini.Status != domain.InitiativeComplete || !strings.HasPrefix(ini.GitBranch, "idea/") || e.workspaceRoot == "" {
-		return "", false
-	}
-	release, merged := git.ReleaseBranchStatus(ctx, e.workspaceRoot, ini.GitBranch)
-	if !release || merged {
-		return "", false
-	}
-	m := e.releaseMerge(ctx, ini, entries)
-	if m != nil && m.Merged {
-		return "", false
-	}
-	if m != nil && m.SkippedReason != "" {
-		return "the automatic merge was skipped: " + m.SkippedReason, true
-	}
-	if e.snapshotConfig().cfg.Autopilot.ReleaseGate {
-		return "autopilot.release_gate is on, so the release waits for your approval", true
-	}
-	return "", false
-}

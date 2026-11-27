@@ -773,8 +773,13 @@ printf '%s' "$SHOW_OUT" | grep -qF "DEMO" || { echo "ERROR: the report does not 
 printf '%s' "$SHOW_OUT" | grep -qE '✓ test -f hello.txt \(exit 0\)' || { echo "ERROR: no machine pass with its command and exit code"; exit 1; }
 printf '%s' "$SHOW_OUT" | grep -qF "manual:" || { echo "ERROR: no manual criterion in the report"; exit 1; }
 printf '%s' "$SHOW_OUT" | grep -qF "◐ needs you" || { echo "ERROR: the manual criterion is not marked as needing you"; exit 1; }
-# The inbox is where that criterion waits, and it is empty of anything else.
-assert_out "the inbox does not list the manual criterion" "manual:REQ-1" "$ROOT/bin/idea" inbox
+# The inbox is where that criterion waits, and it holds nothing else: autopilot
+# answered the intake's open questions itself.
+INBOX_OUT=$("$ROOT/bin/idea" inbox 2>&1)
+printf '%s\n' "$INBOX_OUT"
+printf '%s' "$INBOX_OUT" | grep -qF "1 item(s) need you" || { echo "ERROR: the inbox does not hold exactly one item"; exit 1; }
+printf '%s' "$INBOX_OUT" | grep -qF "manual:REQ-1" || { echo "ERROR: the one inbox item is not the manual criterion"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "1 item(s) need you" || { echo "ERROR: the report does not count exactly one item"; exit 1; }
 
 # The run's commits are on the release branch, one per change set, in the M10
 # format, and the work is in the checkout the run started from.

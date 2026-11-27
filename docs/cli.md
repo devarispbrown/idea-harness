@@ -203,7 +203,7 @@ invocation on `2`.
 | 2 | `usage` | the command line was wrong: unknown command, subcommand or flag, a missing or extra argument, or a request the daemon rejected as malformed (HTTP 400, 405, 413) |
 | 3 | `not_found` | a reference named nothing: an initiative, change set, decision, question, artifact or project that does not exist (HTTP 404) |
 | 4 | `conflict` | the request is valid but the current state does not allow it — approving what is already approved, revising under an approved plan (HTTP 409) |
-| 5 | `gate_unmet` | a gate a script asked about is not met: `idea verify` with requirements still unverified, or `idea gaps --fail-on <severity>` with a gap at or above that severity |
+| 5 | `gate_unmet` | a gate a script asked about is not met: `idea verify` with requirements still unverified, or `idea gaps --fail-on <severity>` with a gap at or above that severity, or `idea run` (and `idea new --autopilot`) that ended parked on something a person decides, or complete with its merge skipped |
 | 6 | `daemon_unavailable` | the daemon could not be reached, started, or is not initialized |
 | 7 | `unauthorized` | the daemon rejected this CLI's token or origin (HTTP 401, 403) |
 | 8 | `config_invalid` | the project's configuration is invalid or incomplete: harness.yaml does not parse (HTTP 422), `idea config validate` found errors, or no model or API key is configured |

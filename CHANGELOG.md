@@ -31,7 +31,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `autopilot.ready_for_review`, `escalated`, `paused`, `cap_hit` and `no_progress` (a 15-minute
   watchdog) to push, Slack and email, each with the report summary and the inbox count, and the
   per-change-set `change_set.ready_for_review` ping is off for those channels while autopilot is
-  on. A web-push subscription made earlier keeps the kinds it chose.
+  on, for initiatives autopilot runs (a hand-built one in the same project still pings). A
+  web-push subscription made earlier keeps the kinds it chose. With no `prd_gate`, autopilot
+  answers the PRD's open intake questions itself, so a zero-touch run leaves one item in the
+  inbox: the criterion that needs a person. Inbox ids are `<initiative id>:<kind>:<ref>`;
+  `idea run` and `idea watch` never unpark (they send `start_driver_only`); `idea run` exits 5
+  when the run parked or its merge was skipped; release approve and discard answer 409 while a
+  driver is working, and discard only once the run is complete or failed.
 
 - **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
   `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD

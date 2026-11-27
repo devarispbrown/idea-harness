@@ -45,24 +45,25 @@ func AutopilotDetail(ev Event) string {
 }
 
 // quiet wraps a notification subscriber so it never wants the per-change-set
-// ready_for_review event while autopilot is on.
+// ready_for_review event for an initiative that autopilot runs.
 type quiet struct {
 	Subscriber
-	autopilotOn func() bool
+	drivenFor func(initiativeID string) bool
 }
 
 // Wants implements Subscriber.
 func (q quiet) Wants(ev Event) bool {
-	if ev.Kind == KindChangeSetReady && q.autopilotOn != nil && q.autopilotOn() {
+	if ev.Kind == KindChangeSetReady && q.drivenFor != nil && ev.InitiativeID != "" && q.drivenFor(ev.InitiativeID) {
 		return false
 	}
 	return q.Subscriber.Wants(ev)
 }
 
-// QuietUnderAutopilot turns off sub's change_set.ready_for_review pings while
-// autopilotOn reports true. It is for the notification channels (push, Slack,
-// email); the Linear syncer needs the event to move an issue and is not wrapped.
-// autopilotOn is read at ingest time, so a config reload takes effect at once.
-func QuietUnderAutopilot(sub Subscriber, autopilotOn func() bool) Subscriber {
-	return quiet{Subscriber: sub, autopilotOn: autopilotOn}
+// QuietUnderAutopilot turns off sub's change_set.ready_for_review pings for an
+// initiative that autopilot runs (drivenFor reports it). It is for the
+// notification channels (push, Slack, email); the Linear syncer needs the event
+// to move an issue and is not wrapped. drivenFor is asked at ingest time, per
+// initiative: one built by hand in the same project still pings.
+func QuietUnderAutopilot(sub Subscriber, drivenFor func(initiativeID string) bool) Subscriber {
+	return quiet{Subscriber: sub, drivenFor: drivenFor}
 }

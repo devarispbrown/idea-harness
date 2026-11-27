@@ -388,6 +388,11 @@ func (e *Engine) finishReleaseInner(ctx context.Context, initiativeID string, ex
 	}
 	e.mu.Lock() // no apply may write while the branch is being merged
 	defer e.mu.Unlock()
+	// Checked again under the lock: a discard or another merge may have removed
+	// the worktree while this call waited for it.
+	if !e.hasReleaseWorktree(initiativeID) {
+		return nil, nil
+	}
 
 	dir := e.rootFor(initiativeID)
 	out := &ReleaseOutcome{Branch: ini.GitBranch, StartBranch: git.ReleaseStartBranch(ctx, e.workspaceRoot, ini.GitBranch)}

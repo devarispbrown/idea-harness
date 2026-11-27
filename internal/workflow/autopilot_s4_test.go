@@ -13,6 +13,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/config"
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/git"
+	"github.com/devarispbrown/idea-harness/internal/store"
 )
 
 // journaled returns the autopilot events of one type, oldest first.
@@ -127,15 +128,16 @@ func TestAutopilotNotify(t *testing.T) {
 	t.Run("the watchdog fires once after 15 minutes of nothing", func(t *testing.T) {
 		f := newAPFix(t, config.AutopilotConfig{}, []string{"A"}, nil)
 		now := time.Now()
-		if fired, err := f.eng.AutopilotWatchdog(ctx, f.iniID, now, DefaultNoProgressAfter); err != nil || fired {
+		w := f.eng.NewWatchdog(f.iniID, now)
+		if fired, err := w.Check(ctx, now, DefaultNoProgressAfter); err != nil || fired {
 			t.Fatalf("fired right after the last event: %v, %v", fired, err)
 		}
 		later := now.Add(DefaultNoProgressAfter + time.Minute)
-		fired, err := f.eng.AutopilotWatchdog(ctx, f.iniID, later, DefaultNoProgressAfter)
+		fired, err := w.Check(ctx, later, DefaultNoProgressAfter)
 		if err != nil || !fired {
 			t.Fatalf("the watchdog did not fire: %v, %v", fired, err)
 		}
-		if fired, _ := f.eng.AutopilotWatchdog(ctx, f.iniID, later.Add(time.Minute), DefaultNoProgressAfter); fired {
+		if fired, _ := w.Check(ctx, later.Add(time.Minute), DefaultNoProgressAfter); fired {
 			t.Fatal("the watchdog fired twice for the same stall")
 		}
 		got := f.journaled(apEvNoProgress)
@@ -144,8 +146,57 @@ func TestAutopilotNotify(t *testing.T) {
 		}
 		// A state change re-arms it.
 		f.eng.apAppend(ctx, f.iniID, apEvRound, apRecord{Task: "TASK-1", TaskID: f.tasks["A"].ID, Round: 1})
-		if fired, _ := f.eng.AutopilotWatchdog(ctx, f.iniID, time.Now().Add(2*DefaultNoProgressAfter), DefaultNoProgressAfter); !fired {
+		if fired, _ := w.Check(ctx, time.Now().Add(2*DefaultNoProgressAfter), DefaultNoProgressAfter); !fired {
 			t.Fatal("the watchdog did not re-arm after a state change")
+		}
+	})
+
+	t.Run("a running agent or check is progress, however quiet the log is", func(t *testing.T) {
+		f := newAPFix(t, config.AutopilotConfig{}, []string{"A"}, nil)
+		now := time.Now()
+		w := f.eng.NewWatchdog(f.iniID, now)
+		// A step holds the claim (the agent is working, or a check is running).
+		if err := f.db.ClaimInitiativeRunning(ctx, f.iniID, domain.InitiativePlanApproved); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i <= 4; i++ {
+			at := now.Add(time.Duration(i) * DefaultNoProgressAfter)
+			if fired, err := w.Check(ctx, at, DefaultNoProgressAfter); err != nil || fired {
+				t.Fatalf("the watchdog fired at +%d x 15 min over a running step: %v, %v", i, fired, err)
+			}
+		}
+		if len(f.journaled(apEvNoProgress)) != 0 {
+			t.Fatal("no_progress was journaled over a running step")
+		}
+		// Once the step is over and the log stays quiet, it does fire.
+		if err := f.db.ReleaseInitiativeClaim(ctx, f.iniID, domain.InitiativePlanApproved, store.ActorOrchestrator); err != nil {
+			t.Fatal(err)
+		}
+		// The release itself is an event, stamped with the real clock.
+		if fired, _ := w.Check(ctx, time.Now().Add(time.Minute), DefaultNoProgressAfter); fired {
+			t.Fatal("the watchdog fired the minute after a step ended")
+		}
+		if fired, _ := w.Check(ctx, time.Now().Add(DefaultNoProgressAfter+2*time.Minute), DefaultNoProgressAfter); !fired {
+			t.Fatal("the watchdog never fired after the step ended")
+		}
+	})
+
+	t.Run("the watchdog reads only what is new", func(t *testing.T) {
+		f := newAPFix(t, config.AutopilotConfig{}, []string{"A"}, nil)
+		w := f.eng.NewWatchdog(f.iniID, time.Now())
+		if _, err := w.Check(ctx, time.Now(), DefaultNoProgressAfter); err != nil {
+			t.Fatal(err)
+		}
+		first := w.since
+		if first == 0 {
+			t.Fatal("the cursor did not move past the existing events")
+		}
+		f.eng.apAppend(ctx, f.iniID, apEvStarted, apRecord{})
+		if _, err := w.Check(ctx, time.Now(), DefaultNoProgressAfter); err != nil {
+			t.Fatal(err)
+		}
+		if w.since <= first {
+			t.Fatalf("the cursor stayed at %d after a new event", first)
 		}
 	})
 }
@@ -324,29 +375,29 @@ func TestAutopilotInbox(t *testing.T) {
 			}
 		}
 	}
-	d := byID["decision:DEC-1"]
+	d := byID[f.iniID+":decision:DEC-1"]
 	if d.Kind != "decision" || len(d.Actions) != 2 || d.Actions[0].Body["resolution"] != "csv" || !strings.Contains(d.Actions[0].Label, "recommended") ||
 		d.Actions[0].Path != "/decisions/"+dec.ID+"/resolve" {
 		t.Errorf("decision item = %+v", d)
 	}
-	qi := byID["question:"+q.ID]
+	qi := byID[f.iniID+":question:"+q.ID]
 	if qi.Kind != "question" || qi.Actions[0].Body["answer"] != AnswerPlaceholder || qi.Actions[0].Path != "/questions/"+q.ID+"/answer" {
 		t.Errorf("question item = %+v", qi)
 	}
-	p := byID["parked:TASK-1"]
+	p := byID[f.iniID+":parked:TASK-1"]
 	if p.Kind != "parked_task" || p.Reason != string(domain.JudgmentFixRoundsExhausted) || !strings.HasSuffix(p.Actions[0].Path, "/autopilot/resume") ||
 		p.Actions[0].Body["task"] != "TASK-1" {
 		t.Errorf("parked item = %+v", p)
 	}
-	if byID["parked:TASK-2"].ID != "" {
+	if byID[f.iniID+":parked:TASK-2"].ID != "" {
 		t.Error("TASK-2 was not parked (it passes), but it is in the inbox")
 	}
-	m := byID["manual:REQ-1#0"]
+	m := byID[f.iniID+":manual:REQ-1#0"]
 	if m.Kind != "manual_criterion" || len(m.Actions) != 2 || m.Actions[0].Body["requirement"] != "REQ-1" || m.Actions[0].Body["pass"] != true {
 		t.Errorf("manual item = %+v", m)
 	}
 	// The run is parked, so there is no release item yet.
-	if byID["release:"+f.iniID].ID != "" {
+	if byID[f.iniID+":release"].ID != "" {
 		t.Error("a release item for a run that has not finished")
 	}
 
@@ -381,8 +432,8 @@ func TestAutopilotInboxRelease(t *testing.T) {
 			rel = &items[i]
 		}
 	}
-	if rel == nil || rel.ID != "release:"+f.iniID || len(rel.Actions) != 3 ||
-		rel.Actions[0].Body["pr"] != false || rel.Actions[1].Body["pr"] != true || !strings.HasSuffix(rel.Actions[2].Path, "/release/discard") {
+	if rel == nil || rel.ID != f.iniID+":release" || len(rel.Actions) != 2 ||
+		rel.Actions[0].Body["pr"] != false || rel.Actions[1].Body["pr"] != true {
 		t.Fatalf("release item = %+v", rel)
 	}
 	if _, err := f.eng.ApproveRelease(ctx, f.iniID, false); err != nil {

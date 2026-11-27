@@ -180,7 +180,7 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 				uiBase = hub.uiBase
 			}
 			subs = append(subs, integrations.QuietUnderAutopilot(
-				&slack.Notifier{Cfg: *s, Client: bot, DB: pr.db, UIBase: uiBase, Redact: redact}, pr.engine.AutopilotEnabled))
+				&slack.Notifier{Cfg: *s, Client: bot, DB: pr.db, UIBase: uiBase, Redact: redact}, pr.drivenFor))
 		}
 		if s.SocketModeEnabled() {
 			switch {
@@ -211,7 +211,7 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 				uiBase = hub.uiBase
 			}
 			subs = append(subs, integrations.QuietUnderAutopilot(
-				&email.Notifier{Cfg: *e, Password: smtpPass, UIBase: uiBase, Redact: redact}, pr.engine.AutopilotEnabled))
+				&email.Notifier{Cfg: *e, Password: smtpPass, UIBase: uiBase, Redact: redact}, pr.drivenFor))
 		}
 	}
 
@@ -253,7 +253,7 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 	}
 
 	for _, n := range r.pushNotifiers(projectID, pr, pushSubs) {
-		subs = append(subs, integrations.QuietUnderAutopilot(n, pr.engine.AutopilotEnabled))
+		subs = append(subs, integrations.QuietUnderAutopilot(n, pr.drivenFor))
 	}
 
 	pi.dispatcher = integrations.NewDispatcher(pr.db, projectID, subs, r.log, hub.dispatchOpts)

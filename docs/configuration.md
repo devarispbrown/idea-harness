@@ -1149,6 +1149,12 @@ is off, `idea new --autopilot` writes `autopilot.enabled: true` and the default 
 says so in one line; outside a git repository with a commit it refuses, because autopilot works
 in a worktree.
 
+Autopilot also answers the PRD's open intake questions itself (the product manager's suggested
+answer, recorded as `autopilot`) unless `prd_gate` is on, so a zero-touch run leaves only what a
+person has to judge. `idea run` and `idea watch` only ever start the driver; they never unpark a
+task. A parked task is resumed by `idea resolve parked:TASK-n` or the UI's resume, recorded as a
+person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped.
+
 ### Notifications
 
 An unattended run reaches you through the channels you have configured (web push, Slack, email).

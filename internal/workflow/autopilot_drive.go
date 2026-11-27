@@ -116,10 +116,16 @@ type apEntry struct {
 }
 
 func (e *Engine) apAppend(ctx context.Context, initiativeID, eventType string, rec apRecord) {
+	e.apAppendAs(ctx, initiativeID, eventType, rec, store.ActorAutopilot)
+}
+
+// apAppendAs journals an autopilot event under an actor: a person who resumes a
+// parked task is recorded as the person, not as autopilot.
+func (e *Engine) apAppendAs(ctx context.Context, initiativeID, eventType string, rec apRecord, actor string) {
 	b, err := json.Marshal(rec)
 	if err == nil {
 		err = e.db.ApplyNoop(context.WithoutCancel(ctx), store.Event{
-			AggregateType: "initiative", AggregateID: initiativeID, Actor: store.ActorAutopilot,
+			AggregateType: "initiative", AggregateID: initiativeID, Actor: actor,
 			EventType: eventType, Operation: string(b),
 		})
 	}
@@ -305,6 +311,7 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 		e.apAppend(ctx, initiativeID, apEvResumed, apRecord{Why: "the run continues after an interruption"})
 	}
 	e.apAppend(ctx, initiativeID, apEvStarted, apRecord{})
+	e.apAnswerQuestions(ctx, initiativeID)
 
 	prev := ""
 	var waited time.Duration
@@ -748,7 +755,7 @@ func (e *Engine) UnparkAutopilotTaskRounds(ctx context.Context, initiativeID, ta
 	}
 	for _, t := range tasks {
 		if t.ID == taskRef || strings.EqualFold(t.Code, taskRef) {
-			e.apAppend(ctx, initiativeID, apEvUnpark, apRecord{Task: t.Code, TaskID: t.ID, Round: rounds})
+			e.apAppendAs(ctx, initiativeID, apEvUnpark, apRecord{Task: t.Code, TaskID: t.ID, Round: rounds}, store.HumanActor)
 			return nil
 		}
 	}
@@ -998,24 +1005,31 @@ type ManualCriterion struct {
 
 // AutopilotReport reads a run's report data.
 func (e *Engine) AutopilotReport(ctx context.Context, initiativeID string) (*AutopilotReport, error) {
-	rep, err := e.autopilotReportBase(ctx, initiativeID)
+	entries, err := e.apJournal(ctx, initiativeID)
 	if err != nil {
 		return nil, err
 	}
-	if err := e.fillReport(ctx, initiativeID, rep); err != nil {
+	return e.reportFrom(ctx, initiativeID, entries)
+}
+
+// reportFrom builds the report from a journal that is already read: one
+// request reads the event log once.
+func (e *Engine) reportFrom(ctx context.Context, initiativeID string, entries []apEntry) (*AutopilotReport, error) {
+	rep, err := e.reportBaseFrom(ctx, initiativeID, entries)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.fillReport(ctx, initiativeID, rep, entries); err != nil {
 		return nil, err
 	}
 	return rep, nil
 }
 
-// autopilotReportBase is the part of the report that comes from the journal,
-// the tasks and the spend. The inbox is built on it, so it must not build the
+// reportBaseFrom is the part of the report that comes from the journal, the
+// tasks and the spend. The inbox is built on it, so it must not build the
 // inbox itself.
-func (e *Engine) autopilotReportBase(ctx context.Context, initiativeID string) (*AutopilotReport, error) {
-	st, err := e.apState(ctx, initiativeID)
-	if err != nil {
-		return nil, err
-	}
+func (e *Engine) reportBaseFrom(ctx context.Context, initiativeID string, entries []apEntry) (*AutopilotReport, error) {
+	st := apFold(entries)
 	rep := &AutopilotReport{
 		RoundsPerTask: map[string]int{}, Rounds: st.TotalRounds, Replans: st.Replans, Resumes: st.Resumes,
 		Parked: e.apParkedList(st), Commits: []AutopilotCommit{},

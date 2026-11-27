@@ -49,7 +49,7 @@ func TestAutopilotDriven(t *testing.T) {
 			review = &items[i]
 		}
 	}
-	if review == nil || review.ID != "review:"+cs.HumanID || len(review.Actions) != 2 ||
+	if review == nil || review.ID != f.iniID+":review:"+cs.HumanID || len(review.Actions) != 2 ||
 		review.Actions[0].Path != "/change-sets/"+cs.ID+"/review" || review.Actions[0].Body["verdict"] != "approve" {
 		t.Fatalf("review item = %+v", review)
 	}

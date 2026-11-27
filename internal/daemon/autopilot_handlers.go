@@ -40,12 +40,13 @@ func (r *Runtime) driverRunning(initiativeID string) bool {
 func (r *Runtime) watchProgress(ctx context.Context, pr *projectRuntime, initiativeID string) {
 	t := time.NewTicker(watchdogEvery)
 	defer t.Stop()
+	wd := pr.engine.NewWatchdog(initiativeID, time.Now())
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			if fired, err := pr.engine.AutopilotWatchdog(ctx, initiativeID, now, noProgressAfter); err != nil && ctx.Err() == nil {
+			if fired, err := wd.Check(ctx, now, noProgressAfter); err != nil && ctx.Err() == nil {
 				r.log.Warn("autopilot: the progress check failed", "initiative", initiativeID, "err", err)
 			} else if fired {
 				r.log.Warn("autopilot: no progress", "initiative", initiativeID, "after", noProgressAfter)
@@ -61,11 +62,22 @@ func releaseErr(err error) error {
 	case errors.Is(err, workflow.ErrAutopilotOff), errors.Is(err, workflow.ErrNoRelease),
 		errors.Is(err, workflow.ErrNotResumable), errors.Is(err, workflow.ErrInitiativeBusy),
 		errors.Is(err, git.ErrReleaseNotMerged), errors.Is(err, git.ErrGHNotFound), errors.Is(err, git.ErrNoRemote),
-		errors.Is(err, workflow.ErrNoInitiativeBranch):
+		errors.Is(err, workflow.ErrNoInitiativeBranch), errors.Is(err, workflow.ErrAlreadyMerged),
+		errors.Is(err, workflow.ErrNothingToReview), errors.Is(err, workflow.ErrRunNotFinished):
 		return preconditionf("%s", err.Error())
 	}
 	return err
 }
+
+// drivenFor reports whether autopilot runs an initiative of this project.
+func (pr *projectRuntime) drivenFor(initiativeID string) bool {
+	return pr.engine.IsDriven(context.Background(), initiativeID)
+}
+
+// errDriverRunning is the 409 for a release action while a driver is working:
+// the driver is about to merge or park, and a person's merge or discard would
+// race it.
+var errDriverRunning = preconditionf("autopilot is still working on this initiative; the release can be approved or discarded when it ends (idea watch follows it)")
 
 func (s *Server) statusFor(ctx context.Context, pr *projectRuntime, initiativeID string) (*workflow.AutopilotStatus, error) {
 	return pr.engine.AutopilotStatus(ctx, initiativeID, s.rt.driverRunning(initiativeID))
@@ -96,6 +108,9 @@ func (s *Server) handleAutopilotResume(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Task string `json:"task"`
+		// StartDriverOnly (re)starts the driver and unparks nothing: what
+		// `idea run` and `idea watch` send. Only an explicit resolve unparks.
+		StartDriverOnly bool `json:"start_driver_only"`
 	}
 	if raw, _ := io.ReadAll(io.LimitReader(r.Body, 4096)); len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &body); err != nil {
@@ -103,9 +118,16 @@ func (s *Server) handleAutopilotResume(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := pr.engine.ResumeAutopilot(r.Context(), ini.ID, body.Task); err != nil {
-		s.writeErr(w, http.StatusInternalServerError, releaseErr(err))
+	switch {
+	case body.StartDriverOnly && !pr.engine.AutopilotEnabled():
+		s.writeErr(w, http.StatusInternalServerError, releaseErr(workflow.ErrAutopilotOff))
 		return
+	case body.StartDriverOnly:
+	default:
+		if err := pr.engine.ResumeAutopilot(r.Context(), ini.ID, body.Task); err != nil {
+			s.writeErr(w, http.StatusInternalServerError, releaseErr(err))
+			return
+		}
 	}
 	s.rt.startAutopilot(pr, r.PathValue("projectId"), ini.ID)
 	st, err := s.statusFor(r.Context(), pr, ini.ID)
@@ -132,6 +154,10 @@ func (s *Server) handleReleaseApprove(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if s.rt.driverRunning(ini.ID) {
+		s.writeErr(w, http.StatusConflict, errDriverRunning)
+		return
+	}
 	out, err := pr.engine.ApproveRelease(r.Context(), ini.ID, body.PR)
 	if err != nil {
 		s.writeErr(w, http.StatusInternalServerError, releaseErr(err))
@@ -145,6 +171,10 @@ func (s *Server) handleReleaseDiscard(w http.ResponseWriter, r *http.Request) {
 	pr, ini, err := s.initiative(r)
 	if err != nil {
 		s.writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if s.rt.driverRunning(ini.ID) {
+		s.writeErr(w, http.StatusConflict, errDriverRunning)
 		return
 	}
 	if err := pr.engine.DiscardRelease(r.Context(), ini.ID); err != nil {

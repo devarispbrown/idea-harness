@@ -166,23 +166,16 @@ func enableAutopilotForProject(cwd string, stdout io.Writer) (bool, error) {
 		return false, usageErrorf("autopilot works in a git worktree, and this folder is not a git repository with a commit; " +
 			"run `git init` and make a first commit, then try again")
 	}
-	d := config.NewProjectAutopilot()
-	a.Enabled = true
-	if a.AutoMerge == nil {
-		a.AutoMerge = d.AutoMerge
+	// Only the autopilot block (and the default dollar cap, when none is set)
+	// is written; the rest of the file, comments included, is left alone.
+	if err := patchAutopilotYAML(filepath.Join(dir, "harness.yaml")); err != nil {
+		return false, err
 	}
 	if a.MaxRoundsPerTask == 0 {
-		a.MaxRoundsPerTask = d.MaxRoundsPerTask
+		a.MaxRoundsPerTask = config.DefaultMaxRoundsPerTask
 	}
 	if a.MaxReleaseMinutes == 0 {
-		a.MaxReleaseMinutes = d.MaxReleaseMinutes
-	}
-	if a.MaxParallelTasks == 0 {
-		a.MaxParallelTasks = d.MaxParallelTasks
-	}
-	cfg.Harness.Autopilot = a
-	if err := config.WriteHarness(dir, cfg.Harness); err != nil {
-		return false, err
+		a.MaxReleaseMinutes = config.DefaultMaxReleaseMinutes
 	}
 	fmt.Fprintf(stdout, "%s %s\n", ok("✓ autopilot turned on for this project:"),
 		muted(fmt.Sprintf("wrote autopilot.enabled: true to %s/harness.yaml (%d rounds per task, %d agent minutes; edit it to change them)",
@@ -267,7 +260,7 @@ func followAutopilot(c *client, projectID, iniID string, st cliAPStatus, jsonOut
 			stalled++
 			if stalled == 2 {
 				// Nobody is driving: start a driver (resume is idempotent).
-				_ = c.do("POST", initiativeResource(projectID, iniID, "autopilot/resume"), nil, nil)
+				_ = c.do("POST", initiativeResource(projectID, iniID, "autopilot/resume"), map[string]any{"start_driver_only": true}, nil)
 			}
 			if stalled >= autopilotStallPolls {
 				return st, errStalled
@@ -305,7 +298,7 @@ func attachAutopilot(c *client, projectID, iniID string, stdout, stderr io.Write
 		return errorf(kindConflict, "autopilot is off for this project; `idea next --until-human` is the manual loop, or run `idea new \"<idea>\" --autopilot`")
 	}
 	if !apTerminal(st) && !st.DriverRunning && (st.State == "waiting" || st.State == "paused") {
-		_ = c.do("POST", initiativeResource(projectID, iniID, "autopilot/resume"), nil, nil)
+		_ = c.do("POST", initiativeResource(projectID, iniID, "autopilot/resume"), map[string]any{"start_driver_only": true}, nil)
 	}
 	if !apTerminal(st) {
 		fmt.Fprintln(stdout, muted("autopilot is running; Ctrl-C only stops watching (idea cancel stops the run)"))
@@ -340,6 +333,11 @@ func finishRun(c *client, projectID, iniID string, st cliAPStatus, stdout io.Wri
 	}
 	fmt.Fprintln(stdout)
 	printRunReport(st, stdout)
+	if st.State == "complete" && st.Merge != nil && !st.Merge.Merged {
+		// The work is done and committed, but it is not in your branch.
+		return &cliError{kind: kindGateUnmet, err: fmt.Errorf("the run completed but the merge was skipped: %s", st.Merge.SkippedReason),
+			hint: "`idea release approve` merges it once the cause is gone, or `idea release approve --pr` opens a pull request"}
+	}
 	return nil
 }
 
@@ -607,12 +605,18 @@ func cmdInbox(a cmdArgs, stdout, _ io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s\n", heading(fmt.Sprintf("%d item(s) need you", len(items))))
 	for _, it := range items {
-		fmt.Fprintf(stdout, "  %s  %s\n", code(it.ID), it.Title)
+		fmt.Fprintf(stdout, "  %s  %s\n", code(shortID(it)), it.Title)
 		if hint := resolveHint(it); hint != "" {
 			fmt.Fprintf(stdout, "      %s\n", muted(hint))
 		}
 	}
 	return nil
+}
+
+// shortID is an item's id without its initiative prefix (`decision:DEC-1`),
+// which `idea resolve` accepts when it is unambiguous.
+func shortID(it cliInboxItem) string {
+	return strings.TrimPrefix(it.ID, it.InitiativeID+":")
 }
 
 func hasPlaceholder(a cliInboxAction) bool {
@@ -630,16 +634,16 @@ func resolveHint(it cliInboxItem) string {
 		return ""
 	}
 	if len(it.Actions) == 1 && !hasPlaceholder(it.Actions[0]) {
-		return "idea resolve " + it.ID + "  — " + it.Actions[0].Label
+		return "idea resolve " + shortID(it) + "  — " + it.Actions[0].Label
 	}
 	if hasPlaceholder(it.Actions[len(it.Actions)-1]) {
-		return `idea resolve ` + it.ID + ` "<answer>"`
+		return `idea resolve ` + shortID(it) + ` "<answer>"`
 	}
 	var labels []string
 	for i, a := range it.Actions {
 		labels = append(labels, fmt.Sprintf("%d %s", i+1, a.Label))
 	}
-	return "idea resolve " + it.ID + " <" + strings.Join(labels, " | ") + ">"
+	return "idea resolve " + shortID(it) + " <" + strings.Join(labels, " | ") + ">"
 }
 
 // pickAction chooses which of an item's actions an `idea resolve` performs, and
@@ -650,7 +654,7 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 	for i := range it.Actions {
 		if hasPlaceholder(it.Actions[i]) {
 			if answer == "" {
-				return cliInboxAction{}, nil, usageErrorf("%s needs an answer: %s", it.ID, choices)
+				return cliInboxAction{}, nil, usageErrorf("%s needs an answer: %s", shortID(it), choices)
 			}
 			act = &it.Actions[i]
 		}
@@ -658,7 +662,7 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 	if act == nil {
 		switch {
 		case len(it.Actions) == 0:
-			return cliInboxAction{}, nil, errorf(kindConflict, "%s has nothing to resolve from here", it.ID)
+			return cliInboxAction{}, nil, errorf(kindConflict, "%s has nothing to resolve from here", shortID(it))
 		case answer != "":
 			if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(it.Actions) {
 				act = &it.Actions[n-1]
@@ -675,7 +679,7 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 				}
 			}
 			if act == nil {
-				return cliInboxAction{}, nil, usageErrorf("%q is not one of the choices for %s: %s", answer, it.ID, choices)
+				return cliInboxAction{}, nil, usageErrorf("%q is not one of the choices for %s: %s", answer, shortID(it), choices)
 			}
 		case len(it.Actions) == 1:
 			act = &it.Actions[0]
@@ -689,7 +693,7 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 				act = &it.Actions[0]
 			}
 			if act == nil {
-				return cliInboxAction{}, nil, usageErrorf("%s has several ways to resolve it: %s", it.ID, choices)
+				return cliInboxAction{}, nil, usageErrorf("%s has several ways to resolve it: %s", shortID(it), choices)
 			}
 		}
 	}
@@ -734,14 +738,14 @@ func cmdResolveInbox(a cmdArgs, stdout, _ io.Writer) error {
 	}
 	var match []cliInboxItem
 	for _, it := range items {
-		if strings.EqualFold(it.ID, id) && it.InitiativeID == iniID {
+		if (strings.EqualFold(it.ID, id) || strings.EqualFold(it.ID, it.InitiativeID+":"+id)) && it.InitiativeID == iniID {
 			match = []cliInboxItem{it}
 			break
 		}
 	}
 	if len(match) == 0 {
 		for _, it := range items {
-			if strings.EqualFold(it.ID, id) {
+			if strings.EqualFold(it.ID, id) || strings.EqualFold(it.ID, it.InitiativeID+":"+id) {
 				match = append(match, it)
 			}
 		}

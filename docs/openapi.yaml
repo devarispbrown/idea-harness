@@ -1001,9 +1001,12 @@ paths:
               type: object
               properties:
                 task: { type: string, description: "Resume only this parked task (TASK-n)." }
+                start_driver_only: { type: boolean, description: "Only (re)start the driver; unpark nothing." }
       description: |
-        Gives every parked task one more round (`task` in the body names a single one) and starts
-        the driver if none is running. A task that fails that round is parked again with the new
+        With `{"start_driver_only": true}` it only (re)starts the driver and unparks nothing; that
+        is all `idea run` and `idea watch` ever send. Without it, it gives every parked task one
+        more round (`task` in the body names a single one), journaled as a person, and starts the
+        driver if none is running. A task that fails that round is parked again with the new
         reason. A cap that is still reached parks the run again at once and says so. Returns the
         status after the driver was started.
 
@@ -1042,7 +1045,9 @@ paths:
         `POST /initiatives/{id}/pr`; `pr_url` is set and the release is not merged.
 
         `409` when the initiative has no release worktree (it was merged, discarded, or never ran
-        under autopilot).
+        under autopilot), while a driver is still working on it, and for `pr: true` when the
+        branch is already merged or has no commits the start branch lacks (the message says
+        which).
       requestBody:
         required: false
         content:
@@ -1077,7 +1082,8 @@ paths:
         Removes the release worktree and deletes `idea/<slug>` without force, so git itself refuses
         a branch that is not merged. The refusal is `409` and says why (the branch is not merged
         into the branch it started from: merge it, open a pull request, or delete it with git).
-        Nothing in the user's checkout is touched.
+        Also `409` while a driver is working, and unless the initiative is `complete` or
+        `failed`. Nothing in the user's checkout is touched.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "204": { description: The worktree and the branch are gone. }
@@ -1101,7 +1107,10 @@ paths:
         skipped). Each item carries the `actions` that resolve it, which are calls the API already
         has; a client performs an action by sending `method` `path` with `body`.
 
-        `?initiative=<id>` limits the list to one initiative. Oldest first.
+        `?initiative=<id>` limits the list to one initiative. Oldest first. A failed initiative lists
+        nothing, and a complete one only the criteria that still need a person and a release that
+        waits. Each item's `created_at` is its own time. Item ids are unique in the project
+        (`<initiative id>:<kind>:<ref>`).
       parameters:
         - name: initiative
           in: query
@@ -6273,7 +6282,14 @@ components:
       type: object
       title: InboxItem
       properties:
-        id: { type: string, description: 'Stable: "decision:DEC-3", "question:<id>", "finding:<id>", "parked:TASK-2", "manual:REQ-1#0", "release:<initiative id>".' }
+        id:
+          type: string
+          description: |
+            Unique in the project and stable: `<initiative id>:<kind>:<ref>`, for example
+            `01HX…:decision:DEC-3`, `01HX…:question:<question id>`, `01HX…:finding:<finding id>`,
+            `01HX…:review:CHG-2`, `01HX…:parked:TASK-2`, `01HX…:manual:REQ-1#0` and
+            `01HX…:release`. The CLI also accepts the form without the initiative prefix when it
+            names one item.
         kind: { type: string, enum: [decision, question, finding, parked_task, manual_criterion, release, change_set] }
         initiative_id: { type: string }
         title: { type: string }

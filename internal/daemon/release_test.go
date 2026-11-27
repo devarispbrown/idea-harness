@@ -201,7 +201,7 @@ func TestReleaseInbox(t *testing.T) {
 		}
 	}
 	rel, man := kinds["release"], kinds["manual_criterion"]
-	if rel.ID != "release:"+r.iniID || man.ID == "" || !strings.HasPrefix(man.ID, "manual:REQ-1#") {
+	if rel.ID != r.iniID+":release" || man.ID == "" || !strings.HasPrefix(man.ID, r.iniID+":manual:REQ-1#") {
 		t.Fatalf("items = %+v", out.Items)
 	}
 

@@ -232,7 +232,7 @@ func (s *Server) handleUnderstanding(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini)
+	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini, pr.blobs)
 	if err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -251,7 +251,7 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini)
+	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini, pr.blobs)
 	if err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -1540,7 +1540,7 @@ func (s *Server) handleListRequirements(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := projection.AttachCriterionEvidence(r.Context(), pr.db, list); err != nil {
+	if err := projection.AttachCriterionEvidence(r.Context(), pr.db, pr.blobs, list); err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
 	}

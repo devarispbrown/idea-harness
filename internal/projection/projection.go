@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/devarispbrown/idea-harness/internal/blob"
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/store"
 )
@@ -171,7 +172,7 @@ type NextTaskRef struct {
 }
 
 // BuildUnderstanding assembles the Current Understanding projection.
-func BuildUnderstanding(ctx context.Context, db *store.DB, ini domain.Initiative) (Understanding, error) {
+func BuildUnderstanding(ctx context.Context, db *store.DB, ini domain.Initiative, blobs ...*blob.Store) (Understanding, error) {
 	// Every slice starts non-nil so an initiative with nothing attached marshals
 	// as [] rather than null. A bare initiative is the normal first state, not an
 	// edge case, and a client should not have to null-check five fields to render
@@ -200,7 +201,11 @@ func BuildUnderstanding(ctx context.Context, db *store.DB, ini domain.Initiative
 	if err != nil {
 		return u, err
 	}
-	if err := AttachCriterionEvidence(ctx, db, reqs); err != nil {
+	var evBlobs *blob.Store
+	if len(blobs) > 0 {
+		evBlobs = blobs[0]
+	}
+	if err := AttachCriterionEvidence(ctx, db, evBlobs, reqs); err != nil {
 		return u, err
 	}
 	for _, r := range reqs {
