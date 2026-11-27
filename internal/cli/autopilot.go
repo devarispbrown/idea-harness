@@ -137,9 +137,11 @@ func apStatusFor(c *client, projectID, iniID string) (cliAPStatus, error) {
 // apTerminal reports whether a run has ended: nothing more happens without a person.
 func apTerminal(st cliAPStatus) bool {
 	switch st.State {
-	case "complete", "merged", "failed", "off":
+	case "merged", "failed", "off":
 		return true
-	case "parked":
+	case "complete", "parked":
+		// `complete` is reached before the driver merges the release, so the
+		// run has not ended until the driver has.
 		return !st.DriverRunning
 	}
 	return false
