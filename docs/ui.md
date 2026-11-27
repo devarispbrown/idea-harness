@@ -52,7 +52,7 @@ nothing in it.
 | `#/queue` | The old **Needs you** address. It redirects to `#/inbox` (the Inbox absorbed `QueuePage`) |
 | `#/i/<initiativeId>/release` | **Release** — the review of what autopilot built (see [Release](#release)) |
 | `#/i/<initiativeId>/<phase>` | A phase page. `<phase>` is one of `explore`, `define`, `design`, `plan`, `build`, `verify` |
-| `#/i/<initiativeId>/changed` | **What changed** — the initiative's timeline, grouped by day (`GET …/timeline`, the same narration as `idea changed`); the sidebar's **Activity ↗** and the shell's "See full history" both land here |
+| `#/i/<initiativeId>/changed` | **What changed** — the initiative's timeline, grouped by day (`GET …/timeline`, the same narration as `idea status --changed`); the sidebar's **Activity ↗** and the shell's "See full history" both land here |
 | `#/i/<initiativeId>/decision/<decisionId>` | Decision discussion (by id or `DEC-n` code; an unknown one renders **Decision not found**) |
 | `#/i/<initiativeId>/health` | Graph health |
 | `#/i/<initiativeId>/lineage/<type>/<ref>` | One Product Graph node's lineage. `<type>` is a graph node type (`requirement`, `task`, `decision`, `assertion`, `artifact`, `context_doc`, `objective`, `metric`, `change_set`, `quality_result`, `question`, `run`); `<ref>` is its code (`REQ-3`, `CHG-1`), an artifact kind, a quality dimension, or an id |
@@ -141,7 +141,7 @@ The main region renders, above the routed page:
 
 - a **Run failed** banner when the initiative's status is `failed`, showing the failure reason, a
   `provider/model` input, an optional **Note for the retry** and **Retry** (`POST …/retry` with
-  `model` and `note` — the note joins the framing prompt, as `idea retry --note` does);
+  `model` and `note` — the note joins the framing prompt, as `idea run --retry --note` does);
 - a **running card** whenever an operation for this initiative is `running` or `pending` — the
   operation's name, a live elapsed timer, "you can leave this page", and **Stop**
   (`POST /operations/<id>/cancel`).
@@ -348,7 +348,7 @@ The bottom bar follows the plan's state:
 | Approved, Build started | "This plan is approved and Build has started. Revising is closed once a change set exists." → **Go to Build →** |
 
 **Ask for a revision…** opens a note — "What should the revised plan change?" — that joins the
-planner's inputs (`POST …/revise-plan {"note"}`, `idea revise-plan --note`). When the revision
+planner's inputs (`POST …/revise-plan {"note"}`, `idea reject PLAN --note`). When the revision
 settles the page says what it changed: "Plan revised: v1 → v2 (added TASK-3)", or "The revision
 produced the same plan: still v1, tasks unchanged." An identical plan keeps its version, and a task
 that kept its title keeps its code. The pill reads **approved** for an approved plan whatever the
@@ -358,7 +358,7 @@ viewport and whether or not Build has started.
 
 The header reads `<executor> executor`, with `· placeholder code` appended only for `internal`.
 Above the cards, the next task's **Run TASK-n: <title>** button, and under it a labelled **Note to
-the agent for TASK-n** field — appended to the implementer's brief, as `idea execute --note` does. A
+the agent for TASK-n** field — appended to the implementer's brief, as `idea run --note` does. A
 failed run's banner has its own note field for its **Retry**. The run button and the change-set cards
 are what the page leads with; everything about setup sits behind one collapsed **Setup & details**
 row, whose summary counts the environment variables still required (`· 2 env variables required`).
@@ -391,9 +391,9 @@ Buttons follow the status:
 | `applied` | **Revert** — which opens a confirmation card explaining that this restores the exact pre-apply bytes and leaves git history untouched |
 | `conflicted` | **Retry apply**, **Reject** |
 
-These are the same gates as `idea review`, `idea apply` and `idea revert` — including the refusal:
+These are the same gates as `idea approve CHG-n`, `idea approve CHG-n --apply` and `idea revert` — including the refusal:
 an adversarial reviewer's blocking finding stops **Approve**, and **Approve, accepting *n*
-findings** is `idea review <CHG-n> approve --accept-findings`. A finding from the credential sweep
+findings** is `idea approve <CHG-n> --accept-findings`. A finding from the credential sweep
 carries a deny code and is not acceptable either way.
 
 When the change set skips, focuses or removes a test, or edits its check command (the blocking
@@ -404,8 +404,8 @@ finding itself, in the list above, shows its text and recommendation without rep
 and lint suppressions are advisory and stay in the collapsed backlog.
 
 **Request changes…** opens "What should change in CHG-n?"; **Send back with this note** records the
-verdict with the note (`POST …/review {"verdict":"changes_requested","note"}`, `idea review <CHG-n>
-changes_requested --note`). The card then shows "You asked: …", and the task's next run gets the
+verdict with the note (`POST …/review {"verdict":"changes_requested","note"}`, `idea reject <CHG-n>
+--changes --note`). The card then shows "You asked: …", and the task's next run gets the
 note in its brief, labelled with the change set it came from.
 
 A change set rejected by a deterministic boundary renders instead as a **SYSTEM DENY** card carrying
@@ -602,8 +602,7 @@ The sidebar's **Product graph** group (below the phases; a second row under them
 screen) opens the three initiative-wide views. Every node in them, and in the panels below, is
 written code-first (`REQ-3`, `TASK-2`, `CHG-1`) and links to its own lineage page.
 
-**Lineage** (`#/i/<id>/lineage/<type>/<ref>`) — the answers `idea why`, `idea impact` and
-`idea trace` give, from the same `GET …/trace`. **Why** is the provenance tree: what the node points
+**Lineage** (`#/i/<id>/lineage/<type>/<ref>`) — the answers `idea trace` gives, from the same `GET …/trace`. **Why** is the provenance tree: what the node points
 at (derived from, implements, serves, produced by), followed up to its sources. **Impact** is the
 dependents tree — everything that points at it, through to the change sets built from its tasks
 and the metrics attributed to those change sets — with a count per staleness class (`stale`,
@@ -762,7 +761,7 @@ The form cannot register a **custom** endpoint: its provider name is always one 
 daemon refuses a preset whose `base_url` has been changed — that combination would send the preset's
 well-known key to an operator-supplied host (the one exception is Ollama moving between loopback
 ports). A custom OpenAI-compatible endpoint needs a new provider *name*, so it goes in from the
-terminal: `idea model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env
+terminal: `idea setup model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env
 GROQ_API_KEY`.
 
 ### Executor
@@ -772,7 +771,7 @@ trade-off stated under the kind (nothing leaves the machine, local with network 
 another machine), the executor/model compatibility advisory as you type ("Known not to work" /
 "Untested"), the block's configuration problems, and which referenced variables are set. The
 **Parallel execution** field at the bottom sets `execute.max_parallel` — how many independent ready
-tasks `idea execute` runs at once.
+tasks `idea run` starts at once.
 
 - **Kind** — `auto` (what an unset kind means), `internal` (the placeholder), `container`, `omp`,
   `hermes`, `acp` or `openhands`. The selection is what `harness.yaml` asks for; under `auto` the card also says what
@@ -803,8 +802,8 @@ by its MCP servers; `openhands` uploads the work root — and the provider key u
 another machine whose sandbox the harness does not enforce (see
 [`security-model.md`](security-model.md#what-this-does-not-protect-against)).
 
-That is the same tradeoff `idea executors setup` prints. Read [`docs/agents.md`](agents.md) before
-switching; the one-liner is `idea executors setup --kind hermes|omp --image <img> --model
+That is the same tradeoff `idea setup executor` prints. Read [`docs/agents.md`](agents.md) before
+switching; the one-liner is `idea setup executor --kind hermes|omp --image <img> --model
 <provider/model> --yes`.
 
 ### Apply

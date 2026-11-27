@@ -87,7 +87,7 @@ to the channel** (`/invite @<bot>`).
 
 Operate commands go through the same gates as the CLI — a refusal from Slack is
 the same message the terminal would print. A change-set review that refuses over
-blocking findings is resolved by accepting them: `idea review CHG-1 approve
+blocking findings is resolved by accepting them: `idea approve CHG-1
 --accept-findings` from the CLI. The buttons in the notification threads
 (approve/reject a change set, accept recommendations, answer a question) still
 work alongside the slash commands.
