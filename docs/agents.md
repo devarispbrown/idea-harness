@@ -472,7 +472,7 @@ the bash route returns only the last 1 MiB of output, so it cannot carry files b
 
 Every run is a row in `remote_runs` (the project's `state.db`): local id, remote conversation id,
 server URL, status, event cursor, idempotency key, timestamps, and the compact progress log.
-`idea runs remote [<initiative>] [--all] [--json]` lists them (task, status, attempt, server,
+`idea runs remote [<initiative>] [--all] [--json]` (listed in `idea help` once `experimental.openhands` is set; it works either way) lists them (task, status, attempt, server,
 conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs` and the run panel's
 **Remote runs** when the run's executor is `openhands`.
 
