@@ -119,7 +119,7 @@ tasks_present() {
 }
 chg1_in_changes() { "$ROOT/bin/idea" changes 2>/dev/null | grep -q "CHG-1"; }
 hello_txt_present() { test -f "$PROJ/hello.txt"; }
-chg1_committed() { git -C "$PROJ" log --oneline 2>/dev/null | grep -q "CHG-1:"; }
+chg1_committed() { git -C "$PROJ" log --oneline 2>/dev/null | grep -q "(CHG-1)"; }
 chg1_reverted() { "$ROOT/bin/idea" change CHG-1 2>/dev/null | grep -q reverted; }
 chg1_applied() { "$ROOT/bin/idea" change CHG-1 2>/dev/null | grep -q applied; }
 
@@ -203,7 +203,7 @@ echo "--- GIT COMMIT (after apply) ---"
 # exactly the applied file (path-scoped, hooks-disabled).
 wait_for "the CHG-1 git commit to land" 10 chg1_committed
 git -C "$PROJ" log --oneline 2>/dev/null || true
-git -C "$PROJ" log --oneline 2>/dev/null | grep -q "CHG-1:" || { echo "ERROR: no CHG-1 git commit after apply"; exit 1; }
+git -C "$PROJ" log --oneline 2>/dev/null | grep -q "(CHG-1)" || { echo "ERROR: no CHG-1 git commit after apply"; exit 1; }
 git -C "$PROJ" ls-tree -r --name-only HEAD | grep -q hello.txt || { echo "ERROR: hello.txt not in the git commit"; exit 1; }
 echo "--- CHANGE CHG-1 ---"
 "$ROOT/bin/idea" change CHG-1
@@ -276,6 +276,16 @@ done
 [ "$(git hash-object src/billing.py)" = "$BEFORE_SUM" ] ||
   { echo "ERROR: idea init modified src/billing.py"; exit 1; }
 echo "existing files intact after init"
+
+# `idea init` in a repository with a commit turns autopilot on, which runs the
+# initiative in a worktree under .idea/worktrees/ and leaves this checkout
+# alone. This pass asserts the in-place apply (the pre-image, the revert, the
+# commit in this checkout), so it switches autopilot off; the worktree path has
+# its own tests (internal/workflow TestAutopilotWorktree) and the autopilot
+# smoke arrives with the run command (milestone 10, slice S4).
+grep -q 'enabled: true' .idea-harness/harness.yaml || { echo "ERROR: idea init did not enable autopilot in a repository with a commit"; exit 1; }
+sed -i.bak '/^autopilot:/,/^[a-z_]*:/ s/enabled: true/enabled: false/' .idea-harness/harness.yaml
+rm -f .idea-harness/harness.yaml.bak
 
 # Grounding goes through --doc: `idea docs add` needs an initiative to attach
 # to, so it cannot come first. The guide documents that ordering; this pins it.

@@ -1068,8 +1068,8 @@ every subscription.
 `autopilot` lets an initiative run from the idea to committed, verified code without a human
 action. Nothing here changes a project that leaves `autopilot.enabled` false, and a re-save of an
 existing `harness.yaml` adds no `autopilot` key to it. `idea init` is the only thing that turns it
-on, and only for the new project it creates: in a git repository it writes `autopilot.enabled:
-true` and the caps below spelled out. In a folder that is not a git repository it leaves the
+on, and only for the new project it creates: in a git repository that has a commit it writes
+`autopilot.enabled: true` and the caps below spelled out. In any other folder it leaves the
 `autopilot` block out, because enabled there would refuse every execute; run `git init`, make a
 first commit and set `autopilot.enabled: true` to turn it on later. Either way it writes
 `budget.default_initiative_usd: 20`.

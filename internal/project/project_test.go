@@ -2,6 +2,7 @@ package project
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -74,8 +75,8 @@ func TestInitConfigCreatesCommittableConfig(t *testing.T) {
 // project's harness.yaml has autopilot on with every cap spelled out and a $20
 // measured spend cap, and the file loads under the same validation as any
 // other. Autopilot needs a git worktree, so outside a git repository the block
-// is left out (enabled there would refuse every execute) and only the spend
-// cap is written.
+// (or with no commit yet) is left out (enabled there would refuse every
+// execute) and only the spend cap is written.
 func TestInitConfigEnablesAutopilot(t *testing.T) {
 	load := func(t *testing.T, root string) config.HarnessConfig {
 		t.Helper()
@@ -88,10 +89,20 @@ func TestInitConfigEnablesAutopilot(t *testing.T) {
 		}
 		return cfg.Harness
 	}
-	t.Run("git repository", func(t *testing.T) {
+	t.Run("git repository with a commit", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git binary not available")
+		}
 		root := t.TempDir()
-		if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
-			t.Fatal(err)
+		for _, args := range [][]string{
+			{"init", "-q"},
+			{"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first"},
+		} {
+			cmd := exec.Command("git", args...)
+			cmd.Dir = root
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v: %s", args, err, out)
+			}
 		}
 		h := load(t, root)
 		a := h.Autopilot
@@ -103,6 +114,20 @@ func TestInitConfigEnablesAutopilot(t *testing.T) {
 		}
 		if h.Budget.DefaultInitiativeUSD != 20 {
 			t.Fatalf("budget.default_initiative_usd = %v, want 20", h.Budget.DefaultInitiativeUSD)
+		}
+	})
+	t.Run("a repository with no commit yet", func(t *testing.T) {
+		if _, err := exec.LookPath("git"); err != nil {
+			t.Skip("git binary not available")
+		}
+		root := t.TempDir()
+		cmd := exec.Command("git", "init", "-q")
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v: %s", err, out)
+		}
+		if h := load(t, root); h.Autopilot.Enabled {
+			t.Fatalf("autopilot must stay off until there is a commit to branch from: %+v", h.Autopilot)
 		}
 	})
 	t.Run("not a git repository", func(t *testing.T) {
