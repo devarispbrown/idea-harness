@@ -94,16 +94,16 @@ func CheckModelCompat(kind, modelSpec string) ModelCompat {
 	}
 	if kind == "openhands" {
 		return ModelCompat{Message: fmt.Sprintf(
-			"openhands + %s is untested (no Agent Server run is in docs/agents.md's verified list yet); run `idea executors setup --kind openhands --url <agent-server-url> --model %s --smoke --yes` "+
+			"openhands + %s is untested (no Agent Server run is in docs/agents.md's verified list yet); run `idea setup executor --kind openhands --url <agent-server-url> --model %s --smoke --yes` "+
 				"to confirm it can produce a real file change before relying on it for a real run.", modelSpec, modelSpec)}
 	}
 	if kind == "acp" {
 		return ModelCompat{Message: fmt.Sprintf(
-			"acp + %s is untested (no ACP agent is in docs/agents.md's verified list yet); run `idea executors setup --kind acp --image <image> --acp-command <argv> --model %s --smoke --yes` "+
+			"acp + %s is untested (no ACP agent is in docs/agents.md's verified list yet); run `idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --smoke --yes` "+
 				"to confirm it can produce a real file change before relying on it for a real run.", modelSpec, modelSpec)}
 	}
 	return ModelCompat{Message: fmt.Sprintf(
-		"%s + %s is untested (not in docs/agents.md's verified list); run `idea executors setup --kind %s --model %s --smoke --yes` "+
+		"%s + %s is untested (not in docs/agents.md's verified list); run `idea setup executor --kind %s --model %s --smoke --yes` "+
 			"to confirm it can produce a real file change before relying on it for a real run.", kind, modelSpec, kind, modelSpec)}
 }
 

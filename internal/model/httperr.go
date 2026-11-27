@@ -56,7 +56,7 @@ func httpError(provider, model string, resp *http.Response) error {
 		}
 		return fmt.Errorf("%s: model %q not found (status 404)%s -- "+
 			"this model id is unknown, retired, or unavailable on your account; "+
-			"change it with `idea model set %s/<model>` (or Settings → Providers in the web UI)",
+			"change it with `idea setup model set %s/<model>` (or Settings → Providers in the web UI)",
 			provider, model, detail, provider)
 	}
 	if msg == "" {

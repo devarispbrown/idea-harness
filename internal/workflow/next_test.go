@@ -31,7 +31,7 @@ func TestNextAction(t *testing.T) {
 	// tasks were all done -- or blocked on unsatisfied dependencies -- was told
 	// to execute and then failed in the background. Once ExecuteInitiative
 	// gained a precondition (DX audit finding b) that background failure would
-	// have become a hard error out of `idea next --until-human`, which drives
+	// have become a hard error out of `idea run --until-human`, which drives
 	// itself from this string.
 	setStatus(domain.InitiativePlanApproved)
 	if a, _ := eng.NextAction(ctx, iniID); a != "verify" {
@@ -63,9 +63,9 @@ func TestNextAction(t *testing.T) {
 	}
 
 	// failed and running were one token ("wait") until audit 6. That told a
-	// failed initiative the workflow was still running, so `idea next` printed
+	// failed initiative the workflow was still running, so `idea run` printed
 	// "workflow running -- try `idea watch`" and exited 0 forever while
-	// `idea execute` pointed back at `idea next`. Both arms are asserted: the
+	// `idea run` pointed back at `idea run`. Both arms are asserted: the
 	// split is only correct if `running` still answers wait.
 	setStatus(domain.InitiativeFailed)
 	if a, _ := eng.NextAction(ctx, iniID); a != "failed" {
@@ -187,7 +187,7 @@ func TestRunBlockedReasonNamesEachRefusal(t *testing.T) {
 // ambiguous-CHG live-lock.
 //
 // Human ids are per initiative; apply/review/change resolve project-wide. With
-// two initiatives each holding a CHG-1, `idea next` printed `idea apply CHG-1`,
+// two initiatives each holding a CHG-1, `idea run` printed `idea apply CHG-1`,
 // that command refused as ambiguous, and next printed it again — exit 0, no
 // progress, and the id that would work appeared in no human-readable output.
 func TestNextPrescribesARunnableChangeSetRef(t *testing.T) {
@@ -234,7 +234,7 @@ func TestNextPrescribesARunnableChangeSetRef(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got != "apply "+csA.ID {
-		t.Errorf("got %q, want %q — next must prescribe a command that runs, and `idea apply %s` "+
+		t.Errorf("got %q, want %q — next must prescribe a command that runs, and `idea approve %s --apply` "+
 			"now refuses as ambiguous", got, "apply "+csA.ID, csA.HumanID)
 	}
 }

@@ -89,7 +89,7 @@ func TestOrphanedClaimsAreSwept(t *testing.T) {
 // internal/workflow, so their claim is released as a side effect. Execute's
 // closure wrote only the operation status on success and passed
 // failInitiative=false on error, so after the claim was added a *successful*
-// execute left the initiative running forever: `idea next` answered "workflow
+// execute left the initiative running forever: `idea run` answered "workflow
 // running" indefinitely and every later command answered "already running".
 //
 // scripts/smoke.sh and the audit journey both missed it because they revert the
@@ -126,7 +126,7 @@ func TestExecuteReleasesTheInitiativeOnBothPaths(t *testing.T) {
 	}
 	if ini.Status == domain.InitiativeRunning {
 		t.Fatal("the initiative is still running after execute finished; " +
-			"`idea next` answers \"workflow running\" forever and every command " +
+			"`idea run` answers \"workflow running\" forever and every command " +
 			"answers \"already running\"")
 	}
 }

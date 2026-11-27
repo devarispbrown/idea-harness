@@ -53,13 +53,13 @@ func newDemoSteeredProject(t *testing.T, rt *Runtime, ts *httptest.Server, token
 }
 
 // TestApprovePlanAcceptsAPlanTheReviewerWillNotPass is the acceptance test for
-// audit 7's P0-1: `idea approve-plan` was a retry, not an accept.
+// audit 7's P0-1: `idea approve PLAN` was a retry, not an accept.
 //
 // Engine.ApprovePlan dispositioned the open findings and then re-ran
 // runExecutionPlanReview, which runs a fresh adversarial review. A model
 // reviewer is not a fixed point, so on a real provider the plan review blocked
 // again, and again -- observed 11 consecutive times, with no route to
-// plan_approved from any surface. `idea revise-plan` re-enters the same
+// plan_approved from any surface. `idea reject PLAN` re-enters the same
 // function; the web UI posts to the same endpoint.
 //
 // This test goes through Runtime.ApprovePlanInitiative rather than calling the
@@ -170,8 +170,8 @@ func startOp(t *testing.T, ts *httptest.Server, token, url string) string {
 // checks, find the cycle again, and park again. detectCycle's finding says "the
 // plan cannot be scheduled", and it is right -- nextReadyTask requires every
 // depends_on predecessor to have an applied change set, which no task in a
-// cycle can ever satisfy. Accepting one would answer `idea next` with "verify"
-// forever, recoverable only through revise-plan, which `idea next` does not
+// cycle can ever satisfy. Accepting one would answer `idea run` with "verify"
+// forever, recoverable only through revise-plan, which `idea run` does not
 // name from plan_approved. That is the audit-7 live-lock again in a new place.
 func TestApprovePlanRefusesAStructuralDefect(t *testing.T) {
 	rt, ts, token := newTestServer(t)
@@ -314,7 +314,7 @@ func TestApprovePlanRefusesAnAlreadyApprovedPlan(t *testing.T) {
 
 // TestRevisePlanClearsTheStructuralGate closes the loop on the refusal above.
 //
-// The gate's message names `idea revise-plan` as the way out, and a named
+// The gate's message names `idea reject PLAN` as the way out, and a named
 // escape that does not work is how this project produced audit 7's P0-1 in the
 // first place -- `approve-plan` was offered as the escape from a blocked plan
 // review and could not deliver it. So the escape is asserted, not assumed.

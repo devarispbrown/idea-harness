@@ -52,7 +52,7 @@ func TestReRunAfterDenialSucceeds(t *testing.T) {
 		t.Fatalf("setup: initiative should be released back to plan_approved after a denied execute, got %q", ini.Status)
 	}
 
-	// Second run, over the same HTTP surface `idea execute` and the Build
+	// Second run, over the same HTTP surface `idea run` and the Build
 	// page's Run button use: must be accepted, not refused with a 409.
 	resp := doReq(t, http.MethodPost, ts.URL+"/api/v1/projects/"+projectID+"/initiatives/"+iniID+"/execute", token, "", "")
 	var out map[string]string
