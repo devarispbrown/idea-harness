@@ -131,3 +131,79 @@ export function hasConfirmableEvidence(reqs: EvidenceRequirementLike[]): boolean
 export function confirmableRequirementCodes(reqs: (EvidenceRequirementLike & { code: string })[]): string[] {
   return reqs.filter(isConfirmCandidate).map((r) => r.code);
 }
+
+// ---- autopilot evidence (M10 S5, AC-15) ------------------------------------
+//
+// With autopilot on, Verify is read-only: every criterion shows pass or fail
+// with the evidence that decided it (the command, its exit code and the tail of
+// its output), or, for a manual criterion, why no command can decide it. Pass,
+// Fail and Waive come back only for a requirement with a manual criterion still
+// open.
+
+// CriterionEvidence is one criterion's most recent command run. The server
+// does not send it on every daemon, so every field is optional and the view
+// falls back to the criterion's own `verify` command.
+export interface CriterionEvidence {
+  command?: string;
+  exit_code?: number;
+  passed?: boolean;
+  tail?: string;
+}
+
+export interface AutopilotCriterionInput {
+  metric: string;
+  target: string;
+  condition: string;
+  verify?: string;
+  verify_kind?: string;
+  manual_reason?: string;
+  evidence?: CriterionEvidence | null;
+}
+
+export type CriterionState = "pass" | "fail" | "manual" | "pending";
+
+export interface CriterionView {
+  state: CriterionState;
+  label: string;
+  command: string;
+  exitCode: number | null;
+  tail: string;
+  // Why a manual criterion needs a person.
+  manualReason: string;
+  // True for a manual criterion nothing has passed yet: the only case where
+  // Pass and Fail show under autopilot.
+  openManual: boolean;
+}
+
+// criterionView decides one criterion's state. A verified requirement passes
+// all of its criteria (how the page already counts them). Recorded evidence
+// decides the rest. A manual criterion stays open until its requirement is
+// verified or waived. Anything else has not run yet.
+export function criterionView(c: AutopilotCriterionInput, requirementStatus: string): CriterionView {
+  const ev = c.evidence ?? null;
+  const command = ev?.command || c.verify || "";
+  const exitCode = typeof ev?.exit_code === "number" ? ev.exit_code : null;
+  const base = { command, exitCode, tail: ev?.tail ?? "", manualReason: c.manual_reason ?? "", openManual: false };
+  if (requirementStatus === "verified") return { ...base, state: "pass", label: "Passed" };
+  if (ev && ev.passed === false) return { ...base, state: "fail", label: "Failed" };
+  if (ev && ev.passed === true) return { ...base, state: "pass", label: "Passed" };
+  if (c.verify_kind === "manual") {
+    return { ...base, state: "manual", label: "Needs you", openManual: requirementStatus !== "waived" };
+  }
+  if (requirementStatus === "failed") return { ...base, state: "fail", label: "Failed" };
+  return { ...base, state: "pending", label: "Not run yet" };
+}
+
+// evidenceLine is the one-line "command (exit N)" shown above the output tail.
+export function evidenceLine(v: Pick<CriterionView, "command" | "exitCode">): string {
+  if (!v.command) return "";
+  return v.exitCode === null ? v.command : `${v.command} (exit ${v.exitCode})`;
+}
+
+// requirementActionable: with autopilot off, always. With it on, Pass, Fail
+// and Waive show only for a requirement that still has an open manual
+// criterion.
+export function requirementActionable(autopilot: boolean, views: CriterionView[]): boolean {
+  if (!autopilot) return true;
+  return views.some((v) => v.openManual);
+}

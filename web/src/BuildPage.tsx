@@ -47,6 +47,9 @@ import { changeSetChip } from "./statusChips";
 import NoteField from "./NoteField";
 import InlinePanel from "./InlinePanel";
 import { announce } from "./announce";
+import AutopilotBuild from "./AutopilotBuild";
+import { getAutopilot, getNextToken, type AutopilotStatus } from "./autopilotApi";
+import { autopilotOn, changeSetActionable, describeNextToken } from "./autopilot";
 
 // What a screen reader hears when a change-set action lands (announce.ts):
 // the chip changing colour is the only other sign.
@@ -215,6 +218,12 @@ export default function BuildPage({
   const revertCancelRef = useRef<HTMLButtonElement>(null);
   const [executorName, setExecutorName] = useState("internal");
   const [initiative, setInitiative] = useState<Initiative | null>(null);
+  // M10 S5: the autopilot status (null before it loads, or against a daemon
+  // with no such endpoint) and the /next token. With autopilot on, this page is
+  // a read-only progress view; every action button below is gated on it.
+  const [autopilot, setAutopilot] = useState<AutopilotStatus | null>(null);
+  const [nextToken, setNextToken] = useState("");
+  const readOnly = autopilotOn(autopilot);
   // "Setup & details" is collapsed by default, but opens on its own while the
   // initiative is stopped at its cap: the budget card inside it is where the
   // cap is raised. Latched, not derived -- once the cap is raised the card's
@@ -274,7 +283,7 @@ export default function BuildPage({
   const [prChecksError, setPrChecksError] = useState("");
 
   const load = useCallback(async () => {
-    const [t, c, f, ex, ini, ops, guide] = await Promise.all([
+    const [t, c, f, ex, ini, ops, guide, ap] = await Promise.all([
       get<Task[]>(`/projects/${projectId}/initiatives/${initiativeId}/tasks`).catch(() => []),
       get<ChangeSet[]>(resource(projectId, initiativeId, "change-sets")).catch(() => []),
       get<Finding[]>(resource(projectId, initiativeId, "findings")).catch(() => []),
@@ -287,7 +296,15 @@ export default function BuildPage({
       get<Pick<Initiative, "next_task" | "run_blocked_reason" | "partial_work">>(
         `/projects/${projectId}/initiatives/${initiativeId}/guidance`,
       ).catch(() => null),
+      getAutopilot(projectId, initiativeId).catch(() => null),
     ]);
+    setAutopilot(ap);
+    if (autopilotOn(ap)) {
+      // `gate CHG-n` and `parked` are the answers autopilot adds to /next.
+      getNextToken(projectId, initiativeId).then(setNextToken, () => setNextToken(""));
+    } else {
+      setNextToken("");
+    }
     setTasks(t ?? []);
     setChangeSets(c ?? []);
     setFindings(f ?? []);
@@ -719,12 +736,12 @@ export default function BuildPage({
         />
       )}
 
-      {!runState.visible && startedTask && !isRunning && changeSets.length === startedCount && (
+      {!readOnly && !runState.visible && startedTask && !isRunning && changeSets.length === startedCount && (
         <div className="run-next-row">
           <span className="run-next-reason">Starting {startedTask}…</span>
         </div>
       )}
-      {runState.visible && (
+      {!readOnly && runState.visible && (
         <div className="run-next-row">
           <button className="cs-green" disabled={runState.disabled || runBusy} onClick={runNext}>
             {runBusy ? "Starting…" : runState.label}
@@ -746,7 +763,7 @@ export default function BuildPage({
           -- shared by the Run/Continue button above and by "Run the task
           again" on a denied or rejected change set below, since all three
           start the same next task. */}
-      {runState.visible && !runState.disabled && (
+      {!readOnly && runState.visible && !runState.disabled && (
         <div className="run-note-row">
           <NoteField
             id={`run-note-${initiativeId}`}
@@ -766,7 +783,19 @@ export default function BuildPage({
       )}
       {runError && <p className="error">{runError}</p>}
 
+      {readOnly && autopilot && (
+        <AutopilotBuild
+          autopilot={autopilot}
+          next={describeNextToken(nextToken)}
+          inboxHref={`#/i/${initiativeId}/inbox`}
+          releaseHref={`#/i/${initiativeId}/release`}
+        />
+      )}
+
       {changeSets.map((cs) => {
+        // Under autopilot a change set's buttons show only when its task is
+        // parked; otherwise autopilot reviews and applies it itself.
+        const actionable = changeSetActionable(autopilot, cs.human_id);
         const deny = denyFor(cs);
         if (deny) {
           const isSecret = deny.code === "secret_sweep";
@@ -866,7 +895,7 @@ export default function BuildPage({
                   manually removing the value, or for any other deny code.
                   Hidden only while the confirm step above is open, so the
                   two actions don't compete for the click. */}
-              {!confirming && (
+              {!confirming && !readOnly && (
                 <div className="deny-actions">
                   <button className="cs-green" disabled={runBusy} onClick={runNext}>
                     {runBusy ? "Starting…" : "Run the task again"}
@@ -1098,6 +1127,7 @@ export default function BuildPage({
                 awaiting review, the actions and the note form below them
                 stick to the bottom of the screen while the diff scrolls
                 (styles.css, "Remote use and phones"). */}
+            {actionable && (
             <div className={cs.status === "review_required" ? "cs-decision-bar" : undefined}>
             {/* The blocking suppression finding's flagged lines (a skipped,
                 focused or removed test, an edited check command), next to the
@@ -1274,6 +1304,7 @@ export default function BuildPage({
               </InlinePanel>
             )}
             </div>
+            )}
             {cs.review_note && (
               <p className="muted cs-review-note">
                 You asked: “{cs.review_note}” —{" "}
