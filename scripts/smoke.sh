@@ -385,9 +385,9 @@ printf '%s' "$NEXT_OUT" | grep -q 'did not converge' ||
   { echo "ERROR: idea next did not report a non-converged PRD review"; exit 1; }
 printf '%s' "$NEXT_OUT" | grep -q 'idea approve' ||
   { echo "ERROR: idea next did not name idea approve"; exit 1; }
-printf '%s' "$NEXT_OUT" | grep -q 'idea reviews' ||
+printf '%s' "$NEXT_OUT" | grep -q 'idea inbox --kind reviews' ||
   { echo "ERROR: idea next did not name idea reviews, where the findings are"; exit 1; }
-if printf '%s' "$NEXT_OUT" | grep -q 'idea decisions'; then
+if printf '%s' "$NEXT_OUT" | grep -q 'idea inbox --kind decisions'; then
   echo "ERROR: idea next still points at idea decisions, which is empty here"; exit 1
 fi
 echo "idea next names the commands that move it"
@@ -522,9 +522,9 @@ DEP_OUT=$("$ROOT/bin/idea" next)
 printf '%s\n' "$DEP_OUT"
 printf '%s' "$DEP_OUT" | grep -q 'unresolved task dependencies' ||
   { echo "ERROR: idea next did not report the dependency reason"; exit 1; }
-printf '%s' "$DEP_OUT" | grep -q 'idea revise-plan' ||
+printf '%s' "$DEP_OUT" | grep -q 'idea reject PLAN' ||
   { echo "ERROR: idea next did not name revise-plan"; exit 1; }
-if printf '%s' "$DEP_OUT" | grep -q 'idea approve-plan'; then
+if printf '%s' "$DEP_OUT" | grep -q 'idea approve PLAN'; then
   echo "ERROR: idea next offered approve-plan for a plan whose graph is known incomplete"; exit 1
 fi
 
@@ -536,7 +536,7 @@ PR_OUT=$("$ROOT/bin/idea" next)
 printf '%s\n' "$PR_OUT"
 printf '%s' "$PR_OUT" | grep -q 'plan review raised blocking findings' ||
   { echo "ERROR: idea next did not report the plan-review reason"; exit 1; }
-printf '%s' "$PR_OUT" | grep -q 'idea reviews' ||
+printf '%s' "$PR_OUT" | grep -q 'idea inbox --kind reviews' ||
   { echo "ERROR: idea next did not name where the findings are"; exit 1; }
 assert_out "idea reviews shows nothing on a blocked plan review" "Review findings" "$ROOT/bin/idea" reviews
 echo "both remaining judgment reasons reported, each with its own instruction"
@@ -679,7 +679,7 @@ wait_for "a change set to exist" 60 chg1_in_changes
 # one command it offered was refused and pointed at nothing that works.
 CNEXT=$("$ROOT/bin/idea" next 2>&1 || true)
 printf '%s\n' "$CNEXT"
-printf '%s' "$CNEXT" | grep -q 'idea review CHG-1 approve --accept-findings' ||
+printf '%s' "$CNEXT" | grep -q 'idea approve CHG-1 --accept-findings' ||
   { echo "ERROR: idea next did not name the accept"; exit 1; }
 
 # The plain approve is refused, and the refusal names the way out.
