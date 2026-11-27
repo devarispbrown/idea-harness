@@ -979,6 +979,11 @@ type AutopilotReport struct {
 	// CommitsUnsigned is always true: harness commits are made with
 	// commit.gpgsign=false, so they carry no signature.
 	CommitsUnsigned bool `json:"commits_unsigned"`
+	// TestCountDelta is tests added minus tests removed across the release's
+	// change sets. It is nil: no cheap source exists (the suppression detector
+	// reports removals only, and the check phase keeps no per-test count of the
+	// base), so the harness does not guess. Mirrors Hotspots.TestCountDelta.
+	TestCountDelta *int `json:"test_count_delta"`
 	// Summary is the report in one line, for a notification.
 	Summary string `json:"summary"`
 }

@@ -1540,6 +1540,10 @@ func (s *Server) handleListRequirements(w http.ResponseWriter, r *http.Request) 
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	if err := projection.AttachCriterionEvidence(r.Context(), pr.db, list); err != nil {
+		s.writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
 	// evidence_tests (C2, wave 3 contract): computed at read time, never
 	// persisted, so it is always as fresh as the last check run.
 	evidence, err := projection.ComputeEvidenceTests(r.Context(), pr.db, pr.blobs, pr.rawBlobs, ini.ID)

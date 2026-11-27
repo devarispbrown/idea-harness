@@ -200,6 +200,9 @@ func BuildUnderstanding(ctx context.Context, db *store.DB, ini domain.Initiative
 	if err != nil {
 		return u, err
 	}
+	if err := AttachCriterionEvidence(ctx, db, reqs); err != nil {
+		return u, err
+	}
 	for _, r := range reqs {
 		if r.Status == domain.RequirementRemoved {
 			continue

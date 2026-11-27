@@ -28,6 +28,20 @@ type AcceptanceCriterion struct {
 	// ManualReason is why a manual criterion cannot be a command: it needs a
 	// network, a browser or a human.
 	ManualReason string `json:"manual_reason,omitempty"`
+	// Evidence is the criterion's most recent machine verify result. It is a
+	// read-time enrichment of API responses (projection.AttachCriterionEvidence)
+	// and is never stored: the store drops it on every write.
+	Evidence *CriterionEvidence `json:"evidence,omitempty"`
+}
+
+// CriterionEvidence is one machine run of a criterion's verify command.
+type CriterionEvidence struct {
+	Command  string `json:"command"`
+	ExitCode int    `json:"exit_code"`
+	Passed   bool   `json:"passed"`
+	// Tail is the last lines of the command's output, redacted and capped when
+	// the result was recorded.
+	Tail string `json:"tail"`
 }
 
 // MachineCheckable reports whether the criterion carries a command the check
