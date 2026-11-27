@@ -1,7 +1,7 @@
 # Failure modes
 
 What to do when `idea` refuses to run something, or a change set just sits
-there. Six classes, each seen in a real run. Format: **what you saw → what to
+there. Seven classes, each seen in a real run (the last is autopilot's own stops). Format: **what you saw → what to
 run → what it tells you → how to get unstuck.**
 
 Every message below is quoted from the code that emits it — some are
@@ -20,10 +20,10 @@ in code and not here, that test fails.
   so it has no findings to approve yet. `idea review CHG-7 rerun` runs it.
 ```
 
-**Symptom B — `idea execute` refuses instead of starting:**
+**Symptom B — `idea run` refuses instead of starting:**
 
 ```
-$ idea execute
+$ idea run
 idea: workflow: execute: CHG-7 never finished its adversarial review
 (likely cancelled mid-review) and is still awaiting one; run `idea review
 CHG-7 rerun` to finish reviewing it before running this task again
@@ -34,17 +34,17 @@ own guard is `Status == ChangeSetReviewRequired && !ReviewCompleted()`. It fires
 `Execute`'s call to the adversarial reviewer itself errored — almost always the daemon
 (or its operation) was stopped mid-review — after the change set had already moved to
 `review_required`. The change set is left holding only mechanical-check findings, no
-adversarial pass, and `idea execute` will not spend a second paid run on the same task
+adversarial pass, and `idea run` will not spend a second paid run on the same task
 while that's true.
 
 **Diagnostic:**
 
 ```
-idea changes
+idea show change
 ```
 
 **Expected output:** the change set's line reads `never finished its adversarial
-review`, not `needs your approval` — `idea changes` and `idea status` share the same
+review`, not `needs your approval` — `idea show change` and `idea status` share the same
 rule for telling the two apart (`cs.ReviewCompletedAt == nil`), so they never disagree.
 
 **Recovery:**
@@ -65,13 +65,13 @@ mid-review" — same guard, an honest label for a different (older, harmless) ca
 
 ## 2. A change set the secret sweep rejected
 
-**Symptom:** `idea execute` said it started, and the task comes back `rejected`
+**Symptom:** `idea run` said it started, and the task comes back `rejected`
 with no explanation in sight.
 
 **Diagnostic:**
 
 ```
-idea reviews
+idea inbox --kind reviews
 ```
 
 **Expected output** — one `critical` finding naming where, never the value:
@@ -87,21 +87,19 @@ critical  config/settings.py:42: looks like AWS access key ID
 <check>: looks like <kind>` instead of `path:line: looks like <kind>`.)
 
 **Recovery, case 1 — it is a real secret:** remove it from the file (or move it to
-`.env`, which is never copied into the agent's workspace) and run `idea execute`
+`.env`, which is never copied into the agent's workspace) and run `idea run`
 again. The rejected change set is terminal; nothing needs to be cleared first.
 
 **Recovery, case 2 — it is a false positive** (a fixture, a test key, a placeholder
 that merely matches a known key *shape*): disposition the finding `not_a_secret`.
-There is no CLI verb for this yet — `idea reviews` only lists findings — so today
-it is one API call:
 
 ```
-POST /api/v1/projects/{projectId}/findings/{id}/disposition
-{"disposition": "not_a_secret"}
+idea inbox --kind reviews --json      # the finding's id
+idea resolve <finding-id> not_a_secret --note "test fixture"
 ```
 
-(`idea reviews --json` gives you the finding's `id`; see `docs/api.md` for how to
-authenticate the call.) **What this does and does not unblock:** the allowlist entry
+(The same call is `POST /api/v1/projects/{projectId}/findings/{id}/disposition` with
+`{"disposition": "not_a_secret"}`; see `docs/api.md`.) **What this does and does not unblock:** the allowlist entry
 is scoped to the exact fingerprint *and the exact file path* it was raised at — not
 the whole project, and not even the same secret value pasted into a different file.
 A value drawn from the project's own configured secrets (not a pattern-shaped guess)
@@ -116,7 +114,7 @@ rejection and no pending review to act on.
 **Diagnostic:**
 
 ```
-idea reviews
+idea inbox --kind reviews
 ```
 
 **Expected output:**
@@ -138,12 +136,12 @@ output, which is usually what actually happened (a bad key, a retired model id,
 or a task that was already satisfied). Then:
 
 ```
-idea review CHG-8 reject      # it was a real failure — try again after fixing the cause
-idea review CHG-8 approve     # the task really was already done
-idea apply CHG-8
+idea reject CHG-8      # it was a real failure — try again after fixing the cause
+idea approve CHG-8     # the task really was already done
+idea approve CHG-8 --apply
 ```
 
-If instead you re-run `idea execute` while this change set is still open
+If instead you re-run `idea run` while this change set is still open
 (unreviewed, or reviewed but not yet applied), it refuses:
 
 ```
@@ -170,7 +168,7 @@ advice). The advice differs per file: if a **later, still-applied change
 set** touched the same file, the fix is to revert that one first; otherwise
 it's your own edit in the way, and the fix is to discard or stash it.
 
-The same refusal also records a `stale_post` finding (`idea reviews` shows it)
+The same refusal also records a `stale_post` finding (`idea inbox --kind reviews` shows it)
 so the reason outlives the failed command, carrying the same advice:
 
 ```
@@ -217,7 +215,7 @@ This happens when the change set's diff is large enough that the review's
 structured reply gets cut off at the model's real output ceiling — even
 after the engine's own one-time retry asking for a shorter reply. Unlike §1,
 the task is already marked `done` here (the review was genuinely attempted,
-not merely interrupted), so `idea execute` will not re-pick it; there is
+not merely interrupted), so `idea run` will not re-pick it; there is
 nothing to re-run except the review itself.
 
 `review.max_tokens` in `harness.yaml` is the reachable fix the message
@@ -242,12 +240,12 @@ review <id> rerun` as the way forward.
    A plain approve still refuses:
 
    ```
-   $ idea review CHG-12 approve
+   $ idea approve CHG-12
    idea: workflow: cannot approve CHG-12: its adversarial review never
    completed (the adversarial review could not complete: ...), so it
    carries only mechanical check observations, no adversarial findings;
-   run `idea review CHG-12 rerun` to try again, or `idea review CHG-12
-   approve --accept-findings` to proceed without a completed review
+   run `idea review CHG-12 rerun` to try again, or `idea approve CHG-12
+   --accept-findings` to proceed without a completed review
    ```
 
    `--accept-findings` is allowed here specifically *because* a review was
@@ -256,16 +254,16 @@ review <id> rerun` as the way forward.
    explicitly-recorded truncation can:
 
    ```
-   idea review CHG-12 approve --accept-findings
+   idea approve CHG-12 --accept-findings
    ```
 
 ## 6. A build or tests check failed
 
-**Symptom:** `idea execute` ends with a rejected change set, and `idea changes` /
-`idea reviews` show a `build` or `tests` finding reading `… — FAIL`. The task goes back to
+**Symptom:** `idea run` ends with a rejected change set, and `idea show change` /
+`idea inbox --kind reviews` show a `build` or `tests` finding reading `… — FAIL`. The task goes back to
 `proposed`.
 
-**What the re-run gets.** The next run of that task (`idea execute`, Run again) no longer starts
+**What the re-run gets.** The next run of that task (`idea run`, Run again) no longer starts
 blind. Its implementer brief carries a section of its own, after the plan and before any note you
 sent:
 
@@ -307,4 +305,71 @@ one, the earlier failure is not repeated.
 | nothing at all | The change set was rejected for blast radius or a secret in its own content, so no check ran; or a check could not run (no `check.image`, Docker unavailable). |
 
 **Recovery:** run the task again. If the failure is not yours to fix, say so in the note:
-`idea execute --note "the tests already fail on main; leave them"`.
+`idea run --note "the tests already fail on main; leave them"`.
+
+## 7. Autopilot stopped, parked a task, or did not merge
+
+With autopilot on, `idea run` and `idea watch` follow the run, and `idea status` names its
+state in one word: `running`, `waiting`, `paused` (the daemon restarted; the run picks up where it
+stopped), `parked`, `failed`, `complete` (finished, branch not merged) or `merged`. A `parked`
+state reads `parked on <reason>: <why>`. **Start with `idea inbox`**: every parked task, every
+criterion that needs a person and a release that waits for approval is listed with the command that
+resolves it, and `idea release show` prints the whole run report (per requirement what was
+verified, commits, hotspots, spend, how the branch ended). Everything below is recoverable; nothing
+in your checkout has been touched, because autopilot writes only into the release worktree
+`.idea/worktrees/<slug>` on `idea/<slug>`.
+
+| Reason (`parked on …`) | What happened | Recover with |
+|---|---|---|
+| `fix_rounds_exhausted` | A task used `autopilot.max_rounds_per_task` fix rounds and is still failing (`N of M rounds used and CHG-n is still failing: …`), or a round failed with the same checks, criteria and finding codes as the round before, or more (`no progress: …`), or the tasks left cannot run. The task is parked; independent tasks went on. | Read why: `idea release show`. Fix the cause (for a vague criterion, `idea reject PLAN --note "…"` regenerates the plan), then `idea resolve parked:TASK-n` gives that task **one** more round, not the whole cap again. `idea run` alone does not unpark it. |
+| `hard_stop` | A change set carried a system deny autopilot never overrides: a credential (`secret_sweep`, in the change set or in a check's output), `path_escape`, `host_exec` or `blob_digest_mismatch`. The deny code is in the park record. | Remove the cause, then `idea resolve parked:TASK-n`. For a credential see [§2](#2-a-change-set-the-secret-sweep-rejected); a false positive is `idea resolve <finding-id> not_a_secret`. Autopilot never signs off a hard stop itself. |
+| `cap_hit` | `autopilot.max_rounds_per_release` or `autopilot.max_release_minutes` was reached (`the release used its N rounds …`, `the agent has run X of N minutes …`). | Raise the cap in `.idea-harness/harness.yaml`. The daemon reloads a hand edit on the next request, and a reload resumes every run parked at a cap that is no longer reached; the rounds already used are kept. Nothing else resumes a run-level cap park. |
+| `budget_exceeded` | The measured-dollar cap (`budget`) is spent. Autopilot cannot be resumed past it (`ErrNotResumable`). | Raise the cap (`idea budget --set <usd>`); the run resumes by itself. |
+| any other reason (`prd_review`, `plan_review`, `plan_dependencies`, `verification`) | The run is waiting on a judgment autopilot does not make. | `idea inbox` says what to decide; resolve it, then `idea run`. |
+
+A resume request on a run that is not parked, or whose parked task is unknown, is refused with
+`409` (`POST …/autopilot/resume`, see [api.md](api.md)); one while an operation holds the initiative
+is `409` busy.
+
+**The merge was skipped.** The run finished (`complete`), but `idea/<slug>` was not merged into the
+branch it started from. `idea release show` and `idea status` give the reason, and the commits stay
+on the branch. The reasons the code records:
+
+- `autopilot.auto_merge is off` or `autopilot.release_gate is on, so the release waits for approval`:
+  the merge is yours to approve. `idea release approve` merges it; `idea release approve --pr` pushes
+  the branch and opens a pull request instead.
+- `N task(s) are parked: …`: resolve them (above) and the run finishes and merges.
+- `your checkout is on branch X now, not Y, where the release started`, `your checkout is not in a
+  state to merge: …` (a merge, rebase or cherry-pick is in progress), `your checkout has staged
+  changes that a merge commit would sweep in`, `git refused the merge because of uncommitted changes
+  in your checkout: …`, `merging idea/<slug> into Y would conflict`: put your checkout back on the
+  start branch and clean (commit or stash your own changes), then `idea release approve`. A
+  conflicting merge is aborted and leaves your checkout as it was; resolve it with `git merge idea/<slug>`
+  yourself, or discard the work with `idea release discard`.
+- `the release started on a detached HEAD, so there is no branch to merge into`: merge the branch by
+  hand, or `idea release approve --pr`.
+
+`idea release discard` removes the release worktree and deletes its branch, and refuses while the
+branch is not merged (merged work stays in your branch).
+
+**A missing release worktree.** If `.idea/worktrees/<slug>` was deleted by hand, anything that
+writes to the release (apply, revert, restore) refuses instead of falling back to your checkout:
+
+```
+release worktree missing: .idea/worktrees/csv-export for idea/csv-export is gone; run `idea run` again to recreate it from the branch
+```
+
+`idea run` recreates the worktree from the existing branch, so the commits are kept. The other
+refusal, `release worktree missing: autopilot is on and this initiative has none, so nothing is
+written into your checkout`, means the initiative was started with autopilot off; either set
+`autopilot.enabled: false` in `harness.yaml` to finish it in your checkout, as before, or start a
+new initiative with autopilot on.
+
+**Autopilot cannot start at all.** It needs a git repository with at least one commit, since it
+branches from HEAD; the error names which one is missing and says to `git init` and commit, or to set
+`autopilot.enabled: false`. A project that applied change sets into your checkout before autopilot was
+turned on is refused for the same reason, rather than moving those changes.
+
+**A failed run.** `failed` is not a park: `idea run --retry` re-runs the phase that failed (with
+`--model <provider/model>` to change the model, `--note` to say what to change), and the driver
+restarts after it.
