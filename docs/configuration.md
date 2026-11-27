@@ -1281,7 +1281,7 @@ needs.
 
 **A feature you already use stays visible.** If the project's config or state shows a feature in
 use (a Telegram or email channel is configured, an objective exists, a capture token or a paired
-browser exists, `daemon.allowed_hosts` is set, an eval automation is scheduled, the executor is
+browser exists, the daemon already accepts proxied hosts (see [remote access](security-model.md#remote-access)), an eval automation is scheduled, the executor is
 OpenHands, an `outcomes` block is present), it counts as enabled without the flag, so an upgrade
 never hides a user's data. `idea help` and Settings then print one line suggesting the flag, for
 example `note: channels in use here, so shown; set experimental.channels: true …`.
