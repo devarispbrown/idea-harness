@@ -70,26 +70,48 @@ func TestInitConfigCreatesCommittableConfig(t *testing.T) {
 	}
 }
 
-// TestInitConfigEnablesAutopilot pins milestone 10 §2 (R4/R8): a new project's
-// harness.yaml has autopilot on with every cap spelled out and a $20 measured
-// spend cap, and the file loads under the same validation as any other.
+// TestInitConfigEnablesAutopilot pins milestone 10 section 2 (R4/R8): a new
+// project's harness.yaml has autopilot on with every cap spelled out and a $20
+// measured spend cap, and the file loads under the same validation as any
+// other. Autopilot needs a git worktree, so outside a git repository the block
+// is left out (enabled there would refuse every execute) and only the spend
+// cap is written.
 func TestInitConfigEnablesAutopilot(t *testing.T) {
-	root := t.TempDir()
-	if err := InitConfig(root); err != nil {
-		t.Fatal(err)
+	load := func(t *testing.T, root string) config.HarnessConfig {
+		t.Helper()
+		if err := InitConfig(root); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.Load(filepath.Join(root, ".idea-harness"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Harness
 	}
-	cfg, err := config.Load(filepath.Join(root, ".idea-harness"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a := cfg.Harness.Autopilot
-	if !a.Enabled || a.PRDGate || a.PlanGate || a.ReleaseGate || !a.AutoMergeEnabled() {
-		t.Fatalf("autopilot = %+v, want enabled with every gate off and auto_merge on", a)
-	}
-	if a.MaxRoundsPerTask != 3 || a.MaxReleaseMinutes != 60 || a.MaxParallelTasks != 1 {
-		t.Fatalf("caps = %+v, want the documented defaults written out", a)
-	}
-	if cfg.Harness.Budget.DefaultInitiativeUSD != 20 {
-		t.Fatalf("budget.default_initiative_usd = %v, want 20", cfg.Harness.Budget.DefaultInitiativeUSD)
-	}
+	t.Run("git repository", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.Mkdir(filepath.Join(root, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h := load(t, root)
+		a := h.Autopilot
+		if !a.Enabled || a.PRDGate || a.PlanGate || a.ReleaseGate || !a.AutoMergeEnabled() {
+			t.Fatalf("autopilot = %+v, want enabled with every gate off and auto_merge on", a)
+		}
+		if a.MaxRoundsPerTask != 3 || a.MaxReleaseMinutes != 60 || a.MaxParallelTasks != 1 {
+			t.Fatalf("caps = %+v, want the documented defaults written out", a)
+		}
+		if h.Budget.DefaultInitiativeUSD != 20 {
+			t.Fatalf("budget.default_initiative_usd = %v, want 20", h.Budget.DefaultInitiativeUSD)
+		}
+	})
+	t.Run("not a git repository", func(t *testing.T) {
+		h := load(t, t.TempDir())
+		if h.Autopilot.Enabled {
+			t.Fatalf("autopilot must stay off outside a git repository: %+v", h.Autopilot)
+		}
+		if h.Budget.DefaultInitiativeUSD != 20 {
+			t.Fatalf("budget.default_initiative_usd = %v, want 20", h.Budget.DefaultInitiativeUSD)
+		}
+	})
 }
