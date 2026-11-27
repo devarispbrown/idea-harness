@@ -47,7 +47,7 @@ func TestAutopilotWorktreeMissing(t *testing.T) {
 		gitOutTest(t, workspace, "worktree", "remove", "--force", wt)
 
 		err := eng.ApplyChangeSet(ctx, iniID, cs.ID)
-		if !errors.Is(err, ErrReleaseWorktreeMissing) || !strings.Contains(err.Error(), "release worktree missing") {
+		if !errors.Is(err, ErrReleaseWorktreeMissing) || !strings.Contains(err.Error(), "release worktree missing") || !strings.Contains(err.Error(), "run `idea run` again") {
 			t.Fatalf("ApplyChangeSet error = %v, want release worktree missing", err)
 		}
 		if _, statErr := os.Stat(filepath.Join(workspace, "hello.txt")); statErr == nil {

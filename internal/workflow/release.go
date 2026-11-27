@@ -91,7 +91,7 @@ func (e *Engine) releaseRoot(initiativeID string) (string, error) {
 		if merged {
 			return e.workspaceRoot, nil
 		}
-		return "", fmt.Errorf("%w: %s for %s is gone; run `idea execute` again to recreate it from the branch", ErrReleaseWorktreeMissing, git.ReleaseWorktreeDir+"/"+strings.TrimPrefix(ini.GitBranch, "idea/"), ini.GitBranch)
+		return "", fmt.Errorf("%w: %s for %s is gone; run `idea run` again to recreate it from the branch", ErrReleaseWorktreeMissing, git.ReleaseWorktreeDir+"/"+strings.TrimPrefix(ini.GitBranch, "idea/"), ini.GitBranch)
 	}
 	if e.cfg.Autopilot.Enabled {
 		return "", fmt.Errorf("%w: autopilot is on and this initiative has none, so nothing is written into your checkout; set autopilot.enabled to false in harness.yaml to finish it there", ErrReleaseWorktreeMissing)
