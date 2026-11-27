@@ -194,10 +194,8 @@ func TestAutopilotWorktree(t *testing.T) {
 			t.Fatalf("%d worktrees, want the main one and one release worktree", n)
 		}
 
-		// After a restart the worktree is found again from the recorded branch.
-		eng.release.mu.Lock()
-		eng.release.roots = nil
-		eng.release.mu.Unlock()
+		// Nothing is cached: the worktree is found from the recorded branch, as
+		// it is after a restart.
 		if got := eng.rootFor(iniID); got != wtDir {
 			t.Fatalf("rootFor after a restart = %q, want %q", got, wtDir)
 		}

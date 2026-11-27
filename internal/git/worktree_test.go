@@ -47,7 +47,7 @@ func TestAutopilotWorktreeAddAndClean(t *testing.T) {
 	writeFile(t, repo, "shared.txt", "base\nuncommitted\n")
 	writeFile(t, repo, "scratch.txt", "x")
 
-	wt, err := AddReleaseWorktree(t.Context(), repo, "CSV export for invoices")
+	wt, err := AddReleaseWorktree(t.Context(), repo, "CSV export for invoices", WorktreeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestAutopilotWorktreeAddAndClean(t *testing.T) {
 		t.Fatalf("ReleaseStartBranch = %q", got)
 	}
 	// A second release with the same title gets its own branch and directory.
-	wt2, err := AddReleaseWorktree(t.Context(), repo, "CSV export for invoices")
+	wt2, err := AddReleaseWorktree(t.Context(), repo, "CSV export for invoices", WorktreeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAutopilotWorktreeAddAndClean(t *testing.T) {
 
 func TestAutopilotAutoMergeSucceeds(t *testing.T) {
 	repo := releaseRepo(t)
-	wt, err := AddReleaseWorktree(t.Context(), repo, "feature")
+	wt, err := AddReleaseWorktree(t.Context(), repo, "feature", WorktreeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func TestAutopilotAutoMergeSucceeds(t *testing.T) {
 func TestAutopilotAutoMergeSkips(t *testing.T) {
 	t.Run("conflict", func(t *testing.T) {
 		repo := releaseRepo(t)
-		wt, err := AddReleaseWorktree(t.Context(), repo, "feature")
+		wt, err := AddReleaseWorktree(t.Context(), repo, "feature", WorktreeOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +157,7 @@ func TestAutopilotAutoMergeSkips(t *testing.T) {
 	})
 	t.Run("uncommitted change git refuses over", func(t *testing.T) {
 		repo := releaseRepo(t)
-		wt, err := AddReleaseWorktree(t.Context(), repo, "feature")
+		wt, err := AddReleaseWorktree(t.Context(), repo, "feature", WorktreeOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -182,7 +182,7 @@ func TestAutopilotAutoMergeSkips(t *testing.T) {
 	})
 	t.Run("staged change", func(t *testing.T) {
 		repo := releaseRepo(t)
-		wt, err := AddReleaseWorktree(t.Context(), repo, "feature")
+		wt, err := AddReleaseWorktree(t.Context(), repo, "feature", WorktreeOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -196,7 +196,7 @@ func TestAutopilotAutoMergeSkips(t *testing.T) {
 	})
 	t.Run("checkout moved off the starting branch", func(t *testing.T) {
 		repo := releaseRepo(t)
-		wt, err := AddReleaseWorktree(t.Context(), repo, "feature")
+		wt, err := AddReleaseWorktree(t.Context(), repo, "feature", WorktreeOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +216,7 @@ func TestAutopilotAutoMergeSkips(t *testing.T) {
 	})
 	t.Run("worktree with uncommitted files is not removed", func(t *testing.T) {
 		repo := releaseRepo(t)
-		wt, err := AddReleaseWorktree(t.Context(), repo, "feature")
+		wt, err := AddReleaseWorktree(t.Context(), repo, "feature", WorktreeOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

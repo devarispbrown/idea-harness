@@ -70,7 +70,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   branch. When the initiative reaches `complete`, `auto_merge` (default on) merges
   `idea/<slug>` into the branch checked out at start with `--no-ff`, removes the worktree and keeps
   the branch; it skips and records why on a conflict, on uncommitted changes git will not merge
-  over, with a parked task, or with `release_gate` on, and never forces, stashes or resets. A cap
+  over, with a parked task, with uncommitted work in the worktree, or with `release_gate` on, and
+  never forces, stashes or resets. Harness commits are unsigned. Apply, revert and restore refuse
+  ("release worktree missing") if the worktree was removed, instead of writing into your checkout. A cap
   of `0` uses its default and a negative cap fails validation. `idea init` now writes autopilot on,
   with the default caps, for a project that is a git repository with a commit, and
   `budget.default_initiative_usd: 20` for every new project. See `docs/configuration.md`.

@@ -33,6 +33,9 @@ var BinPath = "git"
 //   - Repository hooks are disabled (core.hooksPath points at an empty temp
 //     dir), so `git commit` cannot execute arbitrary hook code under the
 //     daemon's environment.
+//   - Commits are never signed (commit.gpgsign and tag.gpgsign are forced
+//     off): a signing prompt or a missing gpg program must not stop an
+//     unattended run. The harness's commits are unsigned.
 //   - The git process runs with a sanitized environment (PATH/HOME/LANG plus
 //     GIT_TERMINAL_PROMPT=0), so inherited GIT_* variables and provider API
 //     keys are dropped.
@@ -90,7 +93,7 @@ func Commit(ctx context.Context, workTree string, paths []string, message string
 	// would also sweep in anything the USER had pre-staged before the daemon
 	// ever ran (a merge conflict resolution in progress, a partially staged
 	// unrelated change, ...) into the agent's own commit.
-	commitArgs := append([]string{"-c", "core.hooksPath=" + hooksDir, "commit", "--only", "-m", message, "--"}, paths...)
+	commitArgs := append([]string{"-c", "core.hooksPath=" + hooksDir, "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "commit", "--only", "-m", message, "--"}, paths...)
 	if out, err := runGit(ctx, workTree, env, commitArgs...); err != nil {
 		return "", fmt.Errorf("git: commit: %w: %s", err, strings.TrimSpace(out))
 	}

@@ -472,7 +472,7 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 		return err
 	}
 	readWorkspace := func(rel string) string {
-		b, err := os.ReadFile(filepath.Join(e.workspaceRoot, filepath.FromSlash(rel)))
+		b, err := os.ReadFile(filepath.Join(e.rootFor(cs.InitiativeID), filepath.FromSlash(rel)))
 		if err != nil {
 			return ""
 		}

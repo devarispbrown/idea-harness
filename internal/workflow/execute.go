@@ -2126,7 +2126,9 @@ func (e *Engine) RestoreWorkspace(ctx context.Context, changeSetID, manifestDige
 	}
 	root := e.workspaceRoot
 	if cs, err := e.db.GetChangeSet(ctx, changeSetID); err == nil {
-		root = e.rootFor(cs.InitiativeID)
+		if root, err = e.releaseRoot(cs.InitiativeID); err != nil {
+			return fmt.Errorf("workflow: refusing to restore %s: %w", cs.HumanID, err)
+		}
 		if patch, err := e.loadPatch(cs); err == nil {
 			if stale := fsdiff.StalePost(root, patch.Files); len(stale) > 0 {
 				return fmt.Errorf("workflow: refusing to restore %s: the workspace changed since the interrupted apply: %s",
@@ -2752,7 +2754,10 @@ func (e *Engine) ApplyChangeSet(ctx context.Context, initiativeID, changeSetID s
 	if fromStatus != domain.ChangeSetApproved && fromStatus != domain.ChangeSetReverted {
 		return fmt.Errorf("workflow: change set %q is not approved (status=%s)", cs.HumanID, cs.Status)
 	}
-	workspaceRoot := e.rootFor(initiativeID)
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return fmt.Errorf("workflow: cannot apply %s: %w", cs.HumanID, rootErr)
+	}
 	if workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
@@ -3029,9 +3034,9 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// refusal or warning returns err == nil below, so the defer never fires
 	// for those -- staying on the initiative's branch there is the
 	// intended, working outcome, not a failure to recover from.
-	root, inRelease, rootWarning := e.commitRoot(cs.InitiativeID)
-	if rootWarning != "" {
-		return "", rootWarning, nil
+	root, inRelease, rootErr := e.commitRoot(cs.InitiativeID)
+	if rootErr != nil {
+		return "", "", rootErr
 	}
 	originalBranch := git.CurrentBranch(ctx, root)
 	var switchedBranch bool
@@ -3179,7 +3184,10 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 	if cs.Status != domain.ChangeSetApplied {
 		return fmt.Errorf("workflow: cannot revert change set in status %q", cs.Status)
 	}
-	workspaceRoot := e.rootFor(initiativeID)
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return fmt.Errorf("workflow: cannot revert %s: %w", cs.HumanID, rootErr)
+	}
 	if workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
@@ -3239,6 +3247,7 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 	if err := e.db.MarkChangeSetReverted(ctx, changeSetID, store.ActorOrchestrator); err != nil {
 		return err
 	}
+	e.commitRevert(ctx, cs, patch, workspaceRoot)
 	// Review M2: rolling back the implementation must also roll back the
 	// verification verdict — the requirement returns to approved and the
 	// initiative leaves complete.
@@ -3433,7 +3442,10 @@ func (e *Engine) RevertBlockedReason(ctx context.Context, initiativeID, changeSe
 	if cs.Status != domain.ChangeSetApplied {
 		return "", nil
 	}
-	workspaceRoot := e.rootFor(initiativeID)
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return rootErr.Error(), nil
+	}
 	if workspaceRoot == "" {
 		return "", nil
 	}

@@ -1104,6 +1104,15 @@ apply, revert, commits and the product graph. Autopilot never commits in your ow
   not in the branch, because the worktree starts from `HEAD`, not from your working tree.
 - Dependencies that git ignores (`node_modules`, a virtualenv) are not in a fresh worktree. Install
   them with the existing `verify.setup.prepare` step.
+- If the worktree is removed behind the harness's back, apply, revert and restore refuse with
+  "release worktree missing" rather than write into your checkout; `idea execute` recreates it from
+  the initiative's branch. Enabling autopilot on an initiative that already has an `idea/<slug>`
+  branch (from `git.branch_per_initiative`) continues that branch in the worktree, or, when it is
+  checked out in your checkout, starts `idea/<slug>-2` from its tip.
+- Harness commits and merges are **unsigned**: `commit.gpgsign` and `tag.gpgsign` are forced off for
+  them, so a signing prompt or a missing gpg program cannot stop a run. Your own commits are
+  unaffected.
+- A revert made in the worktree is committed too, as `Revert <TASK-n>: <title> [REQ-a] (CHG-n)`.
 - Each applied change set is one commit, with repository hooks disabled, whose subject is
   `<TASK-n>: <title> [REQ-a, REQ-b] (CHG-n)`. The same subject is used when
   `git.branch_per_initiative` is on and autopilot is off.
@@ -1115,7 +1124,8 @@ is parked, the harness merges `idea/<slug>` into the branch that was checked out
 was created, with `--no-ff` and repository hooks disabled. It then removes the worktree and keeps
 the `idea/<slug>` branch.
 
-The merge is skipped, the commits stay on `idea/<slug>`, and the reason is recorded, when the merge
+The merge is skipped, the commits stay on `idea/<slug>`, and the reason is recorded, when the
+worktree has uncommitted tracked changes or an applied change set has no commit, when the merge
 would conflict, when git refuses because of uncommitted changes in your checkout, when a task is
 parked, or when `release_gate` is on. It never forces, stashes or resets anything in your
 checkout. Resolve the cause and retry the merge; the retry entry point is

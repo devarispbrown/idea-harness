@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ReleaseWorktreeDir is where autopilot's release worktrees live, relative to
@@ -19,6 +20,18 @@ const ReleaseWorktreeDir = ".idea/worktrees"
 // the end still knows where to land after a daemon restart. Git deletes the
 // whole branch.<name> section when the branch is deleted, so it cannot leak.
 const startBranchKey = "idea-start-branch"
+
+// releaseKey marks a branch as an autopilot release branch, and mergedKey that
+// it has been merged into its start branch (its worktree is then gone on
+// purpose).
+const (
+	releaseKey = "idea-release"
+	mergedKey  = "idea-merged"
+)
+
+// mergeTimeout bounds a merge, and the abort after it, that runs detached from
+// the caller's cancellation.
+const mergeTimeout = 2 * time.Minute
 
 // ReleaseWorktree describes a release worktree created by AddReleaseWorktree.
 type ReleaseWorktree struct {
@@ -59,42 +72,93 @@ func DirtyPaths(ctx context.Context, root string) ([]string, error) {
 	return out, nil
 }
 
-// AddReleaseWorktree creates a new worktree for one initiative's release at
-// <repo>/.idea/worktrees/<slug>, on a new branch idea/<slug> started from the
-// repository's HEAD (not from the working tree: uncommitted changes are not
-// in it). The slug comes from titleSeed; when the branch or the directory is
-// already taken it gets a -2, -3, ... suffix. The directory is added to
-// .git/info/exclude (a local file, never a tracked one) so the user's own
-// `git status` stays clean.
+// WorktreeOptions steers AddReleaseWorktree.
+type WorktreeOptions struct {
+	// FromBranch, when it names an existing local branch (an initiative that
+	// already has an idea/<slug> branch, for instance from
+	// git.branch_per_initiative), makes the worktree continue that branch
+	// instead of starting a new one from HEAD: on that branch itself when it is
+	// free, otherwise (it is checked out somewhere, typically in the user's own
+	// checkout) on a new branch started from its tip.
+	FromBranch string
+	// Claimed reports whether some initiative already owns a release branch.
+	// An existing worktree on an unclaimed idea/<slug> branch (left by a
+	// crash between creating it and recording it) is adopted, not duplicated.
+	Claimed func(branch string) bool
+}
+
+// AddReleaseWorktree creates a worktree for one initiative's release at
+// <repo>/.idea/worktrees/<slug>, on branch idea/<slug>. By default the branch
+// is new and started from the repository's HEAD (not from the working tree:
+// uncommitted changes are not in it); see WorktreeOptions for continuing an
+// existing branch and for adopting a worktree a crash left behind. The slug
+// comes from titleSeed; when the branch or the directory is already taken it
+// gets a -2, -3, ... suffix. The directory is added to .git/info/exclude (a
+// local file, never a tracked one) so the user's own `git status` stays clean.
 //
-// Repository hooks are disabled: `git worktree add` runs post-checkout.
-func AddReleaseWorktree(ctx context.Context, repo, titleSeed string) (ReleaseWorktree, error) {
+// Repository hooks are disabled (`git worktree add` runs post-checkout) and
+// signing is off.
+func AddReleaseWorktree(ctx context.Context, repo, titleSeed string, opts WorktreeOptions) (ReleaseWorktree, error) {
 	if !isRepo(repo) {
 		return ReleaseWorktree{}, fmt.Errorf("git: %s is not a git repository", repo)
 	}
 	env := sanitizedEnv()
 	start := CurrentBranch(ctx, repo)
-	slug := Slugify(titleSeed, 40)
+	hasBranch := func(b string) (bool, error) {
+		out, err := runGit(ctx, repo, env, "rev-parse", "--verify", "--quiet", "refs/heads/"+b)
+		if err == nil {
+			return true, nil
+		}
+		if !isExitCode(err, 1) {
+			return false, fmt.Errorf("git: rev-parse --verify refs/heads/%s: %w: %s", b, err, strings.TrimSpace(out))
+		}
+		return false, nil
+	}
+	finish := func(dir, branch string) (ReleaseWorktree, error) {
+		for _, kv := range [][2]string{{releaseKey, "true"}, {startBranchKey, start}} {
+			if kv[1] == "" {
+				continue
+			}
+			if out, err := runGit(ctx, repo, env, "config", "--local", "branch."+branch+"."+kv[0], kv[1]); err != nil {
+				return ReleaseWorktree{}, fmt.Errorf("git: record %s: %w: %s", kv[0], err, strings.TrimSpace(out))
+			}
+		}
+		_, _ = runGit(ctx, repo, env, "config", "--local", "--unset", "branch."+branch+"."+mergedKey)
+		if st := ReleaseStartBranch(ctx, repo, branch); st != "" {
+			start = st
+		}
+		return ReleaseWorktree{Dir: dir, Branch: branch, StartBranch: start}, nil
+	}
+
+	base := Slugify(titleSeed, 40)
+	if slug, ok := strings.CutPrefix(opts.FromBranch, "idea/"); ok && slug != "" && !strings.ContainsAny(slug, `/\`) {
+		base = slug
+	}
 	var name, branch, dir string
 	for i := 1; ; i++ {
 		if i > 1000 {
-			return ReleaseWorktree{}, fmt.Errorf("git: could not find a free worktree name based on %q", slug)
+			return ReleaseWorktree{}, fmt.Errorf("git: could not find a free worktree name based on %q", base)
 		}
-		name = slug
+		name = base
 		if i > 1 {
-			name = fmt.Sprintf("%s-%d", slug, i)
+			name = fmt.Sprintf("%s-%d", base, i)
 		}
 		branch = "idea/" + name
 		dir = filepath.Join(repo, filepath.FromSlash(ReleaseWorktreeDir), name)
-		if _, err := os.Lstat(dir); err == nil {
+		exists, err := hasBranch(branch)
+		if err != nil {
+			return ReleaseWorktree{}, err
+		}
+		if _, statErr := os.Lstat(filepath.Join(dir, ".git")); statErr == nil && exists &&
+			opts.Claimed != nil && !opts.Claimed(branch) && opts.FromBranch == "" {
+			// A worktree on an unclaimed idea/<slug>: adopt it.
+			return finish(dir, branch)
+		}
+		if _, statErr := os.Lstat(dir); statErr == nil {
 			continue
 		}
-		out, err := runGit(ctx, repo, env, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
-		if err == nil {
+		if exists && opts.FromBranch != branch {
 			continue
-		}
-		if !isExitCode(err, 1) {
-			return ReleaseWorktree{}, fmt.Errorf("git: rev-parse --verify refs/heads/%s: %w: %s", branch, err, strings.TrimSpace(out))
 		}
 		break
 	}
@@ -109,15 +173,73 @@ func AddReleaseWorktree(ctx context.Context, repo, titleSeed string) (ReleaseWor
 		return ReleaseWorktree{}, fmt.Errorf("git: create hooks dir: %w", err)
 	}
 	defer os.RemoveAll(hooks)
-	if out, err := runGit(ctx, repo, env, "-c", "core.hooksPath="+hooks, "worktree", "add", "-q", "-b", branch, dir, "HEAD"); err != nil {
+	add := []string{"-c", "core.hooksPath=" + hooks, "-c", "commit.gpgsign=false", "worktree", "add", "-q"}
+	switch {
+	case opts.FromBranch != "" && branch == opts.FromBranch:
+		// Continue the existing branch itself, unless it is checked out.
+		if checkedOut(ctx, repo, branch) {
+			// Fall through to a new branch from its tip, below.
+			name2 := ""
+			for i := 2; i <= 1000 && name2 == ""; i++ {
+				cand := fmt.Sprintf("%s-%d", strings.TrimPrefix(branch, "idea/"), i)
+				if ok, err := hasBranch("idea/" + cand); err != nil {
+					return ReleaseWorktree{}, err
+				} else if _, statErr := os.Lstat(filepath.Join(repo, filepath.FromSlash(ReleaseWorktreeDir), cand)); !ok && statErr != nil {
+					name2 = cand
+				}
+			}
+			if name2 == "" {
+				return ReleaseWorktree{}, fmt.Errorf("git: could not find a free branch name based on %q", branch)
+			}
+			dir = filepath.Join(repo, filepath.FromSlash(ReleaseWorktreeDir), name2)
+			add = append(add, "-b", "idea/"+name2, dir, opts.FromBranch)
+			branch = "idea/" + name2
+		} else {
+			add = append(add, dir, branch)
+		}
+	case opts.FromBranch != "":
+		add = append(add, "-b", branch, dir, opts.FromBranch)
+	default:
+		add = append(add, "-b", branch, dir, "HEAD")
+	}
+	if out, err := runGit(ctx, repo, env, add...); err != nil {
 		return ReleaseWorktree{}, fmt.Errorf("git: worktree add: %w: %s", err, strings.TrimSpace(out))
 	}
-	if start != "" {
-		if out, err := runGit(ctx, repo, env, "config", "--local", "branch."+branch+"."+startBranchKey, start); err != nil {
-			return ReleaseWorktree{}, fmt.Errorf("git: record start branch: %w: %s", err, strings.TrimSpace(out))
+	return finish(dir, branch)
+}
+
+// checkedOut reports whether branch is checked out in any worktree of repo.
+func checkedOut(ctx context.Context, repo, branch string) bool {
+	out, err := runGit(ctx, repo, sanitizedEnv(), "worktree", "list", "--porcelain")
+	if err != nil {
+		return true // cannot tell: do not reuse the branch name
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == "branch refs/heads/"+branch {
+			return true
 		}
 	}
-	return ReleaseWorktree{Dir: dir, Branch: branch, StartBranch: start}, nil
+	return false
+}
+
+// ReleaseBranchStatus reports whether branch is an autopilot release branch
+// (one AddReleaseWorktree created or continued) and whether it has been
+// merged into its start branch, which removes its worktree on purpose.
+func ReleaseBranchStatus(ctx context.Context, repo, branch string) (release, merged bool) {
+	get := func(key string) bool {
+		out, err := runGit(ctx, repo, sanitizedEnv(), "config", "--local", "--get", "branch."+branch+"."+key)
+		return err == nil && strings.TrimSpace(out) == "true"
+	}
+	return get(releaseKey), get(mergedKey)
+}
+
+// MarkReleaseMerged records that branch has been merged and its worktree
+// removed, so a missing worktree is expected rather than an error.
+func MarkReleaseMerged(ctx context.Context, repo, branch string) error {
+	if out, err := runGit(ctx, repo, sanitizedEnv(), "config", "--local", "branch."+branch+"."+mergedKey, "true"); err != nil {
+		return fmt.Errorf("git: record merged: %w: %s", err, strings.TrimSpace(out))
+	}
+	return nil
 }
 
 // ReleaseStartBranch returns the branch recorded for a release branch when its
@@ -229,15 +351,25 @@ func MergeRelease(ctx context.Context, root, branch, into, message string) (Merg
 	}
 	defer os.RemoveAll(hooks)
 
-	out, mergeErr := runGit(ctx, root, env, "-c", "core.hooksPath="+hooks, "merge", "--no-ff", "--no-edit", "-m", message, branch)
+	// From here the checkout is changing: the merge, the look for MERGE_HEAD and
+	// any abort run to completion even if the caller's context is cancelled, so
+	// a cancelled request can never leave the user's checkout mid-merge.
+	mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mergeTimeout)
+	defer cancel()
+	out, mergeErr := runGit(mctx, root, env, "-c", "core.hooksPath="+hooks, "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false",
+		"merge", "--no-ff", "--no-edit", "-m", message, branch)
 	if mergeErr != nil {
-		// MERGE_HEAD exists only when git started the merge and stopped on
-		// conflicts; anything else that failed changed nothing.
-		if _, headErr := runGit(ctx, root, env, "rev-parse", "-q", "--verify", "MERGE_HEAD"); headErr == nil {
-			if abortOut, abortErr := runGit(ctx, root, env, "merge", "--abort"); abortErr != nil {
-				return MergeResult{}, fmt.Errorf("git: merge conflicted and `git merge --abort` failed: %w: %s", abortErr, strings.TrimSpace(abortOut))
+		// MERGE_HEAD exists when git started the merge and stopped: on
+		// conflicts, or on something else (the commit step failing).
+		if _, headErr := runGit(mctx, root, env, "rev-parse", "-q", "--verify", "MERGE_HEAD"); headErr == nil {
+			unmerged, _ := runGit(mctx, root, env, "diff", "--name-only", "--diff-filter=U")
+			if abortOut, abortErr := runGit(mctx, root, env, "merge", "--abort"); abortErr != nil {
+				return MergeResult{}, fmt.Errorf("git: merge stopped and `git merge --abort` failed: %w: %s", abortErr, strings.TrimSpace(abortOut))
 			}
-			return MergeResult{Skipped: fmt.Sprintf("merging %s into %s would conflict", branch, into)}, nil
+			if strings.TrimSpace(unmerged) != "" {
+				return MergeResult{Skipped: fmt.Sprintf("merging %s into %s would conflict", branch, into)}, nil
+			}
+			return MergeResult{}, fmt.Errorf("git: merge %s stopped without a conflict (aborted, checkout restored): %w: %s", branch, mergeErr, strings.TrimSpace(out))
 		}
 		lower := strings.ToLower(out)
 		if strings.Contains(lower, "would be overwritten") || strings.Contains(lower, "commit your changes or stash") || strings.Contains(lower, "uncommitted") {
@@ -263,6 +395,36 @@ func RemoveWorktree(ctx context.Context, root, dir string) error {
 		return fmt.Errorf("git: worktree remove: %w: %s", err, strings.TrimSpace(out))
 	}
 	return nil
+}
+
+// BranchExists reports whether a local branch of that name exists.
+func BranchExists(ctx context.Context, root, branch string) bool {
+	_, err := runGit(ctx, root, sanitizedEnv(), "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	return err == nil
+}
+
+// TrackedChanges lists the tracked files in root that differ from HEAD,
+// staged or not. Untracked files are not listed.
+func TrackedChanges(ctx context.Context, root string) ([]string, error) {
+	out, err := runGit(ctx, root, sanitizedEnv(), "status", "--porcelain=v1", "-z", "--untracked-files=no")
+	if err != nil {
+		return nil, fmt.Errorf("git: status: %w: %s", err, strings.TrimSpace(out))
+	}
+	var paths []string
+	fields := strings.Split(strings.TrimRight(out, "\x00"), "\x00")
+	for i := 0; i < len(fields); i++ {
+		f := fields[i]
+		if len(f) < 4 {
+			continue
+		}
+		if f[0] == 'R' || f[0] == 'C' {
+			i++
+		}
+		if p := f[3:]; !isHarnessControlPlanePath(p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
 }
 
 // IsAncestor reports whether ancestor is reachable from descendant in root's

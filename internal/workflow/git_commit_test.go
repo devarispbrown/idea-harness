@@ -299,8 +299,7 @@ func TestApplyGitCommitBranchPerInitiativeCreatesAndReuses(t *testing.T) {
 // TestApplyGitCommitBranchPerInitiativeRestoresOriginalBranchOnCommitFailure
 // pins review MEDIUM #4's other half: `checkout -b idea/<slug>` succeeds
 // (EnsureInitiativeBranch completes the switch), but the change set's own
-// commit then genuinely fails -- forced here by configuring commit signing
-// with a nonexistent gpg program, so `git commit` fails for a reason that has
+// commit then genuinely fails -- forced here by an empty committer identity, so `git commit` fails for a reason that has
 // nothing to do with the checkout that already succeeded. Before the fix,
 // ApplyChangeSet restored the workspace's file content and marked the change
 // set conflicted, but left the repository checked out on the initiative's
@@ -308,10 +307,11 @@ func TestApplyGitCommitBranchPerInitiativeCreatesAndReuses(t *testing.T) {
 func TestApplyGitCommitBranchPerInitiativeRestoresOriginalBranchOnCommitFailure(t *testing.T) {
 	eng, db, iniID, workspace := realGitCommitFixture(t, "main", config.GitConfig{BranchPerInitiative: true})
 	// Force the eventual `git commit` to fail without touching `checkout`:
-	// commit.gpgsign tries to invoke gpg.program only at the commit step.
+	// An empty committer identity fails only at the commit step. (Signing can
+	// no longer force the failure: harness commits are always unsigned.)
 	for _, args := range [][]string{
-		{"config", "commit.gpgsign", "true"},
-		{"config", "gpg.program", filepath.Join(t.TempDir(), "no-such-gpg-binary")},
+		{"config", "user.name", ""},
+		{"config", "user.email", ""},
 	} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = workspace
