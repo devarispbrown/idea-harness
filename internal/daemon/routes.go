@@ -148,6 +148,8 @@ func (s *Server) routes() {
 	m.HandleFunc("PUT /api/v1/projects/{projectId}/executors", s.handleUpdateExecutors)
 	m.HandleFunc("POST /api/v1/projects/{projectId}/executors/smoke", s.handleExecutorSmoke)
 	m.HandleFunc("GET /api/v1/projects/{projectId}/executors/config", s.handleExecutorConfig)
+	// Which deferred features the UI lists (experimental.go).
+	m.HandleFunc("GET /api/v1/projects/{projectId}/experimental", s.handleExperimental)
 	m.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/agent-output", s.handleAgentOutput)
 	m.HandleFunc("DELETE /api/v1/projects/{projectId}/initiatives/{id}/partial-work", s.handleDiscardPartialWork)
 

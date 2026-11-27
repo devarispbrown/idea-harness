@@ -256,6 +256,19 @@ var harnessSchema = `{
       },
       "additionalProperties": false
     },
+    "experimental": {
+      "type": "object",
+      "properties": {
+        "outcomes":    { "type": "boolean" },
+        "channels":    { "type": "boolean" },
+        "capture":     { "type": "boolean" },
+        "remote":      { "type": "boolean" },
+        "pairing":     { "type": "boolean" },
+        "automations": { "type": "boolean" },
+        "openhands":   { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "automations": {
       "type": "object",
       "properties": {

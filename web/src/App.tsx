@@ -22,6 +22,8 @@ import ChangedPage from "./ChangedPage";
 import InboxPage from "./InboxPage";
 import ReleasePage from "./ReleasePage";
 import { useAutopilotData } from "./useAutopilotData";
+import { useExperimental } from "./useExperimental";
+import { experimentalSuggestion } from "./experimental";
 import AutomationsPage from "./AutomationsPage";
 import RemoteRunsPage from "./RemoteRunsPage";
 import BudgetMeter from "./BudgetMeter";
@@ -342,6 +344,14 @@ export default function App() {
   useEffect(() => {
     setActiveProject(projectId);
   }, [projectId]);
+  // Which deferred features the sidebar, palette and Settings list. The pages
+  // and their API work either way; this only decides what is offered. Settings
+  // refetches on visit so an edit to harness.yaml shows without a reload.
+  const { enabled: experimental, view: experimentalView } = useExperimental(
+    projectId,
+    route.name === "settings",
+  );
+
   useEffect(() => {
     if (!projectId) return;
     loadInitiatives(projectId);
@@ -727,6 +737,7 @@ export default function App() {
           needsYou={needsYou}
           autopilot={autopilot}
           capUsd={capUsd}
+          experimental={experimental}
           switcher={
             <ProjectSwitcher
               projects={projects}
@@ -792,7 +803,11 @@ export default function App() {
             />
           )}
 
-        {route.name === "settings" && <Settings projectId={projectId} />}
+        {route.name === "settings" && <Settings
+            projectId={projectId}
+            experimental={experimental}
+            experimentalNote={experimentalSuggestion(experimentalView)}
+          />}
 
         {unknownProject && (
           <NotFound
@@ -933,7 +948,7 @@ export default function App() {
         {route.name === "quality" && currentInitiative && <QualityPage projectId={projectId} initiativeId={route.id} />}
         </main>
 
-        <CommandPalette initiativeId={currentInitiativeId} onNavigate={navigate} />
+        <CommandPalette initiativeId={currentInitiativeId} onNavigate={navigate} experimental={experimental} />
         <ShortcutsDialog />
       </div>
     </div>

@@ -182,7 +182,7 @@ func cmdChanges(a cmdArgs, stdout, stderr io.Writer) error {
 		return dumpJSON(stdout, changes)
 	}
 	if len(changes) == 0 {
-		fmt.Fprintln(stdout, muted("No change sets yet — run `idea execute`."))
+		fmt.Fprintln(stdout, muted("No change sets yet — run `idea run`."))
 		return nil
 	}
 	fmt.Fprintln(stdout, heading("Change Sets"))
@@ -383,7 +383,7 @@ func cmdReview(a cmdArgs, stdout, stderr io.Writer) error {
 		line += " " + muted("(findings accepted)")
 	}
 	if _, noted := body["note"]; noted {
-		line += " " + muted("(note recorded; the task's next run carries it: idea execute)")
+		line += " " + muted("(note recorded; the task's next run carries it: idea run)")
 	}
 	fmt.Fprintln(stdout, line)
 	return nil
@@ -660,7 +660,7 @@ func cmdExecutorSetup(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintln(stdout, ok("✓ smoke passed")+" — the "+kind+" CLI produced a real file change")
 	}
-	fmt.Fprintln(stdout, muted("run ")+bold("idea execute")+muted(" to produce a real change set"))
+	fmt.Fprintln(stdout, muted("run ")+bold("idea run")+muted(" to produce a real change set"))
 	return nil
 }
 
@@ -789,7 +789,7 @@ func cmdOpenHandsSetup(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintln(stdout, ok("✓ smoke passed")+" — the Agent Server's agent produced a real file change")
 	}
-	fmt.Fprintln(stdout, muted("run ")+bold("idea execute")+muted(" to produce a real change set"))
+	fmt.Fprintln(stdout, muted("run ")+bold("idea run")+muted(" to produce a real change set"))
 	return nil
 }
 
@@ -1048,7 +1048,7 @@ func cmdRetry(a cmdArgs, stdout, stderr io.Writer) error {
 		model = view.DefaultModel
 	}
 	if model == "" {
-		return errorf(kindConfigInvalid, "no model configured; set one with `idea model set <provider>/<model>` or pass --model")
+		return errorf(kindConfigInvalid, "no model configured; set one with `idea setup model set <provider>/<model>` or pass --model")
 	}
 
 	// D-a, wave 3 contract: an optional note steering this retry, joining the
@@ -1132,7 +1132,7 @@ func checkAgentProvider(c *client, projectID, model string, stderr io.Writer) (e
 			if impl := view.Models["implementer"]; impl != "" && impl != model {
 				fmt.Fprintln(stderr, warn("⚠ ")+"models.implementer is "+code(impl)+
 					", which the coding agent uses instead of "+code(model)+
-					". To run "+code(model)+", also run "+code("idea model set --role implementer "+model)+".")
+					". To run "+code(model)+", also run "+code("idea setup model set --role implementer "+model)+".")
 			}
 			return ap, nil
 		}

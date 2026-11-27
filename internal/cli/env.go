@@ -78,7 +78,7 @@ func envList(a cmdArgs, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "    %s\n", muted(v.URL))
 		}
 	}
-	fmt.Fprintf(stdout, "\n%s\n", muted("Set one with: idea env set <NAME>"))
+	fmt.Fprintf(stdout, "\n%s\n", muted("Set one with: idea setup env set <NAME>"))
 	return nil
 }
 

@@ -24,7 +24,18 @@ test.beforeAll(async ({ browser }, testInfo) => {
   const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
   page = await context.newPage();
 });
+// The automations test turns experimental.automations on in harness.yaml. The
+// original is kept in a sibling file first, and afterAll puts it back, so a
+// test that throws midway (or a worker that is stopped before its own finally
+// runs) leaves nothing behind. A hard kill is covered too: demo-daemon.sh
+// recreates the whole work dir at the start of every run.
+const backupPath = () => harnessPath() + ".e2e-orig";
 test.afterAll(async () => {
+  try {
+    writeFileSync(harnessPath(), readFileSync(backupPath(), "utf8"));
+  } catch {
+    // no backup: the test never started editing
+  }
   await page.context().close();
 });
 
@@ -90,6 +101,7 @@ test("budget: a cap stops a demo run, and raising it sends the initiative back",
   // Make the demo provider charge for its calls, so a cap can be reached
   // with no real provider. The daemon picks the edit up on the next request.
   const original = readFileSync(harnessPath(), "utf8");
+  writeFileSync(backupPath(), original);
   writeFileSync(harnessPath(), original + "demo:\n  cost_per_call_usd: 0.1\n");
   try {
     await page.goto("/#/settings");
@@ -144,6 +156,28 @@ test("budget: a cap stops a demo run, and raising it sends the initiative back",
 });
 
 test("automations: every job is off until enabled; toggle, run now and history", async () => {
+  // Automations is experimental (M10 S6): absent from the sidebar and the
+  // palette until experimental.automations is set. The page and its API work
+  // regardless, so turning the flag on is all this test needs to reach it.
+  // The flag is read once the project is selected; wait for that read so
+  // "absent" is not just "not loaded yet".
+  const experimentalRead = page.waitForResponse((r) => r.url().includes("/experimental") && r.ok());
+  await page.goto("/");
+  await experimentalRead;
+  // The sidebar's footer is rendered (Glossary is always there) and offers neither page.
+  await expect(page.getByRole("button", { name: "Glossary" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Automations" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remote runs" })).toHaveCount(0);
+  const original = readFileSync(harnessPath(), "utf8");
+  writeFileSync(harnessPath(), original.replace(/\nexperimental:\n(\s+[a-z]+: .*\n)+/, "\n") + "\nexperimental:\n  automations: true\n");
+  try {
+    await automationsJourney();
+  } finally {
+    writeFileSync(harnessPath(), original);
+  }
+});
+
+async function automationsJourney() {
   await page.goto("/");
   await page.getByRole("button", { name: "Automations" }).click();
   await expect(page).toHaveURL(/#\/p\/[0-9a-f]{32}\/automations$/);
@@ -183,4 +217,4 @@ test("automations: every job is off until enabled; toggle, run now and history",
   await expect(row).toContainText("Run now");
   await expect(ev.getByRole("switch")).not.toBeChecked();
   await expectAccessible(page, "automations (after a run)");
-});
+}

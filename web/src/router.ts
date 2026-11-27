@@ -1,6 +1,8 @@
 // Minimal hash-based router (no dependency). Paths mirror the README route
 // table, prefixed with "#": "#/", "#/i/:id/explore", "#/settings", etc.
 
+import type { ExperimentalEnabled, ExperimentalFlag } from "./experimental";
+
 export type PhaseName = "explore" | "define" | "design" | "plan" | "build" | "verify";
 
 export type Route =
@@ -38,6 +40,29 @@ export type Route =
   | { name: "gaps"; id: string }
   | { name: "outcomes"; id: string }
   | { name: "quality"; id: string };
+
+// routeFlag is the experimental flag a page belongs to, or null for a page that
+// is always listed. The page still opens from a link someone already has; the
+// flag only decides whether the sidebar, the palette and Settings offer it.
+export function routeFlag(route: Route): ExperimentalFlag | null {
+  switch (route.name) {
+    case "outcomes":
+      return "outcomes";
+    case "automations":
+      return "automations";
+    case "runs":
+      return "openhands";
+    default:
+      return null;
+  }
+}
+
+// routeListed reports whether the UI offers a route in its navigation for an
+// experimental state.
+export function routeListed(route: Route, enabled: ExperimentalEnabled): boolean {
+  const flag = routeFlag(route);
+  return flag === null || enabled[flag];
+}
 
 export const PHASES: PhaseName[] = ["explore", "define", "design", "plan", "build", "verify"];
 

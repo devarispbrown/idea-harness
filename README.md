@@ -1,8 +1,8 @@
 # idea-harness
 
 A local-first control plane for AI product development. It takes an idea to verified software:
-a reviewed PRD, an execution plan, change sets written by a real coding agent, and verification,
-with you deciding at every point that matters.
+a reviewed PRD, an execution plan, change sets written by a real coding agent, and verification.
+With autopilot on you give it an idea and read the result; every gate is opt-in.
 
 ```text
 idea → reviewed PRD → execution plan → change set → apply → verify → outcome metrics
@@ -25,13 +25,13 @@ demo provider, so you can try everything before paying for a model call.
 
 idea-harness is the **control plane around a coding agent, not another coding agent.** Most tools
 stop at "generate code." idea-harness runs the whole arc — an idea to a *verified* product with
-objectives and outcome metrics — and you hold every decision in between.
+objectives and outcome metrics — and every decision in between is yours to hold, or to hand to autopilot.
 
 | | **idea-harness** | Coding agents<br>(Claude Code, Cursor, Copilot, Aider) | Autonomous SWEs<br>(Devin, OpenHands) | Text-to-app<br>(v0, Lovable, Bolt) |
 |---|---|---|---|---|
 | **Scope** | idea → reviewed PRD → plan → change sets → verification → metrics | edit code in a repo | resolve an issue | prompt → first draft |
-| **You decide** | approve or revise the PRD, plan, and every change set, or turn on [autopilot](docs/configuration.md#the-run-no-human-action-by-default) and decide nothing short of a hard stop | accept each edit | approve the PR | accept or regenerate |
-| **Traceability** | Product Graph — every requirement, decision, task, and change set is a node: `idea why`, `idea impact`, `idea gaps` | git history only | the issue + PR | none |
+| **You decide** | nothing short of a hard stop with [autopilot](docs/configuration.md#the-run-no-human-action-by-default) (`idea init` turns it on); or switch it off and approve or revise the PRD, the plan and every change set yourself | accept each edit | approve the PR | accept or regenerate |
+| **Traceability** | Product Graph — every requirement, decision, task, and change set is a node: `idea trace`, `idea gaps` | git history only | the issue + PR | none |
 | **Verification** | per-requirement evidence + a 7-dimension quality scorecard | your tests | your CI | none |
 | **Outcomes** | objectives + metrics, with drift and regressions flagged | — | — | — |
 | **Agent** | drives Hermes, Claude Code, Codex (ACP), OMP, or OpenHands — swap without rewriting | is the agent | is the agent | fixed model |
@@ -74,31 +74,102 @@ Supported platforms, and how to verify a signed release: [`RELEASING.md`](RELEAS
 
 ## Quick start
 
-This runs the whole loop on the demo provider. No key, about two minutes.
+Autopilot needs a git repository with at least one commit, because it builds on its own branch and
+merges it back. Then:
 
 ```bash
-mkdir my-product && cd my-product
-idea init                              # creates .idea-harness/ and starts the daemon
-idea new "Build usage-based billing"   # idea → reviewed PRD
-idea next --until-human                # design → plan → change set, then stops for you
-idea review CHG-1 approve              # approve the change set
-idea apply CHG-1                       # write it to your workspace
-idea verify REQ-1 --pass               # record evidence; repeat per requirement
-idea next                              # → "✓ initiative complete"
+idea init
+idea new "<idea>" --autopilot
 ```
 
-In a git repository that has a commit, `idea init` turns **autopilot** on, and then `idea new
-"<idea>"` is the whole run: the PRD, the plan and every change set are approved by `autopilot`
-(not by you), problems go back to the agent for up to three rounds, the work is committed on
-`idea/<slug>` in its own worktree and merged when everything is done. Only a credential, an escape
-from the workspace, a command that would run on your machine, a corrupt blob or a spending cap
-stops it. `idea new "<idea>" --autopilot` follows the run to the end and prints a run report
-(`idea release show` prints it again); `idea inbox` lists anything that needs you and
-`idea resolve <id>` clears it. See [configuration](docs/configuration.md#the-run-no-human-action-by-default).
+That is the whole run. This is the output of a plain `idea init` and `idea new --autopilot` on the demo provider (no key, about two minutes), unedited:
 
-`idea next` always runs the next automatic step and stops where a person has to decide, printing
-the command to run next. `idea new` waits for the run it starts (`--no-wait` returns at once, and
-`idea watch` follows a run live). `idea status` shows where things stand.
+```text
+✓ initiative started 78c5340349d898366450a409f1a5bc78
+demo mode — synthetic output. Configure a model with: idea setup model set <provider/model>
+working… (--no-wait returns immediately; idea watch follows it)
+✓ reviewed PRD ready — autopilot is building it
+autopilot is running; Ctrl-C only stops watching (idea cancel stops the run)
+branch idea/a-shared-shopping-list (from main)
+TASK-1  Implement A shared shopping… ✓ applied  CHG-1
+running: autopilot is driving the release
+merged: merged idea/a-shared-shopping-list into main
+
+Run report
+DEMO — the demo provider wrote this; the output is synthetic. Configure a model with `idea setup model set <provider/model>`.
+state    merged — merged idea/a-shared-shopping-list into main
+
+Requirements
+  REQ-1   ◐ needs you  Deliver: A shared shopping list
+      AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied
+      AC-2 ◐ manual: delivered outcome 1 matching the described idea (synthetic demo: a person judges whether the idea was delivered)
+
+Commits  (harness commits are unsigned: commit.gpgsign=false)
+  63ed9fea  TASK-1 (CHG-1)
+
+Parked
+  nothing
+
+Hotspots  (read these first)
+  suppression      none open
+  verify tamper    none open
+  protected paths  none open
+  test count       not measured
+
+Spend
+  $0.00 measured, 0.0 agent minutes unmeasured (the agent reported no cost)
+  1 of 3 rounds, 0 of 60 minutes
+
+Merge
+  ✓ merged idea/a-shared-shopping-list into main (e17e91414ddda84c30d0a820f8bb24cc8f3bf217)
+
+2 item(s) need you — idea inbox
+DEMO — synthetic output
+```
+
+**What happened.** The PRD, the plan and each change set were approved by `autopilot`, not by you.
+The work was built in its own worktree on `idea/<slug>`, one commit per change set, so your
+checkout was never touched. Anything a check or a review found went back to the agent as a fix
+round. The branch was merged into the branch you started on. The run report says what was verified
+and how, what is still waiting for you (a criterion only a person can judge), the commits, the
+spend and what could not be measured.
+
+The two `◐ manual` criteria above are why the demo run ends with "2 item(s) need you": a default
+project has no `check.image`, so a criterion's `verify` command is skipped and the criterion stays
+for a person. With a `check.image` set in `harness.yaml` (or a toolchain the harness detects), the
+criterion that has a `verify` command becomes machine-checked and shows `✓ <command> (exit 0)`.
+
+**What stops it.** Only a **hard stop**: a credential in the change set, an escape from the
+workspace, a command that would run on your machine, or a corrupt blob. Autopilot never approves
+past a hard deny. A **cap** stops the whole run: `idea init` writes `max_rounds_per_task: 3`,
+`max_release_minutes: 60` and a measured-spend cap of `$20`, so a runaway costs a bounded amount
+(the dollar cap sees only spend the agent reports; the minute cap works for every agent). Raise a
+cap with one config edit and the run resumes. Gates are opt-in: `prd_gate`, `plan_gate` and
+`release_gate` bring back a stop for you, and `auto_merge: false` leaves the finished branch for
+`idea release approve` (or `--pr`).
+
+**What you do.** `idea watch` follows a run live. `idea inbox` lists anything that needs you, each
+with its command, and `idea resolve <id>` clears it. `idea release show` prints the report again.
+Everything, with the defaults and the reasons:
+[configuration → autopilot](docs/configuration.md#autopilot).
+
+**Without autopilot** (a folder that is not a git repository, or `autopilot.enabled: false`), you
+decide each gate:
+
+```bash
+idea init
+idea new "Build usage-based billing"   # idea → reviewed PRD
+idea run --until-done                  # design → plan → change set, then stops for you
+idea approve CHG-1 --apply             # approve the change set and write it to your workspace
+idea verify REQ-1 --pass               # record evidence; repeat per requirement
+idea run                               # → "✓ initiative complete"
+```
+
+`idea run` always takes the next automatic step and stops where a person has to decide, printing
+the command to run next. `idea new` waits for the run it starts (`--no-wait` returns at once).
+`idea status` shows where things stand. The old command names (`idea next`, `idea review`,
+`idea apply`, …) still work and print one line naming what replaced them; `idea help` lists the
+26 current commands.
 
 **With a real model:**
 
@@ -107,13 +178,13 @@ the command to run next. `idea new` waits for the run it starts (`--no-wait` ret
    environment once, when it starts, so an exported key set after `idea init` needs `idea daemon stop`
    to be seen. `idea doctor` asks the **daemon** whether it has the key, so it catches this.
 2. Pick a model: `idea model set anthropic/claude-sonnet-5`. Only set a model whose key you have.
-3. With Docker running too, `idea execute` uses a real coding agent automatically.
+3. With Docker running too, `idea run` uses a real coding agent automatically.
 
-A real model's reviewer can push back, so the loop may stop earlier and ask you to `idea approve`
-or `idea revise` the PRD. If `idea review CHG-1 approve` refuses because of reviewer findings,
-`idea reviews` lists them and `idea review CHG-1 approve --accept-findings` signs them off.
+A real model's reviewer can push back, so the loop may stop earlier and ask you to `idea approve
+PRD` or `idea reject PRD`. If `idea approve CHG-1` refuses because of reviewer findings, `idea
+inbox --kind reviews` lists them and `idea approve CHG-1 --accept-findings` signs them off.
 Requirement codes may not start at `REQ-1`; `idea status` lists the live ones. If an initiative
-fails, `idea retry` re-runs the phase that failed.
+fails, `idea run --retry` re-runs the phase that failed (`idea retry`, its old name, still does the same).
 
 If a *change set* is what's stuck instead — a review that never finished, a secret-sweep
 rejection, a revert that refuses — see [`docs/failure-modes.md`](docs/failure-modes.md):
@@ -134,8 +205,9 @@ so you can switch between them at any point.
 
 **Getting around.** The sidebar holds the initiative's six phases (**Explore → Define → Design →
 Plan → Build → Verify**). Each shows a check when done and highlights the one in progress. Below
-them are the Product Graph views (**Gaps**, **Outcomes**, **Quality**), and at the bottom
-**Activity**, **Health**, **Automations**, **Remote runs** and **Settings**. Press **⌘K**
+them are the Product Graph views (**Gaps**, **Quality**), and at the bottom **Activity**,
+**Health** and **Settings**. **Outcomes**, **Automations** and **Remote runs** appear once you turn
+on their [experimental flag](docs/configuration.md#experimental) (or already use them). Press **⌘K**
 (Ctrl+K) to jump anywhere, including typing a code like `REQ-3` to open its lineage. Press **?**
 for every shortcut.
 
@@ -157,9 +229,10 @@ for every shortcut.
 highest impact first. **Settings** is where you set the model, providers, coding agent, git,
 review rigor, spending caps and integrations, so you don't need to edit YAML.
 
-**From your phone.** Remote access is off by default. Turn it on (Tailscale is the recommended
-way), run `idea ui pair --qr` on your machine, and sign in on the phone with the pairing code. You
-can then review diffs, approve and get push notifications. Setup:
+**From your phone.** Push notifications and Slack work out of the box. Signing a phone in to the
+UI is [experimental](docs/configuration.md#experimental) (`experimental.remote` and
+`experimental.pairing`): turn it on (Tailscale is the recommended way), run `idea ui pair --qr` on
+your machine, and sign in on the phone with the pairing code. Setup:
 [configuration → remote access](docs/configuration.md#remote-access); keep it running on a box:
 [self-hosting](docs/self-hosting.md).
 
@@ -177,10 +250,9 @@ verification engineer, adversarial reviewer) moves each initiative through the p
 verification is a node, with edges recording why it exists and what depends on it.
 
 ```bash
-idea why requirement REQ-1      # the evidence and decisions behind it
-idea impact requirement REQ-1   # what goes stale if you change it
+idea trace requirement REQ-1    # the evidence behind it, and what goes stale if you change it
 idea gaps                       # unbuilt or unverified requirements, refuted assumptions, drifting metrics, …
-idea changed                    # what changed since you last looked
+idea status --changed           # what changed since you last looked
 ```
 
 **Byte-for-byte revert.** Each applied change set is stored as a content-addressed patch, so
@@ -189,15 +261,15 @@ a git commit per change set as well, set `git_commit: true` in `.idea-harness/ha
 
 **Coding agents.** By default (`auto`), `idea execute` runs the pinned Hermes agent when Docker
 is running and the model's key is set. Otherwise it writes a clearly labelled placeholder instead
-of real code. Choose another agent with `idea executors setup`; see [`docs/agents.md`](docs/agents.md).
+of real code. Choose another agent with `idea setup executor`; see [`docs/agents.md`](docs/agents.md).
 Tasks run one at a time per initiative, in dependency order.
 
-**Verification.** `idea verify` records evidence per requirement. It also scores seven quality
+**Verification.** `idea verify REQ-1 --pass|--fail|--waive` records evidence per requirement, and `idea run` runs the gate. Verification also scores seven quality
 dimensions: setup reproducibility, docs, API compatibility, API ergonomics, security, performance
 and operational readiness. Anything it could not check is reported as "not measured", never as a
 pass. See [configuration → quality dimensions](docs/configuration.md#quality-dimensions-verify).
 
-**Objectives and outcomes.** The PRD states objectives (`OBJ-n`) and the outcome metrics that
+**Objectives and outcomes** (experimental: `experimental.outcomes`, or already in use). The PRD states objectives (`OBJ-n`) and the outcome metrics that
 measure them (`MET-n`). Every requirement says which objective it serves. Record or measure
 metric values with `idea metric record` or `idea metric measure`. idea-harness flags a metric that
 is off track or regressed after a change landed, and a requirement that is verified but whose
@@ -221,9 +293,9 @@ Built-in presets: **OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter and O
 Any OpenAI-compatible endpoint works too. Configure them in Settings or from the CLI:
 
 ```bash
-idea model                        # list providers and whether each has its key
-idea model set gemini/gemini-3.6-flash
-idea model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env GROQ_API_KEY
+idea setup model                  # list providers and whether each has its key
+idea setup model set gemini/gemini-3.6-flash
+idea setup model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env GROQ_API_KEY
 ```
 
 Keys are always read from environment variables and never stored in config. With no provider
@@ -235,7 +307,8 @@ configured, idea-harness runs in demo mode and labels its synthetic output every
 - **MCP server:** `claude mcp add idea -- idea mcp` drives idea-harness from Claude Code, Cursor or
   Codex ([`docs/mcp.md`](docs/mcp.md)).
 - **Slack and Linear:** notifications and approvals in Slack, two-way Linear issue sync, with no
-  public URL needed ([`docs/integrations.md`](docs/integrations.md)).
+  public URL needed ([`docs/integrations.md`](docs/integrations.md)). Web push needs nothing set up.
+  Telegram and email channels are [experimental](docs/configuration.md#experimental).
 - **HTTP API:** everything the UI does ([`docs/api.md`](docs/api.md)). A running daemon serves the
   reference at http://127.0.0.1:8787/api-reference.
 - **Evals:** `idea eval` runs a fixed suite of ideas end to end and compares the results against a
@@ -251,7 +324,7 @@ configured, idea-harness runs in demo mode and labels its synthetic output every
 | | [Coding agents](docs/agents.md) | [Security model](docs/security-model.md) |
 | | [MCP](docs/mcp.md) and [integrations](docs/integrations.md) | [Hosting the API reference](docs/api-reference-hosting.md) |
 | | [Self-hosting](docs/self-hosting.md) (run it always-on) | |
-| | [Channels](docs/channels.md) (Telegram/Slack/email) and [email providers](docs/email-providers.md) | |
+| | [Experimental features](docs/configuration.md#experimental) (channels, remote access, outcomes, …) | |
 
 Project records: [`CHANGELOG.md`](CHANGELOG.md) (breaking changes and migrations),
 [`CONTRIBUTING.md`](CONTRIBUTING.md), [`RELEASING.md`](RELEASING.md),

@@ -87,16 +87,20 @@ func TestFailureModesDocCommandsAreReal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	help, err := os.ReadFile(filepath.Join(root, "internal", "cli", "testdata", "help.txt"))
+	// The anchor is the generated reference, not `idea help`: since the CLI was
+	// consolidated (milestone 10, S6) these verbs are hidden aliases that no
+	// longer appear in default help but still dispatch, and docs/cli.md
+	// documents every command the dispatcher has.
+	ref, err := os.ReadFile(filepath.Join(root, "docs", "cli.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	helpText := string(help)
+	refText := string(ref)
 
 	for _, verb := range []string{"status", "reviews", "review", "execute", "changes", "change", "revert", "apply"} {
-		re := regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(verb) + `( |\[)`)
-		if !re.MatchString(helpText) {
-			t.Errorf("internal/cli/testdata/help.txt no longer documents `idea %s`, which docs/failure-modes.md relies on", verb)
+		re := regexp.MustCompile("(?m)^\\| `idea " + regexp.QuoteMeta(verb) + "( |`|\\[)")
+		if !re.MatchString(refText) {
+			t.Errorf("docs/cli.md no longer documents `idea %s`, which docs/failure-modes.md relies on", verb)
 		}
 	}
 

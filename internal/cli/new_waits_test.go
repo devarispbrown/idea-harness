@@ -35,7 +35,7 @@ func TestNewWaitsForItsOwnOperation(t *testing.T) {
 		t.Fatalf("idea new returned without waiting for the run it started; "+
 			"the next command in the quick start races it. Requests: %v", f.requests)
 	}
-	if !strings.Contains(stdout, "idea next") {
+	if !strings.Contains(stdout, "idea run") {
 		t.Errorf("after waiting, it should name the next command; got: %s", stdout)
 	}
 }

@@ -88,21 +88,30 @@ type command struct {
 	// `idea help` output stays byte-for-byte what it has always been; set the
 	// field to surface `verify`, `next` and the subcommand rows there too.
 	inHelp bool
+	// experimental names the experimental.<flag> that brings this row back
+	// into `idea help` (consolidate.go sets it). The command itself always
+	// works; only the listing is gated.
+	experimental string
+	// raw hands the command its arguments unparsed, for a command that only
+	// forwards them to another (`setup model add --type x`), whose own spec
+	// does the validating.
+	raw bool
 }
 
-// commands is a function rather than a package-level var because cmdHelp reads
-// the table, and a var initialized from a function that reads it back would be
-// an initialization cycle.
-func commands() []command {
+// baseCommands is the raw table; commands() (consolidate.go) applies the
+// help-visibility policy on top. It is a function rather than a package-level
+// var because cmdHelp reads the table, and a var initialized from a function
+// that reads it back would be an initialization cycle.
+func baseCommands() []command {
 	return []command{
 		{names: []string{"init"}, usage: "init [<dir>]", summary: "initialize a project (defaults to the current directory)", flags: flagSpec{}, run: func(a cmdArgs, stdout, _ io.Writer) error { return cmdInit(a, stdout) }, inHelp: true},
 		{names: []string{"new"}, usage: `new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--autopilot] [--no-wait]`, summary: "create an initiative and start the workflow; brief from --file/stdin or --doc", flags: flagSpec{"--doc": flagRepeated, "--file": flagValue, "--from": flagValue, "--no-wait": flagBool, "--wait": flagBool, "--autopilot": flagBool}, run: cmdNew, inHelp: true},
-		{names: []string{"status"}, usage: "status [<initiative>]", summary: "show initiative + current work", flags: jsonFlag, maxPositional: 1, run: cmdStatus, inHelp: true},
+		{names: []string{"status"}, usage: "status [<initiative>] [--changed]", summary: "show initiative + current work; --changed shows What Changed since your last look", flags: flagSpec{"--json": flagBool, "--changed": flagBool}, maxPositional: 1, run: cmdStatusOrChanged, inHelp: true},
 		{names: []string{"changed"}, usage: "changed [<initiative>]", summary: "show What Changed since last look", flags: jsonFlag, maxPositional: 1, run: cmdChanged, inHelp: true},
 		{names: []string{"decisions"}, usage: "decisions", summary: "list open/blocked decisions", flags: jsonFlag, maxPositional: 1, run: cmdDecisions, inHelp: true},
 		{names: []string{"questions"}, usage: "questions", summary: "list open/answered questions", flags: jsonFlag, maxPositional: 1, run: cmdQuestions, inHelp: true},
 		{names: []string{"answer"}, usage: `answer <question> "<answer>" [<initiative>]`, summary: "answer an open question", flags: flagSpec{}, maxPositional: 3, run: cmdAnswer, inHelp: true},
-		{names: []string{"resolve"}, usage: `resolve <decision|inbox-id> [<option#>|"<answer>"] [<initiative>]`, summary: "resolve an open decision by option number or free text, or any inbox item (`idea inbox` lists them: decision:DEC-1, parked:TASK-2, manual:REQ-1#0, release:…)", flags: flagSpec{}, maxPositional: 3, run: cmdResolveAny, inHelp: true},
+		{names: []string{"resolve"}, usage: `resolve <id> [<answer>] [--accept-all] [--reopen] [--note <text>] [<initiative>]`, summary: "resolve what `idea inbox` lists: a decision (option# or text), question (answer), finding (disposition), assumption (accept|dispute|retract) or inbox id; --accept-all takes every open decision's recommendation, --reopen reopens a decision", flags: flagSpec{"--accept-all": flagBool, "--reopen": flagBool, "--note": flagValue, "--json": flagBool}, maxPositional: 4, run: cmdResolveCmd, inHelp: true},
 		{names: []string{"reopen-decision"}, usage: "reopen-decision <decision> [<initiative>]", summary: "return a resolved decision to open", flags: flagSpec{}, maxPositional: 2, run: cmdReopenDecision, inHelp: true},
 		{names: []string{"accept-recommendations"}, usage: "accept-recommendations", summary: "resolve every open decision with its own recommendation", flags: jsonFlag, maxPositional: 1, run: cmdAcceptRecommendations, inHelp: true},
 		{names: []string{"triage"}, usage: "triage", summary: `show the ranked "needs your judgment" view`, flags: jsonFlag, maxPositional: 1, run: cmdTriage, inHelp: true},
@@ -131,7 +140,14 @@ func commands() []command {
 		{names: []string{"explain"}, usage: "explain", summary: "show the Current Understanding", flags: jsonFlag, maxPositional: 1, run: cmdExplain, inHelp: true},
 		{names: []string{"export"}, usage: "export [kind]", summary: "export an artifact as markdown", flags: flagSpec{}, maxPositional: 2, run: cmdExport, inHelp: true},
 		{names: []string{"advance"}, usage: "advance [--wait]", summary: "run Design → Execution Plan", flags: flagSpec{"--wait": flagBool}, maxPositional: 1, run: cmdAdvance, inHelp: true},
-		{names: []string{"approve"}, usage: "approve", summary: "accept the reviewed PRD as it stands", flags: flagSpec{}, maxPositional: 1, run: cmdApprove, inHelp: true},
+		{names: []string{"approve"}, usage: "approve <PRD|PLAN|CHG-n> [--apply|--no-apply] [--accept-findings] [--note <text>] [<initiative>]", summary: "accept the PRD, the plan or a change set; --apply also writes a change set to your workspace (under autopilot the driver applies it)", flags: flagSpec{"--apply": flagBool, "--no-apply": flagBool, "--accept-findings": flagBool, "--note": flagValue, "--no-wait": flagBool, "--wait": flagBool}, maxPositional: 2, run: cmdApproveCmd, inHelp: true},
+		{names: []string{"reject"}, usage: "reject <PRD|PLAN|CHG-n> [--note <text>] [--changes] [<initiative>]", summary: "send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set)", flags: flagSpec{"--note": flagValue, "--changes": flagBool, "--no-wait": flagBool}, maxPositional: 2, run: cmdRejectCmd, inHelp: true},
+		{names: []string{"show"}, usage: "show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]", summary: "show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown", flags: flagSpec{"--export": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdShow, inHelp: true},
+		{names: []string{"setup"}, usage: "setup <model|key|env|executor> …", summary: "configure a model, an API key, a plan environment variable or a coding agent (rows below)", flags: flagSpec{}, subs: map[string]flagSpec{"model": {}, "key": {}, "env": {}, "executor": {}}, subsAreRequired: true, raw: true, run: cmdSetup, inHelp: true},
+		{usage: "setup model [list|ls|set|add] …", summary: "pick or add a model provider (the `idea model` arguments)", inHelp: true},
+		{usage: "setup key set|list …", summary: "set or list provider API keys (the `idea key` arguments)", inHelp: true},
+		{usage: "setup env [set <NAME>] …", summary: "list or set the environment variables the plan needs (the `idea env` arguments)", inHelp: true},
+		{usage: "setup executor [<kind>] …", summary: "wire a coding agent: hermes, omp, acp or openhands (the `idea executors setup` arguments)", inHelp: true},
 		{names: []string{"revise"}, usage: "revise", summary: "regenerate the PRD from the review findings", flags: flagSpec{}, maxPositional: 1, run: cmdRevise, inHelp: true},
 		{names: []string{"approve-plan"}, usage: "approve-plan", summary: "accept the execution plan as it stands", flags: flagSpec{}, maxPositional: 1, run: cmdApprovePlan, inHelp: true},
 		{names: []string{"revise-plan"}, usage: "revise-plan [--note <text>]", summary: "regenerate the execution plan", flags: flagSpec{"--note": flagValue}, maxPositional: 1, run: cmdRevisePlan, inHelp: true},
@@ -145,7 +161,7 @@ func commands() []command {
 		{names: []string{"why"}, usage: "why <type> <id>", summary: "show the provenance chain", flags: jsonFlag, maxPositional: 3, run: cmdWhy, inHelp: true},
 		{names: []string{"impact"}, usage: "impact <type> <id>", summary: "show dependents + staleness", flags: jsonFlag, maxPositional: 3, run: cmdImpact, inHelp: true},
 		{names: []string{"trace"}, usage: "trace <type> <id>", summary: "show provenance + dependents", flags: jsonFlag, maxPositional: 3, run: cmdTrace, inHelp: true},
-		{names: []string{"gaps"}, usage: "gaps [<initiative>] [--kind k,...] [--fail-on <sev>] [--all]", summary: "list Product Graph gaps, each with the command that closes it (--fail-on: exit 5 at or above a severity)", flags: gapsFlags, maxPositional: 1, run: cmdGaps, inHelp: true},
+		{names: []string{"gaps"}, usage: "gaps [<initiative>] [--kind k,...] [--fail-on <sev>] [--all] [--risk]", summary: "list Product Graph gaps with the command that closes each (--fail-on: exit 5); --risk shows the risk profile", flags: gapsRiskFlags, maxPositional: 1, run: cmdGapsOrRisk, inHelp: true},
 		{names: []string{"assumption"}, usage: "assumption <id> accept|dispute|retract", summary: "judge an assumption or hypothesis (closes an unvalidated_assumption gap)", flags: flagSpec{}, maxPositional: 3, run: cmdAssumption, inHelp: true},
 		{names: []string{"objectives"}, usage: "objectives [<initiative>]", summary: "list the initiative's objectives: what each is for, how many requirements serve it, how many metrics measure it", flags: jsonFlag, maxPositional: 1, run: cmdObjectives, inHelp: true},
 		{names: []string{"objective"}, usage: "objective add|edit|link", summary: "add, edit or link an objective (see the rows below)", flags: flagSpec{}, subs: map[string]flagSpec{
@@ -186,7 +202,7 @@ func commands() []command {
 		}, maxPositional: 1, run: cmdPR, inHelp: true},
 		{usage: "pr checks <change-set-id>", summary: "show the latest CI status via `gh pr checks`", inHelp: true},
 		{names: []string{"review"}, usage: "review <id> <verdict> [--note <text>] [--no-wait]", summary: "approve, reject, request changes on, or rerun a change-set review; --accept-findings signs off findings", flags: flagSpec{"--accept-findings": flagBool, "--note": flagValue, "--no-wait": flagBool}, maxPositional: 2, run: cmdReview, inHelp: true},
-		{names: []string{"verify"}, usage: "verify [<req>]", summary: "run the verification gate; record evidence with --pass/--fail/--waive", flags: flagSpec{"--pass": flagBool, "--fail": flagBool, "--waive": flagBool, "--note": flagValue, "--confirm-passing-tests": flagBool, "--no-measure": flagBool, "--json": flagBool}, maxPositional: 1, run: cmdVerify, inHelp: true},
+		{names: []string{"verify"}, usage: "verify <REQ> --pass|--fail|--waive [--note <text>]", summary: "record evidence for a requirement (bare `verify` is the gate: use `idea run`)", flags: flagSpec{"--pass": flagBool, "--fail": flagBool, "--waive": flagBool, "--note": flagValue, "--confirm-passing-tests": flagBool, "--no-measure": flagBool, "--json": flagBool}, maxPositional: 1, run: cmdVerify, inHelp: true},
 		{names: []string{"next"}, usage: "next [--until-human]", summary: "run the next automatable step (--until-human: keep going until a human decision)", flags: nextFlags, run: cmdNext, inHelp: true},
 		{names: []string{"risk"}, usage: "risk", summary: "show the deterministic risk profile", flags: jsonFlag, maxPositional: 1, run: cmdRisk, inHelp: true},
 		{names: []string{"executors"}, usage: "executors", summary: "list executors + capabilities", flags: jsonFlag, subs: map[string]flagSpec{
@@ -200,12 +216,12 @@ func commands() []command {
 			"test":   {"--json": flagBool},
 		}, maxPositional: 1, run: cmdIntegrations, inHelp: true},
 		{usage: "integrations test slack|linear", summary: "post a Slack test message or validate the Linear setup", inHelp: true},
-		{names: []string{"watch"}, usage: "watch [<initiative>] [--json]", summary: "follow a run live: the task table under autopilot (--json: one status object per change), the PRD run otherwise", flags: flagSpec{"--json": flagBool}, maxPositional: 1, run: cmdWatchCommand, inHelp: true},
-		{names: []string{"run"}, usage: "run [--until-done]", summary: "run the initiative to the end: under autopilot, follow the daemon's driver and print the run report; otherwise the `next` loop (--until-done keeps going until a person is needed)", flags: flagSpec{"--until-done": flagBool}, subs: map[string]flagSpec{
+		{names: []string{"watch"}, usage: "watch [<initiative>] [--json] [--events <run-id|current> [--follow]] [--log [-f] [-n <lines>]]", summary: "follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log", flags: flagSpec{"--json": flagBool, "--events": flagValue, "--follow": flagBool, "--log": flagBool, "-f": flagBool, "-n": flagValue}, maxPositional: 1, run: cmdWatchAny, inHelp: true},
+		{names: []string{"run"}, usage: "run [--until-done] [--retry [--model <provider/model>] [--note <text>]]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)", flags: flagSpec{"--until-done": flagBool, "--retry": flagBool, "--model": flagValue, "--note": flagValue}, subs: map[string]flagSpec{
 			"events": {"--follow": flagBool, "--json": flagBool},
 		}, maxPositional: 2, run: cmdRunCommand, inHelp: true},
 		{usage: "run events <run-id|current> [<initiative>] [--follow] [--json]", summary: "print a coding-agent run's events (--follow tails live, --json one object per line)", inHelp: true},
-		{names: []string{"inbox"}, usage: "inbox [<initiative>] [--json]", summary: "list everything that needs you (decisions, questions, findings, parked tasks, manual criteria, a release waiting), each with the command that resolves it", flags: jsonFlag, maxPositional: 1, run: cmdInbox, inHelp: true},
+		{names: []string{"inbox"}, usage: "inbox [<initiative>] [--kind decisions|questions|reviews|triage] [--json]", summary: "list everything that needs you, each with the command that resolves it (--kind: one older view)", flags: flagSpec{"--json": flagBool, "--kind": flagValue}, maxPositional: 1, run: cmdInboxKind, inHelp: true},
 		{names: []string{"release"}, usage: "release show|approve [--pr]|discard", summary: "the finished release: show the run report, merge it (or open a pull request with --pr), or discard its branch", flags: flagSpec{}, subs: map[string]flagSpec{
 			"show":    {"--json": flagBool},
 			"approve": {"--pr": flagBool},
@@ -229,10 +245,10 @@ func commands() []command {
 		{names: []string{"logs"}, usage: "logs [-f] [n]", summary: "show (or follow) the daemon log", flags: flagSpec{"-f": flagBool, "--follow": flagBool, "-n": flagValue}, run: func(a cmdArgs, stdout, _ io.Writer) error { return cmdLogs(a, stdout) }, inHelp: true},
 		{names: []string{"daemon"}, usage: "daemon [--listen <ip:port>] [--tls-cert <file> --tls-key <file>] [--allowed-hosts <h,...>]", summary: "run the daemon in the foreground (loopback is always served)", flags: flagSpec{"--listen": flagValue, "--tls-cert": flagValue, "--tls-key": flagValue, "--allowed-hosts": flagValue}, subs: map[string]flagSpec{"status": {}, "stop": {}}, subsAreRequired: true, run: func(a cmdArgs, stdout, stderr io.Writer) error { return runDaemon(a, stdout, stderr) }, inHelp: true},
 		{usage: "daemon status|stop", summary: "manage the managed daemon", inHelp: true},
-		{names: []string{"ui"}, usage: "ui pair|sessions", summary: "sign a browser on another device in to the web UI, and list or revoke those sessions (see the rows below)", flags: flagSpec{}, subs: map[string]flagSpec{
+		{names: []string{"ui"}, usage: "ui", summary: "print the web UI's address, starting the daemon if needed", flags: flagSpec{}, subs: map[string]flagSpec{
 			"pair":     {"--label": flagValue, "--json": flagBool, "--qr": flagBool},
 			"sessions": {"--all": flagBool, "--json": flagBool},
-		}, subsAreRequired: true, maxPositional: 2, run: cmdUI, inHelp: true},
+		}, maxPositional: 2, run: cmdUIOrOpen, inHelp: true},
 		{usage: "ui pair [--label <name>] [--qr]", summary: "mint a one-time pairing code for a remote browser (--qr draws a QR)", inHelp: true},
 		{usage: "ui sessions [revoke <id>|--all]", summary: "list remote browser sessions; revoke one, or every one", inHelp: true},
 		{names: []string{"remote"}, usage: "remote enable|disable|status", summary: "turn remote access on or off over Tailscale (enable/disable/status)", flags: flagSpec{}, subs: map[string]flagSpec{
@@ -249,7 +265,7 @@ func commands() []command {
 		}, subsAreRequired: true, run: cmdCapture, inHelp: true},
 		{usage: "capture token [--label <name>]", summary: "mint a one-time capture token (present it to POST /api/v1/capture)", inHelp: true},
 		{usage: "capture list", summary: "list this project's capture tokens (id, label, last used) — never the secret", inHelp: true},
-		{names: []string{"channel"}, usage: "channel telegram|slack|email|show", summary: "configure a channel (telegram, slack, email) or show the current setup", flags: flagSpec{}, subs: map[string]flagSpec{
+		{names: []string{"channel"}, usage: "channel slack|show", summary: "configure Slack notifications, or show the current setup", flags: flagSpec{}, subs: map[string]flagSpec{
 			"telegram": {"--token-env": flagValue},
 			"slack":    {"--channel": flagValue, "--allowed-users": flagValue, "--bot-token-env": flagValue, "--app-token-env": flagValue},
 			"email":    {"--to": flagValue, "--from": flagValue, "--smtp-host": flagValue, "--smtp-port": flagValue, "--smtp-user": flagValue, "--smtp-password-env": flagValue},
@@ -270,6 +286,19 @@ func commands() []command {
 // Run dispatches the idea CLI.
 func Run(args []string, stdout, stderr io.Writer) error {
 	initColor(stdout)
+	return dispatch(commands(), args, stdout, stderr, true)
+}
+
+// runQuiet dispatches without the deprecation note: a consolidated command
+// that forwards to the command it replaces must not tell the user off for
+// typing the new name.
+func runQuiet(args []string, stdout, stderr io.Writer) error {
+	return dispatch(commands(), args, stdout, stderr, false)
+}
+
+// dispatch runs one argv against a command table. notes switches the one-line
+// deprecation notice on; it goes to stderr so a --json stdout stays clean.
+func dispatch(table []command, args []string, stdout, stderr io.Writer, notes bool) error {
 
 	if len(args) == 0 {
 		usage(stderr)
@@ -277,7 +306,7 @@ func Run(args []string, stdout, stderr io.Writer) error {
 	}
 	cmd, rest := args[0], args[1:]
 
-	for _, c := range commands() {
+	for _, c := range table {
 		if c.run == nil {
 			continue
 		}
@@ -292,7 +321,7 @@ func Run(args []string, stdout, stderr io.Writer) error {
 			// genuinely good error, but there was no way to learn what --waive
 			// means, or what `export`'s kinds are, without opening docs/cli.md —
 			// and --help is the first thing anyone reaches for.
-			if wantsHelp(rest) {
+			if wantsHelp(rest) && (!c.raw || len(rest) == 0 || rest[0] == "--help" || rest[0] == "-h") {
 				return c.writeHelp(cmd, stdout)
 			}
 			a, err := c.parse(cmd, rest)
@@ -301,6 +330,13 @@ func Run(args []string, stdout, stderr io.Writer) error {
 				// tagged once here rather than at each of parse's returns.
 				return &cliError{kind: kindUsage, err: err,
 					hint: "`idea " + cmd + " --help` shows its arguments and flags"}
+			}
+			// No note under --json: stderr carries the JSON error object there,
+			// and a prose line in front of it would corrupt it.
+			if notes && !a.has("--json") {
+				if note := deprecationNote(cmd, a); note != "" {
+					fmt.Fprintln(stderr, note)
+				}
 			}
 			return c.run(a, stdout, stderr)
 		}
@@ -320,6 +356,19 @@ func (c command) parse(name string, rest []string) (cmdArgs, error) {
 		// field in a keyed struct literal, and a nil spec would otherwise reject
 		// every flag the command legitimately accepts.
 		return cmdArgs{}, fmt.Errorf("internal: command %q declares no flag spec", name)
+	}
+	if c.raw {
+		if first := firstOf(rest); strings.HasPrefix(first, "-") && first != "--" {
+			return cmdArgs{}, fmt.Errorf("unknown flag %q: %s takes one of %s first", first, name, strings.Join(sortedKeys(c.subs), ", "))
+		}
+		if _, known := c.subs[firstOf(rest)]; c.subsAreRequired && !known {
+			return cmdArgs{}, fmt.Errorf("%s needs one of: %s", name, strings.Join(sortedKeys(c.subs), ", "))
+		}
+		a := cmdArgs{positional: rest}
+		if len(rest) > 0 {
+			a.sub, a.positional = rest[0], rest[1:]
+		}
+		return a, nil
 	}
 	spec, sub := c.flags, ""
 	if len(rest) > 0 && c.subs != nil {
@@ -395,7 +444,11 @@ func cmdHelp(a cmdArgs, stdout, stderr io.Writer) error {
 	}
 }
 
-func usage(w io.Writer) {
+func usage(w io.Writer) { usageFor(w, cliExperimental()) }
+
+// usageFor prints the help screen for an experimental state: the default is
+// everything off, and a flag (or detected use) lists its feature again.
+func usageFor(w io.Writer, st config.ExperimentalState) {
 	fmt.Fprint(w, heading("idea-harness")+" — a local-first AI product-development control plane\n\n")
 
 	// The happy path, before the full command list.
@@ -410,7 +463,7 @@ func usage(w io.Writer) {
 	// Commands, grouped by workflow phase.
 	fmt.Fprintln(w, bold("Commands"))
 	for _, g := range helpGroups {
-		rows := groupRows(g.id)
+		rows := groupRows(g.id, st)
 		if len(rows) == 0 {
 			continue
 		}
@@ -420,19 +473,48 @@ func usage(w io.Writer) {
 			fmt.Fprint(w, helpRow(r, width))
 		}
 	}
-	fmt.Fprintf(w, "\n%s\n", muted("State commands support --json."))
+	fmt.Fprintf(w, "\n%s\n", muted("State commands support --json. Old command names still work and say what replaced them."))
+	if line := st.Suggestion(); line != "" {
+		fmt.Fprintf(w, "%s\n", muted(line))
+	}
 }
 
-// renderCommandTable writes the markdown command table embedded in docs/cli.md
-// between the generated-block markers. Pipes are escaped because a literal one
-// ends a markdown table cell, code span or not.
+// renderCommandTable writes the markdown command tables embedded in
+// docs/cli.md between the generated-block markers. Every command in the table
+// is documented, in four sections: the current commands (what `idea help`
+// lists), the experimental ones, the deprecated aliases and the advanced ones
+// that are not in default help. Pipes are escaped because a literal one ends a
+// markdown table cell, code span or not.
 func renderCommandTable(w io.Writer) error {
+	sections := []struct {
+		class, title, intro string
+	}{
+		{"current", "Commands", "What `idea help` lists by default."},
+		{"experimental", "Experimental commands", "Not in default `idea help`. Each works at all times; setting `experimental.<flag>: true` in `.idea-harness/harness.yaml` (or already using the feature) lists it again. See [configuration](configuration.md#experimental)."},
+		{"alias", "Deprecated aliases", "Hidden from `idea help`. Each still works with the same output and exit code, and prints one `note: 'idea <old>' is now 'idea <new>'` line on stderr (so `--json` on stdout stays clean)."},
+		{"advanced", "Advanced commands", "Hidden from `idea help` and not replaced: plan-editing commands, daemon plumbing and the eval harness. They work unchanged."},
+	}
 	var b strings.Builder
-	b.WriteString("| Command | What it does | Flags | `--json` |\n")
-	b.WriteString("| --- | --- | --- | --- |\n")
-	for _, c := range commands() {
-		fmt.Fprintf(&b, "| `idea %s` | %s | %s | %s |\n",
-			escapeTableCell(c.usage), escapeTableCell(c.summary), c.flagDoc(), c.jsonDoc())
+	for i, sec := range sections {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, "### %s\n\n%s\n\n", sec.title, sec.intro)
+		b.WriteString("| Command | What it does | Flags | `--json` |\n")
+		b.WriteString("| --- | --- | --- | --- |\n")
+		for _, c := range commands() {
+			if rowClass(c) != sec.class {
+				continue
+			}
+			what := c.summary
+			if c.experimental != "" {
+				what = "(`experimental." + c.experimental + "`) " + what
+			} else if e := experimentalToken[primaryToken(c)]; e != "" {
+				what = "(`experimental." + e + "`) " + what
+			}
+			fmt.Fprintf(&b, "| `idea %s` | %s | %s | %s |\n",
+				escapeTableCell(c.usage), escapeTableCell(what), c.flagDoc(), c.jsonDoc())
+		}
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -594,7 +676,7 @@ func stopDaemon() (int, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return pid, fmt.Errorf("the daemon (pid %d) is still stopping after 35 s; check `idea logs`", pid)
+	return pid, fmt.Errorf("the daemon (pid %d) is still stopping after 35 s; check `idea watch --log`", pid)
 }
 
 // ---------- init / new ----------
@@ -642,7 +724,7 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	// port -- or hitting `idea dev`'s bind error moments later trying to guess.
 	fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
 	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(" \"<describe your idea>\""))
-	fmt.Fprintln(stdout, muted("agent: ")+bold("idea executors setup")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
+	fmt.Fprintln(stdout, muted("agent: ")+bold("idea setup executor")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
 	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel telegram|slack|email")+muted(" to capture/judge from anywhere"))
 	return nil
 }
@@ -821,7 +903,7 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintln(stdout, ok("✓ initiative started")+" "+code(out["initiative_id"]))
 	if isDemoMode(c, projectID) {
-		fmt.Fprintln(stdout, warn("demo mode — synthetic output. Configure a model with:")+" "+bold("idea model set <provider/model>"))
+		fmt.Fprintln(stdout, warn("demo mode — synthetic output. Configure a model with:")+" "+bold("idea setup model set <provider/model>"))
 	}
 
 	// Wait for the run this command just started, unless asked not to.
@@ -886,9 +968,9 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 		// The initiative exists and its run succeeded; a failure to ask what is
 		// next is not a reason to report failure. Fall back to the line that was
 		// unconditional before, which is right for the converging case.
-		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea next --until-human"))
+		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea run --until-done"))
 	case step.Action == "advance":
-		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea next --until-human"))
+		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea run --until-done"))
 	default:
 		// Errors are swallowed on purpose. `idea new` succeeded: it created the
 		// initiative and its run finished. A parked review is the workflow
@@ -1195,7 +1277,7 @@ func cmdDoctor(stdout io.Writer) error {
 		// daemon reporting demo mode, and hoisting the fetch had silently made
 		// this banner conditional on the config loading.
 		if view.Demo {
-			fmt.Fprintln(stdout, warn("demo mode — no model configured; run `idea model set <provider>/<model>` for real output."))
+			fmt.Fprintln(stdout, warn("demo mode — no model configured; run `idea setup model set <provider>/<model>` for real output."))
 		}
 	}
 

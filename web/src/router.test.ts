@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { lineageHref, parseRoute } from "./router";
+import { lineageHref, parseRoute, routeFlag, routeListed } from "./router";
+import { ALL_OFF, ALL_ON } from "./experimental";
 
 // K: a bogus route used to silently resolve to home, indistinguishable from
 // the user having navigated there on purpose. parseRoute now returns a
@@ -91,5 +92,36 @@ describe("lineage route", () => {
 
   it("is not-found with a missing ref", () => {
     expect(parseRoute("#/i/abc/lineage/context_doc").name).toBe("not-found");
+  });
+});
+
+// AC-16: the deferred pages belong to an experimental flag. The pages still
+// parse (a link someone already has keeps opening); the flag decides whether
+// the UI offers them.
+describe("experimental routes", () => {
+  it("ties Outcomes, Automations and Remote runs to their flags", () => {
+    expect(routeFlag(parseRoute("#/i/i1/outcomes"))).toBe("outcomes");
+    expect(routeFlag(parseRoute("#/automations"))).toBe("automations");
+    expect(routeFlag(parseRoute("#/runs"))).toBe("openhands");
+  });
+
+  it("leaves every other page always listed", () => {
+    for (const hash of ["#/", "#/settings", "#/inbox", "#/i/i1/build", "#/i/i1/gaps", "#/i/i1/quality", "#/i/i1/release"]) {
+      expect(routeFlag(parseRoute(hash))).toBeNull();
+      expect(routeListed(parseRoute(hash), ALL_OFF)).toBe(true);
+    }
+  });
+
+  it("lists a gated page only when its flag is on", () => {
+    expect(routeListed(parseRoute("#/automations"), ALL_OFF)).toBe(false);
+    expect(routeListed(parseRoute("#/automations"), { ...ALL_OFF, automations: true })).toBe(true);
+    expect(routeListed(parseRoute("#/i/i1/outcomes"), { ...ALL_OFF, openhands: true })).toBe(false);
+    expect(routeListed(parseRoute("#/runs"), ALL_ON)).toBe(true);
+  });
+
+  it("still parses the gated pages when they are off", () => {
+    expect(parseRoute("#/automations")).toEqual({ name: "automations" });
+    expect(parseRoute("#/runs")).toEqual({ name: "runs" });
+    expect(parseRoute("#/i/i1/outcomes")).toEqual({ name: "outcomes", id: "i1" });
   });
 });

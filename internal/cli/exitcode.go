@@ -71,13 +71,13 @@ var exitClasses = []exitClass{
 	{0, "", "success", ""},
 	{1, kindError, "any failure not classified below, including a daemon-side 500 (which carries a correlation id) and a client-side timeout", ""},
 	{2, kindUsage, "the command line was wrong: unknown command, subcommand or flag, a missing or extra argument, or a request the daemon rejected as malformed (HTTP 400, 405, 413)", "`idea help` lists the commands; `idea <command> --help` shows one command's arguments and flags"},
-	{3, kindNotFound, "a reference named nothing: an initiative, change set, decision, question, artifact or project that does not exist (HTTP 404)", "`idea status` lists initiatives; `idea changes`, `idea decisions` and `idea questions` list the other references"},
+	{3, kindNotFound, "a reference named nothing: an initiative, change set, decision, question, artifact or project that does not exist (HTTP 404)", "`idea status` lists initiatives; `idea changes`, `idea inbox --kind decisions` and `idea inbox --kind questions` list the other references"},
 	{4, kindConflict, "the request is valid but the current state does not allow it — approving what is already approved, revising under an approved plan (HTTP 409)", "`idea status` shows where the initiative is; `idea next` names the move it is waiting for"},
 	{5, kindGateUnmet, "a gate a script asked about is not met: `idea verify` with requirements still unverified, or `idea gaps --fail-on <severity>` with a gap at or above that severity, or `idea run` (and `idea new --autopilot`) that ended parked on something a person decides, or complete with its merge skipped", "`idea verify` lists what is unmet; record evidence with `idea verify <req> --pass|--fail|--waive`"},
-	{6, kindDaemonUnavailable, "the daemon could not be reached, started, or is not initialized", "`idea daemon status` checks it, `idea logs` shows why it stopped, `idea doctor` diagnoses"},
+	{6, kindDaemonUnavailable, "the daemon could not be reached, started, or is not initialized", "`idea daemon status` checks it, `idea watch --log` shows why it stopped, `idea doctor` diagnoses"},
 	{7, kindUnauthorized, "the daemon rejected this CLI's token or origin (HTTP 401, 403)", "`idea daemon stop`; the next command starts a daemon that reads this CLI's token"},
 	{8, kindConfigInvalid, "the project's configuration is invalid or incomplete: harness.yaml does not parse (HTTP 422), `idea config validate` found errors, or no model or API key is configured", "`idea config validate` lists the problems in .idea-harness/harness.yaml"},
-	{9, kindRunFailed, "work the daemon ran failed or was cancelled: an operation, an initiative, or an executor smoke run. Model and provider failures surface here, with the provider's reason", "`idea status` shows where it is, `idea logs` has the full text, `idea retry` re-runs a failed initiative"},
+	{9, kindRunFailed, "work the daemon ran failed or was cancelled: an operation, an initiative, or an executor smoke run. Model and provider failures surface here, with the provider's reason", "`idea status` shows where it is, `idea watch --log` has the full text, `idea run --retry` re-runs a failed initiative"},
 }
 
 func classOf(k errKind) exitClass {

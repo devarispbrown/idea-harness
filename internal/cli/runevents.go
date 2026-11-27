@@ -73,7 +73,7 @@ func resolveRun(c *client, projectID, ref string, iniArgs []string) (runID strin
 	}
 	if cr.RunID == "" {
 		return "", &cr, &cliError{kind: kindNotFound, err: errors.New("this initiative has no agent run yet"),
-			hint: "`idea execute` runs the next task"}
+			hint: "`idea run` runs the next task"}
 	}
 	return cr.RunID, &cr, nil
 }

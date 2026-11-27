@@ -31,7 +31,7 @@ func cmdApprove(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, ok("✓ PRD approved")+" "+code(iniID))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea next --until-human"))
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
 	return nil
 }
 
@@ -64,7 +64,7 @@ func cmdRevise(a cmdArgs, stdout, stderr io.Writer) error {
 		switch ini.Status {
 		case "plan_approved":
 			return errorf(kindConflict, "revise regenerates the PRD, which would discard the approved plan below it; "+
-				"use `idea revise-plan` to change the plan, or `idea reopen-phase` to go further back")
+				"use `idea reject PLAN` to change the plan, or `idea reopen-phase` to go further back")
 		case "complete":
 			return errorf(kindConflict, "this initiative is complete; revising its PRD would reopen it and discard the plan. "+
 				"Start a new initiative with `idea new`, or `idea reopen-phase` if you mean to reopen this one")
@@ -142,7 +142,7 @@ func judgmentPostBody(c *client, projectID, iniID string, stdout io.Writer, path
 	if err := waitForOperation(c, projectID, iniID, opID, stdout); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, ok("✓ done")+" "+muted("— next: ")+bold("idea next --until-human"))
+	fmt.Fprintln(stdout, ok("✓ done")+" "+muted("— next: ")+bold("idea run --until-done"))
 	return nil
 }
 
@@ -248,7 +248,7 @@ func resolveQuestionRef(c *client, projectID, iniID, ref string) (string, error)
 	case 1:
 		return matches[0], nil
 	case 0:
-		return "", errorf(kindNotFound, "no question matching %q; `idea questions` lists them", ref)
+		return "", errorf(kindNotFound, "no question matching %q; `idea inbox --kind questions` lists them", ref)
 	default:
 		return "", usageErrorf("%q matches more than one question; use more of the id shown by `idea questions`", ref)
 	}
@@ -315,7 +315,7 @@ func cmdAnswer(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, ok("✓ answered")+" "+code(shortRef(qID)))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea next --until-human"))
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
 	return nil
 }
 
@@ -340,7 +340,7 @@ func cmdResolve(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, ok("✓ resolved")+" "+code(target.Code)+" → "+resolved)
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea next --until-human"))
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
 	return nil
 }
 
@@ -362,7 +362,7 @@ func resolveDecision(c *client, projectID, iniID, ref, resolution string) (cliDe
 		}
 	}
 	if target == nil {
-		return cliDecision{}, "", errorf(kindNotFound, "no decision matching %q; `idea decisions` lists them", ref)
+		return cliDecision{}, "", errorf(kindNotFound, "no decision matching %q; `idea inbox --kind decisions` lists them", ref)
 	}
 	resolved := resolution
 	if len(target.Options) > 0 {

@@ -271,5 +271,7 @@ kind.
 
 Portable config lives in the user's project under `.idea-harness/` (project.yaml, harness.yaml,
 roles/, policies/, …). It is the only thing written as a side effect of running the tool; the other
-writes into the working tree are applied change sets, which require a human approval and are
-reversible through the apply journal.
+writes into the working tree are applied change sets, which require a human approval unless
+autopilot is on (then `autopilot` approves a clean one, never past a system deny; see
+[configuration → autopilot](configuration.md#autopilot)), and are reversible through the apply
+journal.

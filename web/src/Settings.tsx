@@ -10,6 +10,7 @@ import {
 } from "./providerStatus";
 import { chipsToShow, orderModels } from "./modelCatalog";
 import { resolveInitialProvider } from "./settingsLoad";
+import { ALL_ON, type ExperimentalEnabled } from "./experimental";
 import IntegrationsPanel from "./IntegrationsPanel";
 import NotificationsPanel from "./NotificationsPanel";
 import RemoteAccessPanel from "./RemoteAccessPanel";
@@ -103,7 +104,17 @@ const PRESETS = [
   { key: "ollama", label: "Ollama (local)", type: "openai", base_url: "http://localhost:11434/v1", key_env: "" },
 ];
 
-export default function Settings({ projectId }: { projectId: string }) {
+export default function Settings({
+  projectId,
+  experimental = ALL_ON,
+  experimentalNote = "",
+}: {
+  projectId: string;
+  // Which deferred features Settings offers (experimental.ts). Omitted, all.
+  experimental?: ExperimentalEnabled;
+  // One line suggesting the flag for features that are on only because they are in use.
+  experimentalNote?: string;
+}) {
   const [view, setView] = useState<ProvidersView | null>(null);
   const [demo, setDemo] = useState(false);
   const [defaultModel, setDefaultModel] = useState("");
@@ -695,9 +706,10 @@ export default function Settings({ projectId }: { projectId: string }) {
         {allowlistError && <p className="error">{allowlistError}</p>}
       </section>
 
-      <IntegrationsPanel projectId={projectId} />
+      <IntegrationsPanel projectId={projectId} experimental={experimental} />
       <NotificationsPanel projectId={projectId} />
-      <RemoteAccessPanel />
+      {(experimental.pairing || experimental.remote) && <RemoteAccessPanel />}
+      {experimentalNote && <p className="muted">{experimentalNote}</p>}
 
       {saved && <p className="ok-text">{saved}</p>}
       {warning && <p className="warn-text">{warning}</p>}

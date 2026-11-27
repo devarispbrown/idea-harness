@@ -429,7 +429,7 @@ automations, OpenHands remote runs, and the Automations page.
 The docs change in the same slice:
 
 - The README leads with the autopilot quick start.
-- `docs/ui.md` F9 is fixed.
+- `docs/ui.md` F9 is fixed. *(S6 review: F9 was already resolved before S6, at the base `docs/ui.md:197`; S6 only added the accurate "Setup & details" description to the Build section.)*
 - `docs/configuration.md` gains an `autopilot` section.
 - `docs/security-model.md` gains a row for verify commands.
 
