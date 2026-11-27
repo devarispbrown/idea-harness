@@ -19,7 +19,7 @@ Start
   doctor                 check daemon/config/state health
 
 Explore & define
-  new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--no-wait]
+  new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--autopilot] [--no-wait]
                                              create an initiative and start the workflow; brief from --file/stdin or --doc
   decisions                                  list open/blocked decisions
   questions                                  list open/answered questions

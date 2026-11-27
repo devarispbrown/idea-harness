@@ -318,6 +318,11 @@ func renderNextAction(step nextStep, stdout io.Writer) error {
 		// dropped every one of these states into the default branch -- which
 		// says the workflow is running. That is worse than the bug being fixed.
 		reportJudgment(strings.TrimSpace(strings.TrimPrefix(action, "resolve")), stdout)
+	case strings.HasPrefix(action, "gate "):
+		// Autopilot decides this one; nothing to type.
+		fmt.Fprintln(stdout, bold("Next:")+" autopilot is gating "+code(strings.TrimPrefix(action, "gate "))+muted(" — idea watch follows it"))
+	case action == "parked":
+		fmt.Fprintln(stdout, warn("autopilot parked work it could not finish")+muted(" — idea status says which task and why"))
 	case action == "done":
 		fmt.Fprintln(stdout, ok("✓ initiative complete"))
 	case action == "failed":

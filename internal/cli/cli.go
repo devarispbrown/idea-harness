@@ -96,7 +96,7 @@ type command struct {
 func commands() []command {
 	return []command{
 		{names: []string{"init"}, usage: "init [<dir>]", summary: "initialize a project (defaults to the current directory)", flags: flagSpec{}, run: func(a cmdArgs, stdout, _ io.Writer) error { return cmdInit(a, stdout) }, inHelp: true},
-		{names: []string{"new"}, usage: `new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--no-wait]`, summary: "create an initiative and start the workflow; brief from --file/stdin or --doc", flags: flagSpec{"--doc": flagRepeated, "--file": flagValue, "--from": flagValue, "--no-wait": flagBool, "--wait": flagBool}, run: cmdNew, inHelp: true},
+		{names: []string{"new"}, usage: `new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--autopilot] [--no-wait]`, summary: "create an initiative and start the workflow; brief from --file/stdin or --doc", flags: flagSpec{"--doc": flagRepeated, "--file": flagValue, "--from": flagValue, "--no-wait": flagBool, "--wait": flagBool, "--autopilot": flagBool}, run: cmdNew, inHelp: true},
 		{names: []string{"status"}, usage: "status [<initiative>]", summary: "show initiative + current work", flags: jsonFlag, maxPositional: 1, run: cmdStatus, inHelp: true},
 		{names: []string{"changed"}, usage: "changed [<initiative>]", summary: "show What Changed since last look", flags: jsonFlag, maxPositional: 1, run: cmdChanged, inHelp: true},
 		{names: []string{"decisions"}, usage: "decisions", summary: "list open/blocked decisions", flags: jsonFlag, maxPositional: 1, run: cmdDecisions, inHelp: true},
@@ -748,6 +748,16 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 	}
 	title, description := splitBrief(brief)
 
+	// --autopilot is not a switch for one run: autopilot is a property of the
+	// project (harness.yaml's autopilot.enabled), and the daemon reads it from
+	// there. The flag is the explicit form of what `idea new` does in a project
+	// that has it on, and refuses, with the way to turn it on, in one that has not.
+	autopilotOn := autopilotConfigured()
+	if a.has("--autopilot") && !autopilotOn {
+		return usageErrorf("autopilot is off for this project; set autopilot.enabled: true in .idea-harness/harness.yaml " +
+			"(`idea init` does it for a new project in a repository that has a commit)")
+	}
+
 	// Expand globs and read each --doc as raw bytes. The daemon sniffs each
 	// file and routes it to text extraction or the vision-describe path, so
 	// text, PDF/DOCX/XLSX and images all attach in the one gesture.
@@ -838,6 +848,17 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 	// renderNextAction, NOT reportNextAction: the latter RUNS `advance`, and
 	// `idea new` driving into M2 on its own would spend model budget through
 	// design before anyone has read the PRD.
+	if autopilotOn {
+		// The daemon has started the driver (or will, the moment the PRD
+		// review settles). There is no next command: it runs the release to
+		// the end, and this says how to look in and how to stop it.
+		step, nerr := nextAction(c, projectID, out["initiative_id"])
+		if nerr == nil && (step.Action == "advance" || step.Action == "wait" || step.Action == "execute" ||
+			strings.HasPrefix(step.Action, "gate ") || strings.HasPrefix(step.Action, "apply ") || step.Action == "verify" || step.Action == "done") {
+			fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— autopilot is building it: ")+bold("idea watch")+muted(" follows it, ")+bold("idea cancel")+muted(" stops it"))
+			return nil
+		}
+	}
 	step, nerr := nextAction(c, projectID, out["initiative_id"])
 	switch {
 	case nerr != nil:
@@ -855,6 +876,18 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 		_ = renderNextAction(step, stdout)
 	}
 	return nil
+}
+
+// autopilotConfigured reports whether the project in the current directory has
+// autopilot on. A config that cannot be read is "off": the daemon decides for
+// itself, and this only shapes what is printed.
+func autopilotConfigured() bool {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return false
+	}
+	cfg, err := config.Load(filepath.Join(cwd, config.Dir))
+	return err == nil && cfg.Harness.Autopilot.Enabled
 }
 
 // connect ensures the daemon is running and returns a client + the cwd project.

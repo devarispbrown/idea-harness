@@ -1087,6 +1087,13 @@ func (r *Runtime) StartInitiativeWithDocs(ctx context.Context, projectID, title,
 			r.failOperation(opID, ini.ID, "initiative run failed", bg, pr, runErr, true)
 			return
 		}
+		// With autopilot on, a PRD that passed its review is the last thing a
+		// person does: the driver takes it from here (autopilot.go). It is
+		// started before this operation is marked done, so a client that waits
+		// for this one never sees the initiative at rest with nobody driving it.
+		if status == domain.InitiativeApproved {
+			r.startAutopilot(pr, projectID, ini.ID)
+		}
 		pr.db.SetOperationStatus(context.WithoutCancel(bg), opID, domain.OperationSucceeded, ini.ID)
 		r.log.Info("initiative run complete", "initiative", ini.ID, "status", status)
 	})
@@ -1133,6 +1140,8 @@ func (r *Runtime) ApproveInitiative(ctx context.Context, projectID, initiativeID
 		}
 		return "", err
 	}
+	// A PRD held at autopilot.prd_gate: approving it releases the run.
+	r.startAutopilot(pr, projectID, initiativeID)
 	return domain.InitiativeApproved, nil
 }
 
@@ -2353,6 +2362,8 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 		}
 		pr.db.SetOperationStatus(context.WithoutCancel(bg), opID, domain.OperationSucceeded, initiativeID)
 		r.log.Info("plan approval complete", "initiative", initiativeID, "status", status)
+		// A plan held at autopilot.plan_gate: approving it releases the run.
+		r.startAutopilot(pr, projectID, initiativeID)
 	})
 	return opID, nil
 }
@@ -2524,6 +2535,11 @@ func (r *Runtime) reconcileStaleOperations(ctx context.Context, pr *projectRunti
 			_ = pr.db.SetOperationFailed(ctx, op.ID, domain.OperationFailed,
 				"the daemon restarted while this operation was running, so it could not finish")
 			if op.InitiativeID == "" {
+				continue
+			}
+			// An autopilot run that a restart interrupted is paused and resumed,
+			// not failed.
+			if r.resumeInterruptedAutopilot(ctx, pr, op) {
 				continue
 			}
 			// Only an initiative this operation actually claimed. Not every
