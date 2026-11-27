@@ -75,6 +75,10 @@ func InitConfig(rootPath string) error {
 	hCfg.Network = config.NetworkDisabled
 	hCfg.Review = config.ReviewConfig{MaxCycles: 3}
 	hCfg.Providers = map[string]config.ProviderConfig{}
+	// New projects start with autopilot on and every cap written out, plus a
+	// measured-spend cap (milestone 10, §2). Existing projects keep their file.
+	hCfg.Autopilot = config.NewProjectAutopilot()
+	hCfg.Budget.DefaultInitiativeUSD = config.InitDefaultInitiativeUSD
 	if err := writeYAML(filepath.Join(dir, harnessYAML), hCfg); err != nil {
 		return err
 	}

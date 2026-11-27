@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/devarispbrown/idea-harness/internal/config"
 )
 
 // TestInitConfigWritesGitignore pins the review defect D fix: `idea init`
@@ -65,5 +67,29 @@ func TestInitConfigCreatesCommittableConfig(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(root, ".idea-harness", "roles"))
 	if err != nil || len(entries) == 0 {
 		t.Errorf("expected .idea-harness/roles/ to be populated, err=%v entries=%d", err, len(entries))
+	}
+}
+
+// TestInitConfigEnablesAutopilot pins milestone 10 §2 (R4/R8): a new project's
+// harness.yaml has autopilot on with every cap spelled out and a $20 measured
+// spend cap, and the file loads under the same validation as any other.
+func TestInitConfigEnablesAutopilot(t *testing.T) {
+	root := t.TempDir()
+	if err := InitConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(filepath.Join(root, ".idea-harness"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := cfg.Harness.Autopilot
+	if !a.Enabled || a.PRDGate || a.PlanGate || a.ReleaseGate || !a.AutoMergeEnabled() {
+		t.Fatalf("autopilot = %+v, want enabled with every gate off and auto_merge on", a)
+	}
+	if a.MaxRoundsPerTask != 3 || a.MaxReleaseMinutes != 60 || a.MaxParallelTasks != 1 {
+		t.Fatalf("caps = %+v, want the documented defaults written out", a)
+	}
+	if cfg.Harness.Budget.DefaultInitiativeUSD != 20 {
+		t.Fatalf("budget.default_initiative_usd = %v, want 20", cfg.Harness.Budget.DefaultInitiativeUSD)
 	}
 }
