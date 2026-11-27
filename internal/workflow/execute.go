@@ -3563,6 +3563,12 @@ func (e *Engine) mostRecentGitCommitWarning(ctx context.Context, initiativeID st
 // Idempotent: a repeat call returns the already-recorded PR URL rather than
 // opening a second PR for the same branch.
 func (e *Engine) CreatePR(ctx context.Context, initiativeID string) (string, error) {
+	return e.createPR(ctx, initiativeID, "")
+}
+
+// createPR is CreatePR with a base branch for the pull request; empty lets
+// `gh` use the repository's default branch.
+func (e *Engine) createPR(ctx context.Context, initiativeID, base string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -3609,6 +3615,7 @@ func (e *Engine) CreatePR(ctx context.Context, initiativeID string) (string, err
 	}
 	url, err := git.CreatePR(ctx, e.rootFor(initiativeID), git.PRRequest{
 		Branch: ini.GitBranch,
+		Base:   base,
 		Title:  ini.Title,
 		Body:   body,
 	})

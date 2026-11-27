@@ -42,6 +42,18 @@ const (
 	apEvResumed = "autopilot.resumed"
 	apEvDone    = "autopilot.finished"
 
+	// Events the run emits for what reads them (the notification bus, the web
+	// UI's event stream) rather than for its own bookkeeping. The first four
+	// are notifications (§4.7; apEvPaused is the fifth); the rest say how the
+	// run and its release ended.
+	apEvReady      = "autopilot.ready_for_review"
+	apEvEscalated  = "autopilot.escalated"
+	apEvCapHit     = "autopilot.cap_hit"
+	apEvNoProgress = "autopilot.no_progress"
+	apEvMerged     = "autopilot.merged"
+	apEvMergeSkip  = "autopilot.merge_skipped"
+	apEvComplete   = "autopilot.complete"
+
 	apOutcomeApplied = "applied"
 	apOutcomeFix     = "fix"
 	apOutcomeParked  = "parked"
@@ -88,6 +100,12 @@ type apRecord struct {
 	Signals   []string              `json:"signals,omitempty"`
 	Reason    domain.JudgmentReason `json:"reason,omitempty"`
 	Why       string                `json:"why,omitempty"`
+	// Summary and Inbox are on the notification events: the report in one
+	// line, and how many items wait for a person.
+	Summary string `json:"summary,omitempty"`
+	Inbox   int    `json:"inbox,omitempty"`
+	// MergeSHA is on apEvMerged.
+	MergeSHA string `json:"merge_sha,omitempty"`
 }
 
 type apEntry struct {
@@ -141,6 +159,18 @@ type apTaskState struct {
 	Last       []string // signals of the last round that failed; nil after a success
 	ParkReason domain.JudgmentReason
 	ParkWhy    string
+	// Limit is the rounds the task may use before its next park, when an unpark
+	// set one (apRecord.Round on an unpark); zero means max_rounds_per_task.
+	Limit int
+}
+
+// roundLimit is how many rounds the task may use now: what a resume granted,
+// or the configured cap.
+func (t *apTaskState) roundLimit(max int) int {
+	if t != nil && t.Limit > 0 {
+		return t.Limit
+	}
+	return max
 }
 
 type apState struct {
@@ -192,7 +222,7 @@ func apFold(entries []apEntry) apState {
 				continue
 			}
 			t := task(en.Rec)
-			t.Parked, t.Rounds, t.Last = false, 0, nil
+			t.Parked, t.Rounds, t.Last, t.Limit = false, 0, nil, en.Rec.Round
 		case apEvReplan:
 			st.Replans++
 		case apEvPaused:
@@ -432,6 +462,8 @@ func (e *Engine) apFinish(ctx context.Context, initiativeID string) (*DriveResul
 		}
 		why := "complete; the merge failed: " + err.Error()
 		e.apAppend(ctx, initiativeID, apEvDone, apRecord{Outcome: "complete", Why: why})
+		e.apAppend(ctx, initiativeID, apEvComplete, apRecord{Outcome: "complete", Why: why})
+		e.apNotify(ctx, initiativeID, apEvReady, apRecord{Outcome: "complete", Why: why})
 		return &DriveResult{Outcome: DriveComplete, Why: why}, nil
 	}
 	why := "complete"
@@ -444,6 +476,8 @@ func (e *Engine) apFinish(ctx context.Context, initiativeID string) (*DriveResul
 		}
 	}
 	e.apAppend(ctx, initiativeID, apEvDone, apRecord{Outcome: "complete", Why: why})
+	e.apAppend(ctx, initiativeID, apEvComplete, apRecord{Outcome: "complete", Why: why})
+	e.apNotify(ctx, initiativeID, apEvReady, apRecord{Outcome: "complete", Why: why})
 	return &DriveResult{Outcome: DriveComplete, Why: why, Release: out}, nil
 }
 
@@ -632,9 +666,9 @@ func (e *Engine) apSettleOne(ctx context.Context, initiativeID string, task doma
 	case t.Rounds >= 2 && len(t.Last) > 0 && apSubset(t.Last, signals):
 		return e.apParkTask(ctx, initiativeID, task, cs, domain.JudgmentFixRoundsExhausted,
 			fmt.Sprintf("no progress: round %d failed with %s, the same as (or more than) the round before", t.Rounds, strings.Join(signals, ", ")), signals)
-	case t.Rounds >= ap.RoundsPerTask():
+	case t.Rounds >= t.roundLimit(ap.RoundsPerTask()):
 		return e.apParkTask(ctx, initiativeID, task, cs, domain.JudgmentFixRoundsExhausted,
-			fmt.Sprintf("%d of %d rounds used and %s is still failing: %s", t.Rounds, ap.RoundsPerTask(), cs.HumanID, strings.Join(signals, ", ")), signals)
+			fmt.Sprintf("%d of %d rounds used and %s is still failing: %s", t.Rounds, t.roundLimit(ap.RoundsPerTask()), cs.HumanID, strings.Join(signals, ", ")), signals)
 	}
 	if err := e.apSendBack(ctx, initiativeID, task, cs); err != nil {
 		return err
@@ -689,6 +723,7 @@ func (e *Engine) apParkTask(ctx context.Context, initiativeID string, task domai
 	}
 	e.apAppend(ctx, initiativeID, apEvResult, apRecord{Task: task.Code, TaskID: task.ID, ChangeSet: csRef, Round: round, Outcome: apOutcomeParked, Signals: signals})
 	e.apAppend(ctx, initiativeID, apEvPark, apRecord{Task: task.Code, TaskID: task.ID, ChangeSet: csRef, Round: round, Reason: reason, Why: why, Signals: signals})
+	e.apNotify(ctx, initiativeID, apParkEvent(reason), apRecord{Task: task.Code, TaskID: task.ID, ChangeSet: csRef, Reason: reason, Why: task.Code + ": " + why})
 	if e.log != nil {
 		e.log.Warn("autopilot parked a task", "initiative", initiativeID, "task", task.Code, "reason", reason, "why", why)
 	}
@@ -699,13 +734,21 @@ func (e *Engine) apParkTask(ctx context.Context, initiativeID string, task domai
 // set of rounds. It is what resolving a parked task calls. taskRef is a task
 // code (TASK-n) or id.
 func (e *Engine) UnparkAutopilotTask(ctx context.Context, initiativeID, taskRef string) error {
+	return e.UnparkAutopilotTaskRounds(ctx, initiativeID, taskRef, 0)
+}
+
+// UnparkAutopilotTaskRounds is UnparkAutopilotTask with a limit on how many
+// rounds the task may use next: `idea resolve` and the resume endpoint give a
+// parked task one more round, not the whole cap again, so a task that cannot
+// be fixed does not loop. Zero means the configured max_rounds_per_task.
+func (e *Engine) UnparkAutopilotTaskRounds(ctx context.Context, initiativeID, taskRef string, rounds int) error {
 	tasks, err := e.db.ListTasks(ctx, initiativeID)
 	if err != nil {
 		return err
 	}
 	for _, t := range tasks {
 		if t.ID == taskRef || strings.EqualFold(t.Code, taskRef) {
-			e.apAppend(ctx, initiativeID, apEvUnpark, apRecord{Task: t.Code, TaskID: t.ID})
+			e.apAppend(ctx, initiativeID, apEvUnpark, apRecord{Task: t.Code, TaskID: t.ID, Round: rounds})
 			return nil
 		}
 	}
@@ -723,7 +766,8 @@ func (e *Engine) apParkedResult(ctx context.Context, initiativeID string) (*Driv
 	if reason == "" {
 		reason, why = domain.JudgmentFixRoundsExhausted, "the tasks left cannot run"
 	}
-	return e.apParkRun(ctx, initiativeID, reason, why)
+	// Each of these tasks announced its own park; the run ending is not news.
+	return e.apParkRunNotify(ctx, initiativeID, reason, why, false)
 }
 
 func apFirstPark(st apState) (domain.JudgmentReason, string) {
@@ -747,6 +791,10 @@ func apFirstPark(st apState) (domain.JudgmentReason, string) {
 // reason (a spending cap parks through the budget's own record, so raising the
 // cap puts it back). The tasks that finished stay finished.
 func (e *Engine) apParkRun(ctx context.Context, initiativeID string, reason domain.JudgmentReason, why string) (*DriveResult, error) {
+	return e.apParkRunNotify(ctx, initiativeID, reason, why, true)
+}
+
+func (e *Engine) apParkRunNotify(ctx context.Context, initiativeID string, reason domain.JudgmentReason, why string, notify bool) (*DriveResult, error) {
 	ini, err := e.db.GetInitiative(ctx, initiativeID)
 	if err != nil {
 		return nil, err
@@ -767,6 +815,9 @@ func (e *Engine) apParkRun(ctx context.Context, initiativeID string, reason doma
 		}
 	}
 	e.apAppend(ctx, initiativeID, apEvPark, apRecord{Reason: reason, Why: why})
+	if notify {
+		e.apNotify(ctx, initiativeID, apParkEvent(reason), apRecord{Reason: reason, Why: why})
+	}
 	res := &DriveResult{Outcome: DriveParked, Reason: reason, Why: why}
 	if st, err := e.apState(ctx, initiativeID); err == nil {
 		res.Parked = e.apParkedList(st)
@@ -875,7 +926,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // MarkAutopilotPaused journals that a run was interrupted (a daemon restart),
 // so the next DriveAutopilot says it resumed. The caller releases the claim.
 func (e *Engine) MarkAutopilotPaused(ctx context.Context, initiativeID, why string) {
-	e.apAppend(ctx, initiativeID, apEvPaused, apRecord{Why: why})
+	e.apNotify(ctx, initiativeID, apEvPaused, apRecord{Why: why})
 }
 
 // Report ----------------------------------------------------------------------
@@ -912,6 +963,24 @@ type AutopilotReport struct {
 	MaxRoundsPerTask int `json:"max_rounds_per_task"`
 	MaxRounds        int `json:"max_rounds"`
 	MaxMinutes       int `json:"max_minutes"`
+
+	// The rest is what the run report prints (autopilot_report.go).
+	Branch       string              `json:"branch"`
+	StartBranch  string              `json:"start_branch"`
+	Requirements []ReportRequirement `json:"requirements"`
+	Hotspots     ReportHotspots      `json:"hotspots"`
+	// Merge is how the release branch ended: nil while the run has not
+	// finished (nothing was decided yet).
+	Merge *ReleaseMerge `json:"merge"`
+	// InboxCount is how many open items wait for a person.
+	InboxCount int `json:"inbox_count"`
+	// Demo is true on the demo provider: the output is synthetic.
+	Demo bool `json:"demo"`
+	// CommitsUnsigned is always true: harness commits are made with
+	// commit.gpgsign=false, so they carry no signature.
+	CommitsUnsigned bool `json:"commits_unsigned"`
+	// Summary is the report in one line, for a notification.
+	Summary string `json:"summary"`
 }
 
 // ManualCriterion is one acceptance criterion a person has to decide.
@@ -924,6 +993,20 @@ type ManualCriterion struct {
 
 // AutopilotReport reads a run's report data.
 func (e *Engine) AutopilotReport(ctx context.Context, initiativeID string) (*AutopilotReport, error) {
+	rep, err := e.autopilotReportBase(ctx, initiativeID)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.fillReport(ctx, initiativeID, rep); err != nil {
+		return nil, err
+	}
+	return rep, nil
+}
+
+// autopilotReportBase is the part of the report that comes from the journal,
+// the tasks and the spend. The inbox is built on it, so it must not build the
+// inbox itself.
+func (e *Engine) autopilotReportBase(ctx context.Context, initiativeID string) (*AutopilotReport, error) {
 	st, err := e.apState(ctx, initiativeID)
 	if err != nil {
 		return nil, err

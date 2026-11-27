@@ -15,6 +15,10 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/review"
 )
 
+// tamperFindingLead starts the text of every tamper finding. The run report
+// finds them again by it.
+const tamperFindingLead = "This change set deletes, skips or edits what an acceptance criterion's verify command runs"
+
 // The tamper check. A verify command is only as good as what it runs, so a
 // change set that makes the thing it runs quiet, instead of making the
 // criterion hold, gets a deterministic BLOCKING finding. It reuses
@@ -671,7 +675,7 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 		Severity:     domain.SeverityHigh,
 		Confidence:   domain.ConfidenceHigh,
 		Category:     "acceptance",
-		Finding: fmt.Sprintf("This change set deletes, skips or edits what an acceptance criterion's verify command runs (%d item(s)): "+
+		Finding: fmt.Sprintf(tamperFindingLead+" (%d item(s)): "+
 			"a verify that passes this way is not evidence the criterion holds.", len(hits)),
 		Evidence: strings.Join(lines, "\n"),
 		Impact: "The criterion's verify command would pass because the test or script it relies on was removed, " +

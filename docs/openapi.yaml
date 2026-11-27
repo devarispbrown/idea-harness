@@ -993,13 +993,23 @@ paths:
       tags: [initiatives]
       operationId: resumeAutopilot
       summary: Unpark the run's parked tasks and restart the driver
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task: { type: string, description: "Resume only this parked task (TASK-n)." }
       description: |
-        Gives every parked task a fresh set of rounds and starts the driver if none is running. A
-        run parked at a cap or on a hard stop stays parked until the cause is gone (the cap raised,
-        the finding resolved); resuming then parks it again and says why. Returns the status after
-        the driver was started.
+        Gives every parked task one more round (`task` in the body names a single one) and starts
+        the driver if none is running. A task that fails that round is parked again with the new
+        reason. A cap that is still reached parks the run again at once and says so. Returns the
+        status after the driver was started.
 
-        Refused with `409` when autopilot is off for the project.
+        Refused with `409` when autopilot is off for the project, or the run is parked on
+        something resuming cannot clear: the PRD or plan review (approve or revise it), or the
+        measured-dollar budget (raise it).
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "200":

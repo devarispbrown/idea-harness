@@ -54,6 +54,11 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/logs", s.handleLogs)
 
 	m.HandleFunc("GET /api/v1/projects/{projectId}/queue", s.handleQueue)
+	m.HandleFunc("GET /api/v1/projects/{projectId}/inbox", s.handleInbox)
+	m.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot", s.handleAutopilotStatus)
+	m.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/autopilot/resume", s.handleAutopilotResume)
+	m.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/release/approve", s.handleReleaseApprove)
+	m.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/release/discard", s.handleReleaseDiscard)
 
 	m.HandleFunc("GET /api/v1/projects/{projectId}/providers", s.handleListProviders)
 	m.HandleFunc("PUT /api/v1/projects/{projectId}/providers", s.handleUpdateProviders)
