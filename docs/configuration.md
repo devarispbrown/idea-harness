@@ -134,6 +134,20 @@ outcomes:
 budget:
   default_initiative_usd: 0
 
+# Autopilot: run an initiative end to end on its own branch, in its own git
+# worktree, with no human action. `idea init` writes this block with
+# enabled: true; a project without it behaves as it always did. See "Autopilot".
+autopilot:
+  enabled: false
+  prd_gate: false               # stop for a human at the PRD
+  plan_gate: false              # stop for a human at the plan
+  release_gate: false           # stop for a human at the finished release
+  auto_merge: true              # merge idea/<slug> into the starting branch when done
+  max_rounds_per_task: 3        # fix rounds one task gets
+  max_rounds_per_release: 0     # 0 = 3 x tasks, at most 30
+  max_release_minutes: 60       # agent minutes per release
+  max_parallel_tasks: 1         # reserved; only 1 is honoured today
+
 # Scheduled background jobs, every one off until enabled. See "Automations".
 automations:
   metric_measurement:
@@ -195,6 +209,7 @@ Top-level fields:
 | `outcomes.measure_timeout_seconds` | bound on one `command` source; past it the measurement fails and nothing is recorded | `120` |
 | `outcomes.allow_url_sources` | fetch metrics' `url` sources at all. Off by default: it is the one measurement path that reaches the network, and `network: enabled` (which is about research) does not imply it | `false` |
 | `budget.default_initiative_usd` | spending cap for every initiative without its own (`idea budget`), checked before every model call and before the coding agent starts; reaching it parks the initiative on `needs_human_judgment` (`budget_exceeded`). See "Budget" below | `0` (no cap) |
+| `autopilot.*` | `enabled`, `prd_gate`, `plan_gate`, `release_gate`, `auto_merge`, `max_rounds_per_task`, `max_rounds_per_release`, `max_release_minutes`, `max_parallel_tasks`. See "Autopilot" below | off; `idea init` writes it on |
 | `automations.metric_measurement.enabled` | measure each command/url metric on its own `cadence` (at most every 15 minutes). See "Automations" below | `false` |
 | `automations.eval.*` | `enabled`, `model`, `interval_hours`, `max_cost_usd`, `suite`, `cases`, `baseline` — the scheduled `idea eval`. See "Automations" below | off |
 | `demo.cost_per_call_usd` | makes every demo-provider call report this cost, so a spending cap can be reached without a real provider (CI, the browser suite) | `0` |
@@ -1047,6 +1062,64 @@ context (HTTPS or `localhost`) and a browser that can reach
 its push service (Google's, Mozilla's or Apple's); a plain-HTTP Tailscale IP is neither. The
 daemon's VAPID key is generated on first use in `<state root>/push/vapid.json`; deleting it orphans
 every subscription.
+
+## Autopilot
+
+`autopilot` lets an initiative run from the idea to committed, verified code without a human
+action. Nothing here changes a project that leaves `autopilot.enabled` false, and a re-save of an
+existing `harness.yaml` adds no `autopilot` key to it. `idea init` is the only thing that turns it
+on, and only for the new project it creates: in a git repository it writes `autopilot.enabled:
+true` and the caps below spelled out. In a folder that is not a git repository it leaves the
+`autopilot` block out, because enabled there would refuse every execute; run `git init`, make a
+first commit and set `autopilot.enabled: true` to turn it on later. Either way it writes
+`budget.default_initiative_usd: 20`.
+
+| Key | Meaning | Default |
+|---|---|---|
+| `enabled` | run initiatives in a release worktree (below) | `false` in code; `true` in a file `idea init` writes |
+| `prd_gate` / `plan_gate` / `release_gate` | stop for a human at the PRD, the plan, the finished release | `false` |
+| `auto_merge` | when the initiative is done, merge `idea/<slug>` into the branch that was checked out at start (`--no-ff`) | `true` |
+| `max_rounds_per_task` | fix rounds one task gets before it is parked | `3` |
+| `max_rounds_per_release` | fix rounds for the whole release; `0` means `3 × tasks`, at most `30` | `0` |
+| `max_release_minutes` | agent minutes for the whole release | `60` |
+| `max_parallel_tasks` | reserved for parallel tasks; only `1` is honoured | `1` |
+
+The caps are always finite. A value of `0` means "use the default"; a negative value is a
+validation error (`config: harness.autopilot.<key> must be positive`), so a config can never be
+unbounded. Measured spend is capped separately by `budget.default_initiative_usd`; it does not see
+executors that report no cost, which is why the minute cap exists. A cap is checked between rounds,
+so a run can overshoot one by up to one round.
+
+### The release worktree
+
+When autopilot is enabled, the first execution of an initiative creates a git worktree at
+`.idea/worktrees/<slug>` on a new branch `idea/<slug>`, started from `HEAD`. The harness adds
+`/.idea/` to your repository's `.git/info/exclude` (a local file; it never edits a tracked one) so
+the worktree does not show up in your `git status`. For that initiative the worktree is the workspace for
+everything: seeding the agent's copy, detecting the build and test commands, the stale-base check,
+apply, revert, commits and the product graph. Autopilot never commits in your own checkout.
+
+- A project that is not a git repository is refused with an error saying so.
+- A dirty checkout is **not** refused. The harness warns, lists the dirty paths and says they are
+  not in the branch, because the worktree starts from `HEAD`, not from your working tree.
+- Dependencies that git ignores (`node_modules`, a virtualenv) are not in a fresh worktree. Install
+  them with the existing `verify.setup.prepare` step.
+- Each applied change set is one commit, with repository hooks disabled, whose subject is
+  `<TASK-n>: <title> [REQ-a, REQ-b] (CHG-n)`. The same subject is used when
+  `git.branch_per_initiative` is on and autopilot is off.
+
+### Auto-merge
+
+When the initiative reaches `done` and `auto_merge` is true, `release_gate` is false and no task
+is parked, the harness merges `idea/<slug>` into the branch that was checked out when the worktree
+was created, with `--no-ff` and repository hooks disabled. It then removes the worktree and keeps
+the `idea/<slug>` branch.
+
+The merge is skipped, the commits stay on `idea/<slug>`, and the reason is recorded, when the merge
+would conflict, when git refuses because of uncommitted changes in your checkout, when a task is
+parked, or when `release_gate` is on. It never forces, stashes or resets anything in your
+checkout. Resolve the cause and retry the merge; the retry entry point is
+`Engine.RetryAutopilotMerge`, which `idea release approve` will call once that command exists.
 
 ## Budget
 

@@ -58,6 +58,23 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   build check stores. Details: [`agents.md`](docs/agents.md#what-the-next-run-is-told-when-a-check-failed),
   [`failure-modes.md`](docs/failure-modes.md#6-a-build-or-tests-check-failed).
 
+- **`autopilot` config section and release worktrees (milestone 10, slice S2).** `harness.yaml`
+  gains `autopilot` (`enabled`, `prd_gate`, `plan_gate`, `release_gate`, `auto_merge`,
+  `max_rounds_per_task`, `max_rounds_per_release`, `max_release_minutes`, `max_parallel_tasks`).
+  It is off unless set, so existing projects behave as before and gain no key when saved. With
+  `enabled: true`, an initiative's first execution creates a git worktree at
+  `.idea/worktrees/<slug>` on branch `idea/<slug>`, started from `HEAD`, and seeding, check
+  detection, apply, revert, commits and the quality inputs all use it: autopilot never commits in
+  your own checkout. A project that is not a git repository (or has no commit yet) is refused with
+  an error saying so; a dirty checkout is only a warning that lists the paths, which are not in the
+  branch. When the initiative reaches `complete`, `auto_merge` (default on) merges
+  `idea/<slug>` into the branch checked out at start with `--no-ff`, removes the worktree and keeps
+  the branch; it skips and records why on a conflict, on uncommitted changes git will not merge
+  over, with a parked task, or with `release_gate` on, and never forces, stashes or resets. A cap
+  of `0` uses its default and a negative cap fails validation. `idea init` now writes autopilot on,
+  with the default caps, for a project that is a git repository, and
+  `budget.default_initiative_usd: 20` for every new project. See `docs/configuration.md`.
+
 ### Changed
 
 - **Build and tests checks no longer mount the project at `/repo`.** They run in `/work`, a copy of
@@ -68,6 +85,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   (new `mounts:` line in the check evidence). A project whose test command read `/repo/...` must
   read `/work` (its working directory) instead. The metric `command` source still mounts `/repo`.
   See [`security-model.md`](docs/security-model.md#check-output-in-the-next-runs-brief).
+- **Commit subjects are `<TASK-n>: <title> [REQ-a, REQ-b] (CHG-n)`.** Each applied change set's
+  commit, under `git_commit` or `git.branch_per_initiative`, used to read `CHG-n: <title>`; it now
+  names the task and the requirements it implements. A change set with no task keeps `CHG-n:
+  <title>`.
 - **`GET …/tasks` returns `env_vars`** on each task (the declared environment variables), and the
   tasks table gained an `env_vars` column (migration 53).
 
