@@ -21,6 +21,7 @@ conflict.
 | [dev-tooling.md](dev-tooling.md) | #10 local CI, #12 bundle budget, #13 docs screenshots | #10 revised; #12 chore; #13 deferred |
 | [change-set-preview.md](change-set-preview.md) | #6 preview, #7 screenshot evidence, #9 local-ci in verify | Rework; deferred. #6 and #7 superseded by autopilot staging |
 | [autopilot-mode.md](autopilot-mode.md) | agent self-check, automatic review loop, release gate, staging deploy, spend caps (maintainer decision, 2026-11-08) | Proposed; high impact; reviewed, v1 narrowed |
+| [milestone-10-autopilot.md](milestone-10-autopilot.md) | autopilot CLI and UI experience, executable acceptance criteria; reconciles Milestone 10 with autopilot v1 (2026-11-27) | Proposed; high impact; needs review |
 
 ## Decisions
 
@@ -57,7 +58,7 @@ conflict.
 | 4 | 5a go/no-go: one real ACP smoke run that records whether usage arrives (needs maintainer approval: paid call) | agent-cost-accuracy | S | next |
 | 5 | 5a: count reported spend, manifests on every terminal path, token-only stays unmeasured | agent-cost-accuracy | M | after 4 |
 | 8 | F3.1 + F3.3: verified check results in the next run's brief, run with no `/repo` mount (autopilot review P0) | honest-change-sets | S–M | done (`0e79acf`) |
-| AP | Autopilot v1: worktree release branch, automatic loop, allowlist triage, minute and round caps, notifications, review page | autopilot-mode (Review outcome) | 4–6 weeks | after 5 and 8 |
+| AP | Autopilot v1, now slices S1–S6 of milestone-10-autopilot (S7 parallel tasks later) | milestone-10-autopilot | 7–9 weeks | S1 next; S3 default-on after 5 |
 | 9 | E4.1–E4.3 behaviour-eval rubric, plus one manual real-model run | honest-change-sets | M | later |
 | 10 | #1 cache-aware pricing, rates verified against provider sources | agent-cost-accuracy | M | later |
 

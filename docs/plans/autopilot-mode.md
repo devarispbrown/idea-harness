@@ -1,6 +1,7 @@
 # Autopilot mode: agents do the work, the human reviews releases (decision + plan)
 
-Status: proposed. Nothing here is implemented. Class: **high impact** (AGENTS.md): it changes the
+Status: proposed. Nothing here is implemented. **The Revised v1 below is superseded where it
+conflicts by [milestone-10-autopilot.md](milestone-10-autopilot.md) (2026-11-27).** Class: **high impact** (AGENTS.md): it changes the
 approval model and the README's core promise, adds a change-set status and two tables, gives the
 agent a new tool, and runs a user-supplied deploy command with network and credentials on code no
 human approved. It needs an independent review before Phase A1 and of each phase before merge.
