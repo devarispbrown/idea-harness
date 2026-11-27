@@ -443,3 +443,26 @@ func TestConsolidatedRouting(t *testing.T) {
 		}
 	})
 }
+
+// TestRunRetriesAFailedInitiative: `idea retry` is an alias of `idea run`, so
+// run on a failed initiative re-runs the phase that failed instead of printing
+// the failure and stopping.
+func TestRunRetriesAFailedInitiative(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	f.json("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot", map[string]any{"state": "off"})
+	f.seedNextSequence(&scriptedNext{actions: []string{"failed"}, reason: "framing: status 401"}, "succeeded")
+	f.json("POST /api/v1/projects/{projectId}/initiatives/{id}/retry", map[string]any{"operation_id": ""})
+	f.providers.DefaultModel = "demo/demo"
+
+	_, stderr, err := run(t, "run")
+	if err != nil {
+		t.Fatalf("run on a failed initiative: %v", err)
+	}
+	if !f.asked("/retry") {
+		t.Errorf("run must re-run the failed phase: %v", f.requests)
+	}
+	if !strings.Contains(stderr, "status 401") {
+		t.Errorf("run should say why it is retrying, got %q", stderr)
+	}
+}

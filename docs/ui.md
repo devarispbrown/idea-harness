@@ -57,12 +57,12 @@ nothing in it.
 | `#/i/<initiativeId>/health` | Graph health |
 | `#/i/<initiativeId>/lineage/<type>/<ref>` | One Product Graph node's lineage. `<type>` is a graph node type (`requirement`, `task`, `decision`, `assertion`, `artifact`, `context_doc`, `objective`, `metric`, `change_set`, `quality_result`, `question`, `run`); `<ref>` is its code (`REQ-3`, `CHG-1`), an artifact kind, a quality dimension, or an id |
 | `#/i/<initiativeId>/gaps` | Every Product Graph gap |
-| `#/i/<initiativeId>/outcomes` | Outcomes dashboard |
+| `#/i/<initiativeId>/outcomes` | Outcomes dashboard (experimental, see [below](#experimental-features)) |
 | `#/i/<initiativeId>/quality` | Quality scorecard and history |
 | `#/i/<initiativeId>/doc/<artifactId>[/<version>]` | Document reader |
 | `#/i/<initiativeId>/diff/<fromArtifactId>/<toArtifactId>` | Artifact version diff |
-| `#/automations` | **Automations** — every scheduled background job (Linear inbound polling, metric measurement, eval), each off until enabled, with its schedule, last and next run, history and Run now; reached from the sidebar's **Automations** button and the command palette |
-| `#/runs` | **Remote runs** — every OpenHands remote run in the project, across initiatives, newest first (`GET …/remote-runs`, at most 200; `idea runs remote --all`), each linking to its initiative's Build; **Only runs not yet over** adds `?active=true`. Reached from the sidebar's **Remote runs** button and the command palette |
+| `#/automations` | (experimental) **Automations** — every scheduled background job (Linear inbound polling, metric measurement, eval), each off until enabled, with its schedule, last and next run, history and Run now; reached from the sidebar's **Automations** button and the command palette |
+| `#/runs` | (experimental) **Remote runs** — every OpenHands remote run in the project, across initiatives, newest first (`GET …/remote-runs`, at most 200; `idea runs remote --all`), each linking to its initiative's Build; **Only runs not yet over** adds `?active=true`. Reached from the sidebar's **Remote runs** button and the command palette |
 | `#/settings` | Settings |
 
 Every route may carry a **project prefix**, `#/p/<projectId>/…` — `#/p/<projectId>/i/<id>/build`
@@ -74,6 +74,33 @@ naming a project the daemon does not serve renders **Project not found**.
 The daemon additionally serves the API reference at
 [`/api-reference`](http://127.0.0.1:8787/api-reference) and the spec at `/openapi.yaml` and
 `/openapi.json`. Those are separate pages, not part of this app.
+
+## Experimental features
+
+The deferred features stay out of the way until `experimental.<name>: true` is set in
+`.idea-harness/harness.yaml` ([configuration → experimental](configuration.md#experimental)). With a
+flag off, the sidebar has no **Outcomes** link (under Product graph), no **Automations** and no
+**Remote runs** button; the ⌘K palette does not offer them; Settings → Integrations lists Slack and
+Linear but not the Telegram and email channels; and Settings has no **Remote access** section (the
+signed-in browsers). The pages themselves still open from a link someone already has, and the API
+behind them keeps answering. A project that already uses a feature (an objective exists, a Telegram
+channel is configured, a browser is paired, an eval automation is scheduled, the executor is
+OpenHands) keeps it listed without the flag; Settings then shows one line suggesting the flag.
+
+The shell reads `GET /projects/{projectId}/experimental` once per project (and again when Settings
+is opened). Until it answers nothing experimental is listed; if it cannot be read (an older daemon),
+everything is, so a failed request never hides a user's data (`web/src/experimental.ts`).
+
+| Flag | Sidebar, palette and Settings |
+|---|---|
+| `outcomes` | Outcomes under Product graph; the ⌘K "Outcomes" entry |
+| `channels` | Telegram and email in Settings → Integrations |
+| `automations` | Automations in the sidebar and the palette |
+| `openhands` | Remote runs in the sidebar and the palette |
+| `remote`, `pairing` | Settings → Remote access (either one lists it; a paired browser always sees it) |
+| `capture` | no UI of its own; `idea capture` only |
+
+Web push and Slack are never gated.
 
 ## Layout
 
@@ -332,7 +359,13 @@ viewport and whether or not Build has started.
 The header reads `<executor> executor`, with `· placeholder code` appended only for `internal`.
 Above the cards, the next task's **Run TASK-n: <title>** button, and under it a labelled **Note to
 the agent for TASK-n** field — appended to the implementer's brief, as `idea execute --note` does. A
-failed run's banner has its own note field for its **Retry**. A **Spending cap** card shows the initiative's meter — spent against its cap, model
+failed run's banner has its own note field for its **Retry**. The run button and the change-set cards
+are what the page leads with; everything about setup sits behind one collapsed **Setup & details**
+row, whose summary counts the environment variables still required (`· 2 env variables required`).
+It holds the **Spending cap** card, **Required environment variables** and, when
+`git.branch_per_initiative` made one, the branch and pull-request card, and it opens by itself while
+the initiative is stopped at its cap, because the cap is raised there; a person's own toggle is kept.
+The **Spending cap** card shows the initiative's meter — spent against its cap, model
 calls and the coding agent split out, and a plain statement when the agent's spend is not counted
 (hermes and omp report none) — with a field to set this initiative's own cap (**Set cap**, or
 **Raise cap** when it is stopped at one) and **Use project default**; raising a cap past the spend

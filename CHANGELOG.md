@@ -161,6 +161,39 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Changed
 
+- **The CLI is consolidated to 26 top-level commands (milestone 10, slice S6).** `idea help` listed
+  61 commands (112 rows with their sub-commands); it now lists the loop: `init`, `new`, `run`,
+  `watch`, `status`, `inbox`, `resolve`, `approve`, `reject`, `verify`, `revert`, `release`, `pr`,
+  `show`, `trace`, `gaps`, `setup`, `config`, `doctor`, `channel`, `ui`, `mcp`, `steer`, `cancel`,
+  `version`, `help`. **Every old command still works**, with the same output and exit code, and
+  prints one line on stderr naming its replacement (`note: 'idea next' is now 'idea run'`), so
+  `--json` on stdout stays clean. What replaced what: `next`/`advance`/`execute`/`retry` and a bare
+  `verify` are `run` (which now also re-runs a failed initiative); `changed` is `status --changed`;
+  `decisions`/`questions`/`triage`/`reviews` are `inbox --kind …`; `answer`, `reopen-decision`
+  (`--reopen`), `accept-recommendations` (`--accept-all`), `disposition` and `assumption` are
+  `resolve`; `approve-plan`, `apply` and `review … approve` are `approve PLAN|CHG-n`; `revise`,
+  `revise-plan` and `review … reject|changes_requested` are `reject PRD|PLAN|CHG-n`; `prd`, `plan`,
+  `tasks`, `explain`, `diff`, `change`, `changes` and `export` are `show … [--export]`; `why` and
+  `impact` are `trace`; `risk` is `gaps --risk`; `logs` and `run events` are `watch --log` and
+  `watch --events`; `model`, `key`, `env` and `executors setup` are `setup model|key|env|executor`.
+  `docs/cli.md` lists each in its own table. **`idea approve CHG-n` now applies the change set only
+  when autopilot drives that initiative**; otherwise it approves and prints `idea approve CHG-n
+  --apply` (`--apply` / `--no-apply` override). Plan editing (`add-task`, `merge-tasks`,
+  `split-task`, `depends-on`, `reorder`) is unchanged but hidden, as are `docs`, `budget`, `daemon`,
+  `dev`, `eval`, `integrations`, `reopen-phase` and `executors`. `idea ui` with no argument now
+  prints the web UI's address.
+- **Deferred features are behind `experimental.<name>: true`.** Outcome metrics and objectives
+  (`outcomes`), the Telegram and email channels (`channels`), capture tokens (`capture`), remote
+  access (`remote`), UI pairing and sessions (`pairing`), scheduled eval automations and the
+  Automations page (`automations`) and OpenHands remote runs (`openhands`) leave `idea help`, the
+  web sidebar and palette, Settings and the docs index until their flag is set. Nothing stops
+  working: the commands and every API endpoint answer as before, and a feature the project already
+  uses (an objective, a configured Telegram channel, a capture token, a paired browser, an
+  allowed host, a scheduled automation, an OpenHands executor) stays listed without the flag, with
+  one line suggesting it. Web push and Slack are never gated. New: `GET
+  /projects/{projectId}/experimental`. See `docs/configuration.md#experimental`.
+- **The README and quickstart lead with the autopilot quick start** (`idea init`, `idea new "<idea>"
+  --autopilot`), with the manual path after it, and no longer say every change set needs a human.
 - **Build and tests checks no longer mount the project at `/repo`.** They run in `/work`, a copy of
   the project plus the agent's changes, and nothing the harness runs reads `/repo`; the mount only
   let the agent's own test code print files the agent was never given, such as `.env`, possibly

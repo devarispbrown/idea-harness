@@ -6,6 +6,33 @@ loop, from a one-line idea to a verified codebase. Follow along in a fresh direc
 > Prefer the short version? The ["Quick start" section of the README](../README.md) shows the same
 > commands in one block. This guide adds the "what's happening and why" around each step.
 
+## The fast path: autopilot
+
+In a git repository that has at least one commit, this is the whole run:
+
+```bash
+idea init
+idea new "<your idea>" --autopilot
+```
+
+`idea init` turns autopilot on for the new project and writes its caps (3 rounds per task, 60 agent
+minutes, a $20 measured-spend cap). `idea new --autopilot` follows the run to its end: the PRD, the
+plan and every change set are approved by `autopilot` instead of you, built in a worktree on
+`idea/<slug>` (your checkout is never touched), problems go back to the agent as fix rounds, and the
+finished branch is merged into the branch you started on. It prints a run report, which `idea
+release show` prints again. With no key it runs on the demo provider and the report says `DEMO`.
+
+It stops for you only at a **hard stop** (a credential in the change set, an escape from the
+workspace, a command that would run on your machine, a corrupt blob) or when a **cap** is reached.
+Then `idea inbox` lists what is waiting, each item with its command, and `idea resolve <id>` clears
+it; `idea watch` follows a run live. Gates are opt-in (`prd_gate`, `plan_gate`, `release_gate`), and
+`auto_merge: false` leaves the finished branch for `idea release approve` (or `--pr`). Every key is
+in [configuration → autopilot](configuration.md#autopilot).
+
+The rest of this guide is the manual path, where you hold each gate yourself: use it in a folder
+that is not a git repository, or set `autopilot.enabled: false`. Old command names (`idea next`,
+`idea review`, `idea apply`, …) still work and print one line naming what replaced them.
+
 ## 1. Create a project
 
 ```bash

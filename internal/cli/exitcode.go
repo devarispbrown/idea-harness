@@ -77,7 +77,7 @@ var exitClasses = []exitClass{
 	{6, kindDaemonUnavailable, "the daemon could not be reached, started, or is not initialized", "`idea daemon status` checks it, `idea logs` shows why it stopped, `idea doctor` diagnoses"},
 	{7, kindUnauthorized, "the daemon rejected this CLI's token or origin (HTTP 401, 403)", "`idea daemon stop`; the next command starts a daemon that reads this CLI's token"},
 	{8, kindConfigInvalid, "the project's configuration is invalid or incomplete: harness.yaml does not parse (HTTP 422), `idea config validate` found errors, or no model or API key is configured", "`idea config validate` lists the problems in .idea-harness/harness.yaml"},
-	{9, kindRunFailed, "work the daemon ran failed or was cancelled: an operation, an initiative, or an executor smoke run. Model and provider failures surface here, with the provider's reason", "`idea status` shows where it is, `idea logs` has the full text, `idea retry` re-runs a failed initiative"},
+	{9, kindRunFailed, "work the daemon ran failed or was cancelled: an operation, an initiative, or an executor smoke run. Model and provider failures surface here, with the provider's reason", "`idea status` shows where it is, `idea watch --log` has the full text, `idea run` re-runs a failed initiative"},
 }
 
 func classOf(k errKind) exitClass {

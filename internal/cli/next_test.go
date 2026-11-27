@@ -191,7 +191,7 @@ func TestNextOnAFailedInitiativeFails(t *testing.T) {
 	if !strings.Contains(err.Error(), reason) {
 		t.Errorf("error %q does not name the failure reason", err)
 	}
-	if !strings.Contains(err.Error(), "idea retry") {
+	if !strings.Contains(err.Error(), "idea run") {
 		t.Errorf("error %q does not name the recovery command", err)
 	}
 }
@@ -231,7 +231,7 @@ func TestFailedWithNoReasonStillNamesTheRecovery(t *testing.T) {
 	if !strings.Contains(err.Error(), "no reason was recorded") {
 		t.Errorf("error %q does not say the reason is missing", err)
 	}
-	if !strings.Contains(err.Error(), "idea retry") {
+	if !strings.Contains(err.Error(), "idea run") {
 		t.Errorf("error %q does not name the recovery command", err)
 	}
 }

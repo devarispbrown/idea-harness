@@ -517,6 +517,13 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	if st.State == "off" {
+		// A failed initiative is what `idea retry` was for; `run` is the one
+		// command now, so it re-runs the phase that failed rather than
+		// printing the failure and stopping.
+		if step, err := nextAction(c, projectID, iniID); err == nil && step.Action == "failed" {
+			fmt.Fprintln(stderr, muted("the initiative failed ("+strings.TrimSpace(step.FailureReason)+"); re-running the phase that failed"))
+			return cmdRetry(cmdArgs{}, stdout, stderr)
+		}
 		// Autopilot off: the same loop `idea next` has, stopping at a person.
 		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), stdout, stderr); err != nil {
 			return err

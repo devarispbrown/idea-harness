@@ -1,5 +1,10 @@
 # Wiring a channel
 
+> **Experimental.** Slack and web push are always available. The Telegram and email channels below
+> are listed in `idea help` and Settings only with `experimental.channels: true` (or once one is
+> configured); the commands and endpoints work either way. See
+> [configuration → experimental](configuration.md#experimental).
+
 Channels are configured in `harness.yaml` under `integrations:` — **one file** —
 and the `idea channel` command writes it for you, so there is no hand-editing.
 Credentials are **env-var names, never values**.

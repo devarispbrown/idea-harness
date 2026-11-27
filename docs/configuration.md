@@ -134,6 +134,17 @@ outcomes:
 budget:
   default_initiative_usd: 0
 
+# Experimental: bring back features that are not in default help, the sidebar, Settings or the
+# docs index. Each is a boolean, false unless set. See "Experimental" below.
+experimental:
+  outcomes: false               # objectives, outcome metrics, the Outcomes page
+  channels: false               # Telegram and email channels
+  capture: false                # capture tokens
+  remote: false                 # remote access (Tailscale)
+  pairing: false                # UI pairing codes and browser sessions
+  automations: false            # scheduled eval automations, the Automations page
+  openhands: false              # OpenHands remote runs
+
 # Autopilot: run an initiative end to end on its own branch, in its own git
 # worktree, with no human action. `idea init` writes this block with
 # enabled: true; a project without it behaves as it always did. See "Autopilot".
@@ -210,6 +221,7 @@ Top-level fields:
 | `outcomes.allow_url_sources` | fetch metrics' `url` sources at all. Off by default: it is the one measurement path that reaches the network, and `network: enabled` (which is about research) does not imply it | `false` |
 | `budget.default_initiative_usd` | spending cap for every initiative without its own (`idea budget`), checked before every model call and before the coding agent starts; reaching it parks the initiative on `needs_human_judgment` (`budget_exceeded`). See "Budget" below | `0` (no cap) |
 | `autopilot.*` | `enabled`, `prd_gate`, `plan_gate`, `release_gate`, `auto_merge`, `max_rounds_per_task`, `max_rounds_per_release`, `max_release_minutes`, `max_parallel_tasks`. See "Autopilot" below | off; `idea init` writes it on |
+| `experimental.*` | `outcomes`, `channels`, `capture`, `remote`, `pairing`, `automations`, `openhands`. See "Experimental" below | all `false` |
 | `automations.metric_measurement.enabled` | measure each command/url metric on its own `cadence` (at most every 15 minutes). See "Automations" below | `false` |
 | `automations.eval.*` | `enabled`, `model`, `interval_hours`, `max_cost_usd`, `suite`, `cases`, `baseline` — the scheduled `idea eval`. See "Automations" below | off |
 | `demo.cost_per_call_usd` | makes every demo-provider call report this cost, so a spending cap can be reached without a real provider (CI, the browser suite) | `0` |
@@ -953,6 +965,10 @@ integrations:
 
 ## Remote access
 
+> **Experimental** (`experimental.remote`, `experimental.pairing`): `idea remote`, `idea ui pair`
+> and `idea ui sessions` are not in default help until a flag is on or the daemon already has
+> allowed hosts or a signed-in browser. See [Experimental](#experimental).
+
 Using the web UI from your phone or another computer — answering the "Needs you" queue, reviewing a
 change set — is off until you turn it on. Unlike everything above, it is **daemon-wide**, not per
 project: there is one daemon, one listener and one token for every project it serves. It lives in
@@ -1183,7 +1199,7 @@ CHG-n`; `parked` means nothing automatic is left):
   dependency cycle, a task traced to no requirement, an unresolved dependency) is regenerated once
   and, if it is still blocked, the run parks on `plan_review`; a PRD whose review does not converge
   parks on `prd_review`. `prd_gate: true` and `plan_gate: true` stop there even when the review
-  passes, for `idea approve` / `idea approve-plan`; approving releases the driver.
+  passes, for `idea approve PRD` / `idea approve PLAN`; approving releases the driver.
 - **Each change set.** Right after the adversarial review, one decision point
   (`Engine.CanAutoApprove`) says whether the change set is clean: no open blocking finding, build
   and tests passing, every acceptance criterion's `verify` command passing, nothing denied, no
@@ -1242,6 +1258,37 @@ park reasons, replans, pauses); there is no new table. Measured spend, agent min
 of them are unmeasured, because the executor reports no cost) and the commits come from the run and
 change-set records. `Engine.AutopilotReport` reads them for the run report.
 
+## Experimental
+
+The deferred features sit behind `experimental.<name>: true` in `.idea-harness/harness.yaml`. With a
+flag off (the default) the feature is absent from `idea help`, the web sidebar and palette,
+Settings and the docs index. **Nothing stops working:** the commands, the API endpoints and a link
+someone already has all keep answering, so turning a flag off never breaks a script or a bookmark.
+
+| Flag | What it brings back |
+|---|---|
+| `outcomes` | objectives and outcome metrics: `idea objectives`, `idea objective …`, `idea metrics`, `idea metric …`, the Outcomes page |
+| `channels` | the Telegram and email channels: `idea channel telegram`, `idea channel email`, and their rows in Settings → Integrations |
+| `capture` | capture tokens: `idea capture token\|list` |
+| `remote` | remote access over Tailscale: `idea remote enable\|disable\|status` |
+| `pairing` | UI pairing and remote browser sessions: `idea ui pair`, `idea ui sessions`, Settings → Remote access |
+| `automations` | scheduled eval automations and the Automations page |
+| `openhands` | OpenHands remote runs: `idea runs remote`, the Remote runs page |
+
+Web push and Slack notify-only are **not** experimental: they are always available, and so are
+Linear, `idea channel slack`, `idea ui` (which prints the UI's address) and everything autopilot
+needs.
+
+**A feature you already use stays visible.** If the project's config or state shows a feature in
+use (a Telegram or email channel is configured, an objective exists, a capture token or a paired
+browser exists, `daemon.allowed_hosts` is set, an eval automation is scheduled, the executor is
+OpenHands, an `outcomes` block is present), it counts as enabled without the flag, so an upgrade
+never hides a user's data. `idea help` and Settings then print one line suggesting the flag, for
+example `note: channels in use here, so shown; set experimental.channels: true …`.
+`idea help` can see only what the config shows (it does not start the daemon); the web UI also reads
+the project's state through `GET /projects/{projectId}/experimental`, which returns the flags, what
+is on only because it is in use, and the effective answer.
+
 ## Budget
 
 A spending cap in US dollars per initiative: `budget.default_initiative_usd` for every initiative
@@ -1268,6 +1315,10 @@ meter, or `PUT …/initiatives/{id}/budget`. Its own cap wins; `--clear` returns
 
 ## Automations
 
+> **Experimental** (`experimental.automations`, and `experimental.outcomes` for metric measurement):
+> the Automations page and the scheduled eval are not in the sidebar until the flag is on or a
+> schedule is configured. They run regardless. See [Experimental](#experimental).
+
 Background jobs the daemon runs on a schedule. **Every one is off until a person enables it** (the
 Automations page, `PUT …/automations/{name}`, or the YAML below); a section that merely exists does
 not run. "Run now" runs one job once, enabled or not.
@@ -1283,6 +1334,11 @@ Automations page lists the history. For Linear, only polls that imported an issu
 run by hand are kept — a quiet poll every minute would bury those.
 
 ## Objectives & outcomes
+
+> **Experimental** (`experimental.outcomes`): `idea objectives`, `idea metrics` and the Outcomes
+> page are not in default help or the sidebar until the flag is on or the project has an objective.
+> The PRD stage still writes objectives and everything below still applies. See
+> [Experimental](#experimental).
 
 The PRD stage states the objectives an initiative exists to move (`OBJ-n`), each with outcome
 metrics (`MET-n`), and links every requirement to the objectives it serves; humans add, edit and

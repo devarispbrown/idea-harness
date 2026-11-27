@@ -431,7 +431,7 @@ func failedInitiativeError(reason string) error {
 	// `idea status` leads, because retry is not always the right move: an
 	// initiative can be `failed` while a change set still waits on review, and
 	// re-running the pipeline is not what that needs.
-	const recovery = "`idea status` shows where it is; `idea retry` re-runs it, `idea logs` has the full text"
+	const recovery = "`idea status` shows where it is; `idea run` re-runs it, `idea watch --log` has the full text"
 	if strings.TrimSpace(reason) == "" {
 		return errorf(kindRunFailed, "the initiative failed, and no reason was recorded — %s", recovery)
 	}
