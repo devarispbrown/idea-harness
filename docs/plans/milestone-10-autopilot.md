@@ -220,6 +220,34 @@ The same message format also applies to `git.branch_per_initiative` with autopil
 **Rejecting a release** keeps the branch and parks the initiative. Run `idea release discard` to
 delete the worktree and the branch.
 
+**Decisions (S2, implemented, merged as `8cab803`):**
+
+- **Workspace root.** `e.workspaceRoot` still means "the project root". `Engine.releaseRoot(id)`
+  answers "where does this initiative work":
+  - the release worktree, when there is one;
+  - otherwise the project root;
+  - `ErrReleaseWorktreeMissing` for an autopilot initiative whose worktree is gone. Apply, revert,
+    restore and commit then refuse; they never fall back to the user's checkout.
+
+  `rootFor` is the lenient read-only wrapper. The following stay on the project root on purpose:
+  file ownership for checks, base contents (guarded by a digest), and metric measurement.
+- **Where state is remembered.** `initiatives.git_branch` holds `idea/<slug>`. The worktree is
+  found again from it after a restart. The start branch is kept in repo-local git config,
+  `branch.idea/<slug>.idea-start-branch`. No migration.
+- **Branch reuse.** An existing `idea/*` branch is continued, not replaced. A worktree that no
+  initiative claims is adopted. Two initiatives with the same slug get `-2`.
+- **Commits.** Reverts are committed as `Revert <subject>`. The merge is skipped when the worktree
+  has uncommitted tracked changes, or when an applied change set has no commit. Harness commits
+  and merges are unsigned (`commit.gpgsign=false`).
+- **Merge.** The merge, the `MERGE_HEAD` probe and the abort run on a context that cancelling the
+  request cannot interrupt, with a 2-minute timeout. A conflict is reported separately from other
+  git failures.
+- **`idea init`** writes `autopilot.enabled: true` only in a git repo that has a commit.
+- **Entry points for later slices:**
+  - `EnsureAutopilotWorkspace`, at the top of `executeTask`
+  - `FinishAutopilot`, run by the daemon after verification
+  - `RetryAutopilotMerge`, for `idea release approve` in S4
+
 ### 4.3 Gate and fix loop (M10 T6 + autopilot-mode §3.2)
 
 `CanAutoApprove(ctx, cs) (ok, park JudgmentReason, why)` is the single decision point.
