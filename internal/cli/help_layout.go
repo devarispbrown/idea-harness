@@ -50,6 +50,7 @@ var commandGroup = map[string]string{
 
 	"verify": "verify", "next": "verify", "risk": "verify",
 	"reviews": "verify", "disposition": "verify", "pr": "verify",
+	"inbox": "verify", "release": "verify",
 
 	"why": "understand", "impact": "understand", "trace": "understand",
 	"gaps": "understand", "assumption": "understand",

@@ -81,8 +81,8 @@ func resolveRun(c *client, projectID, ref string, iniArgs []string) (runID strin
 // runTerminalStatus mirrors the daemon's runTerminal: no more events come.
 func runTerminalStatus(s string) bool { return s == "succeeded" || s == "failed" }
 
-// cmdRun dispatches `idea run <sub>`; events is the only subcommand.
-func cmdRun(a cmdArgs, stdout, _ io.Writer) error {
+// cmdRunEvents is `idea run events` (cmdRunCommand dispatches it).
+func cmdRunEvents(a cmdArgs, stdout, _ io.Writer) error {
 	if a.sub != "events" || len(a.positional) < 1 {
 		return usageErrorf("usage: idea run events <run-id|current> [<initiative>] [--follow] [--json]")
 	}

@@ -50,6 +50,21 @@ const (
 	// baseline (Reason summarizes the regressions). Project-level: no
 	// initiative.
 	KindEvalRegressed Kind = "eval.regressed"
+
+	// The autopilot run, one notification each (milestone 10, S4, §4.7). Reason
+	// is the one-line cause; Summary is the run report in a line and
+	// InboxCount says how many items wait for a person.
+	//
+	//   ready_for_review  the run finished; the release is merged or waits
+	//   escalated         a task or the run parked on something a person decides
+	//   paused            the run was interrupted (a daemon restart) and resumes
+	//   cap_hit           a round, minute or dollar cap stopped it
+	//   no_progress       the watchdog: nothing changed for 15 minutes
+	KindAutopilotReady      Kind = "autopilot.ready_for_review"
+	KindAutopilotEscalated  Kind = "autopilot.escalated"
+	KindAutopilotPaused     Kind = "autopilot.paused"
+	KindAutopilotCapHit     Kind = "autopilot.cap_hit"
+	KindAutopilotNoProgress Kind = "autopilot.no_progress"
 )
 
 // AllKinds lists every Kind, in the order config.IntegrationEventKinds does.
@@ -58,6 +73,22 @@ var AllKinds = []Kind{
 	KindChangeSetCreated, KindChangeSetReady, KindChangeSetApproved, KindChangeSetRejected,
 	KindChangeSetApplied, KindChangeSetReverted, KindVerifyPassed, KindVerifyFailed,
 	KindRunFailed, KindTaskStatusChanged, KindOutcomeDrifted, KindBudgetExceeded, KindEvalRegressed,
+	KindAutopilotReady, KindAutopilotEscalated, KindAutopilotPaused, KindAutopilotCapHit, KindAutopilotNoProgress,
+}
+
+// AutopilotKinds are the autopilot run's notifications.
+var AutopilotKinds = []Kind{
+	KindAutopilotReady, KindAutopilotEscalated, KindAutopilotPaused, KindAutopilotCapHit, KindAutopilotNoProgress,
+}
+
+// IsAutopilot reports whether k is one of the autopilot run's notifications.
+func (k Kind) IsAutopilot() bool {
+	for _, a := range AutopilotKinds {
+		if a == k {
+			return true
+		}
+	}
+	return false
 }
 
 // Event is one typed domain event. It is a SNAPSHOT taken when the bus
@@ -96,6 +127,11 @@ type Event struct {
 	MetricCode    string `json:"metric_code,omitempty"`
 	MetricName    string `json:"metric_name,omitempty"`
 	ObjectiveCode string `json:"objective_code,omitempty"`
+
+	// Summary and InboxCount are on the autopilot kinds: the run report in one
+	// line, and how many items wait for a person.
+	Summary    string `json:"summary,omitempty"`
+	InboxCount int    `json:"inbox_count,omitempty"`
 }
 
 // IdempotencyKey is the outbox key for delivering ev to subscriber. The

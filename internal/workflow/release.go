@@ -357,7 +357,25 @@ func (e *Engine) RetryAutopilotMerge(ctx context.Context, initiativeID string) (
 	return out, err
 }
 
+// finishRelease runs finishReleaseInner and journals how the branch ended
+// (autopilot.merged, or autopilot.merge_skipped with the reason), which is
+// what the status read, the run report and the inbox's release item are built
+// from.
 func (e *Engine) finishRelease(ctx context.Context, initiativeID string, explicit bool) (*ReleaseOutcome, error) {
+	out, err := e.finishReleaseInner(ctx, initiativeID, explicit)
+	switch {
+	case err != nil:
+		e.apAppend(ctx, initiativeID, apEvMergeSkip, apRecord{Why: "the merge failed: " + err.Error()})
+	case out != nil && out.Merged:
+		e.apAppend(ctx, initiativeID, apEvMerged, apRecord{MergeSHA: out.MergeSHA,
+			Why: fmt.Sprintf("merged %s into %s", out.Branch, out.StartBranch)})
+	case out != nil && out.Skipped != "":
+		e.apAppend(ctx, initiativeID, apEvMergeSkip, apRecord{Why: out.Skipped})
+	}
+	return out, err
+}
+
+func (e *Engine) finishReleaseInner(ctx context.Context, initiativeID string, explicit bool) (*ReleaseOutcome, error) {
 	if !e.hasReleaseWorktree(initiativeID) {
 		return nil, nil
 	}
@@ -370,6 +388,11 @@ func (e *Engine) finishRelease(ctx context.Context, initiativeID string, explici
 	}
 	e.mu.Lock() // no apply may write while the branch is being merged
 	defer e.mu.Unlock()
+	// Checked again under the lock: a discard or another merge may have removed
+	// the worktree while this call waited for it.
+	if !e.hasReleaseWorktree(initiativeID) {
+		return nil, nil
+	}
 
 	dir := e.rootFor(initiativeID)
 	out := &ReleaseOutcome{Branch: ini.GitBranch, StartBranch: git.ReleaseStartBranch(ctx, e.workspaceRoot, ini.GitBranch)}

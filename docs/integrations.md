@@ -32,6 +32,7 @@ translates log rows into a small set of typed events and delivers each to Slack 
 | `task.status_changed` | A plan task moved (Linear only by default). |
 | `outcome.drifted` | An observation moved an outcome metric into `off_track` or `regressed` (see [configuration.md](configuration.md#drift)). Slack only; a metric going `stale` is a function of the clock and is never evented — it shows in `idea status`, `idea next` and the Health page instead. |
 | `initiative.budget_exceeded` | The initiative reached its spending cap and stopped before the next model or agent call, with "$spent of $cap (before <call>)" ([configuration.md](configuration.md#budget)). |
+| `autopilot.ready_for_review` / `escalated` / `paused` / `cap_hit` / `no_progress` | An autopilot run finished; parked on something a person decides; was interrupted by a daemon restart; hit a round, minute or dollar cap; or showed no state change for 15 minutes. Each carries the run report in one line and the inbox count; they are in the default list of Slack and email and of new push subscriptions. With autopilot on, `change_set.ready_for_review` is not sent to those three (see [configuration.md](configuration.md#notifications)). |
 | `eval.regressed` | A scheduled `idea eval` run regressed against its baseline, with the regressions ([configuration.md](configuration.md#automations)). Project-level: no initiative. |
 
 Delivery goes through an **outbox** in the project's `state.db`. Each subscriber has a cursor into

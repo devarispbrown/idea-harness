@@ -59,6 +59,10 @@ func (r *Runtime) startAutopilot(pr *projectRuntime, projectID, initiativeID str
 	}
 	r.launchOperation(opID, func(bg context.Context) {
 		defer release()
+		// The no-progress watchdog lives as long as the driver does.
+		wctx, stopWatch := context.WithCancel(bg)
+		defer stopWatch()
+		go r.watchProgress(wctx, pr, initiativeID)
 		res, runErr := pr.engine.DriveAutopilot(bg, initiativeID)
 		sctx := context.WithoutCancel(bg)
 		switch {

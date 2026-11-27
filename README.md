@@ -92,7 +92,9 @@ In a git repository that has a commit, `idea init` turns **autopilot** on, and t
 (not by you), problems go back to the agent for up to three rounds, the work is committed on
 `idea/<slug>` in its own worktree and merged when everything is done. Only a credential, an escape
 from the workspace, a command that would run on your machine, a corrupt blob or a spending cap
-stops it. See [configuration](docs/configuration.md#the-run-no-human-action-by-default).
+stops it. `idea new "<idea>" --autopilot` follows the run to the end and prints a run report
+(`idea release show` prints it again); `idea inbox` lists anything that needs you and
+`idea resolve <id>` clears it. See [configuration](docs/configuration.md#the-run-no-human-action-by-default).
 
 `idea next` always runs the next automatic step and stops where a person has to decide, printing
 the command to run next. `idea new` waits for the run it starts (`--no-wait` returns at once, and

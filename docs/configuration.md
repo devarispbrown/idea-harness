@@ -1128,8 +1128,45 @@ The merge is skipped, the commits stay on `idea/<slug>`, and the reason is recor
 worktree has uncommitted tracked changes or an applied change set has no commit, when the merge
 would conflict, when git refuses because of uncommitted changes in your checkout, when a task is
 parked, or when `release_gate` is on. It never forces, stashes or resets anything in your
-checkout. Resolve the cause and retry the merge; the retry entry point is
-`Engine.RetryAutopilotMerge`, which a release-approval command will call once one exists.
+checkout. Resolve the cause and retry the merge with `idea release approve` (which calls
+`Engine.RetryAutopilotMerge`); `idea release approve --pr` opens a pull request instead, and
+`idea release discard` removes the worktree and the branch, refusing while the branch is not merged.
+
+### Following a run, and what needs you
+
+`idea new "<idea>" --autopilot` follows the run to its end and prints the **run report**; so does
+`idea run` on an initiative a driver is already working on (it starts one if none is running).
+`idea watch` shows the task table live, `idea inbox` lists everything that waits for a person
+(open decisions and questions, blocking findings, parked tasks, criteria that need a person, a
+release waiting for approval, change sets awaiting review), and `idea resolve <inbox-id>` performs
+the item's action. `idea release show` prints the report again. The report lists, per requirement,
+what was verified and with which command and exit code or manual reason, the commits (harness
+commits are unsigned), parked tasks with their reasons, the hotspots (open suppression and tamper
+findings, files that run automatically; the test-count delta is not measured), the spend (measured
+dollars and the agent minutes whose cost was not reported) against the caps, how the branch ended,
+and the inbox count. On the demo provider it says `DEMO`. With a flag on a project whose autopilot
+is off, `idea new --autopilot` writes `autopilot.enabled: true` and the default caps first, and
+says so in one line; outside a git repository with a commit it refuses, because autopilot works
+in a worktree.
+
+Autopilot also answers the PRD's open intake questions itself (the product manager's suggested
+answer, recorded as `autopilot`) unless `prd_gate` is on, so a zero-touch run leaves only what a
+person has to judge. `idea run` and `idea watch` only ever start the driver; they never unpark a
+task. A parked task is resumed by `idea resolve parked:TASK-n` or the UI's resume, recorded as a
+person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped.
+
+### Notifications
+
+An unattended run reaches you through the channels you have configured (web push, Slack, email).
+Five events, in the default list of each: `autopilot.ready_for_review` (the run finished: merged,
+or waiting for you), `autopilot.escalated` (a task or the run parked on something a person
+decides), `autopilot.paused` (the daemon restarted; the run resumes by itself),
+`autopilot.cap_hit` (a round, minute or dollar cap stopped it) and `autopilot.no_progress` (a
+watchdog: nothing changed for 15 minutes while a driver was running). Each carries the report in
+one line and the number of items in the inbox. While autopilot is on, the per-change-set
+`change_set.ready_for_review` ping is not sent to push, Slack or email (Linear still gets it). A
+web-push subscription made before these existed keeps the kinds it chose; one that names none
+gets them all.
 
 ### The run: no human action by default
 

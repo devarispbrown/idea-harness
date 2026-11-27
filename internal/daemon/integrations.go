@@ -179,7 +179,8 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 			if uiBase == "" {
 				uiBase = hub.uiBase
 			}
-			subs = append(subs, &slack.Notifier{Cfg: *s, Client: bot, DB: pr.db, UIBase: uiBase, Redact: redact})
+			subs = append(subs, integrations.QuietUnderAutopilot(
+				&slack.Notifier{Cfg: *s, Client: bot, DB: pr.db, UIBase: uiBase, Redact: redact}, pr.drivenFor))
 		}
 		if s.SocketModeEnabled() {
 			switch {
@@ -209,7 +210,8 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 			if uiBase == "" {
 				uiBase = hub.uiBase
 			}
-			subs = append(subs, &email.Notifier{Cfg: *e, Password: smtpPass, UIBase: uiBase, Redact: redact})
+			subs = append(subs, integrations.QuietUnderAutopilot(
+				&email.Notifier{Cfg: *e, Password: smtpPass, UIBase: uiBase, Redact: redact}, pr.drivenFor))
 		}
 	}
 
@@ -250,7 +252,9 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 		}
 	}
 
-	subs = append(subs, r.pushNotifiers(projectID, pr, pushSubs)...)
+	for _, n := range r.pushNotifiers(projectID, pr, pushSubs) {
+		subs = append(subs, integrations.QuietUnderAutopilot(n, pr.drivenFor))
+	}
 
 	pi.dispatcher = integrations.NewDispatcher(pr.db, projectID, subs, r.log, hub.dispatchOpts)
 	ctx, cancel := context.WithCancel(r.lifetimeContext())

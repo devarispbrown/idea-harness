@@ -950,6 +950,184 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
 
+  /api/v1/projects/{projectId}/initiatives/{id}/autopilot:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/InitiativeId"
+    get:
+      tags: [understanding]
+      operationId: getAutopilotStatus
+      summary: What the autopilot run is doing, task by task
+      description: |
+        The one read behind `idea watch`, `idea run` and the web UI's progress views. It is built
+        from the initiative's journal (`autopilot.*` events), its tasks and change sets, and the run
+        report. It works with autopilot off, too: `enabled` is false, `state` is `off`, and the tasks
+        are the plan's, so a client does not have to branch.
+
+        `state` is one of `running` (a driver is working), `waiting` (an operation holds the
+        initiative or nothing is ready yet), `paused` (the daemon restarted and the run has not
+        resumed yet), `parked` (a task or the run is parked; the inbox says why), `complete` (all
+        work is done and the release is not merged), `merged` (the release is in the branch it
+        started from), `failed`, or `off`. `why` is one line a person can read.
+
+        A task's `status` is `waiting` (not started, or waiting on another task), `running`,
+        `applied`, `parked` or `cancelled`. `round` is the number of agent runs so far and
+        `max_rounds` the per-task cap.
+      responses:
+        default: { $ref: "#/components/responses/RoutingError" }
+        "200":
+          description: The status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutopilotStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ConfigInvalid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/projects/{projectId}/initiatives/{id}/autopilot/resume:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/InitiativeId"
+    post:
+      tags: [initiatives]
+      operationId: resumeAutopilot
+      summary: Unpark the run's parked tasks and restart the driver
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                task: { type: string, description: "Resume only this parked task (TASK-n)." }
+                start_driver_only: { type: boolean, description: "Only (re)start the driver; unpark nothing." }
+      description: |
+        With `{"start_driver_only": true}` it only (re)starts the driver and unparks nothing; that
+        is all `idea run` and `idea watch` ever send. Without it, it gives every parked task one
+        more round (`task` in the body names a single one), journaled as a person, and starts the
+        driver if none is running. A task that fails that round is parked again with the new
+        reason. A cap that is still reached parks the run again at once and says so. Returns the
+        status after the driver was started.
+
+        Refused with `409` when autopilot is off for the project, or the run is parked on
+        something resuming cannot clear: the PRD or plan review (approve or revise it), or the
+        measured-dollar budget (raise it).
+      responses:
+        default: { $ref: "#/components/responses/RoutingError" }
+        "200":
+          description: The status after the resume.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AutopilotStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ConfigInvalid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/projects/{projectId}/initiatives/{id}/release/approve:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/InitiativeId"
+    post:
+      tags: [initiatives]
+      operationId: approveRelease
+      summary: Merge the release branch, or open a pull request for it
+      description: |
+        Without `pr`, merges `idea/<slug>` into the branch that was checked out at start with
+        `--no-ff` (`Engine.RetryAutopilotMerge`). It ignores `auto_merge`, `release_gate` and parked
+        tasks, and never forces, stashes or resets anything in the user's checkout. A merge that
+        cannot run answers `200` with `merged: false` and `skipped_reason` (a conflict, uncommitted
+        changes in the checkout); the branch is kept, and `pr: true` is the way out.
+
+        With `pr: true`, pushes the branch and opens a pull request through the same code as
+        `POST /initiatives/{id}/pr`; `pr_url` is set and the release is not merged.
+
+        `409` when the initiative has no release worktree (it was merged, discarded, or never ran
+        under autopilot), while a driver is still working on it, and for `pr: true` when the
+        branch is already merged or has no commits the start branch lacks (the message says
+        which).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pr: { type: boolean, description: Open a pull request instead of merging. }
+      responses:
+        default: { $ref: "#/components/responses/RoutingError" }
+        "200":
+          description: What happened to the branch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MergeOutcome" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ConfigInvalid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/projects/{projectId}/initiatives/{id}/release/discard:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/InitiativeId"
+    post:
+      tags: [initiatives]
+      operationId: discardRelease
+      summary: Remove the release worktree and its branch
+      description: |
+        Removes the release worktree and deletes `idea/<slug>` without force, so git itself refuses
+        a branch that is not merged. The refusal is `409` and says why (the branch is not merged
+        into the branch it started from: merge it, open a pull request, or delete it with git).
+        Also `409` while a driver is working, and unless the initiative is `complete` or
+        `failed`. Nothing in the user's checkout is touched.
+      responses:
+        default: { $ref: "#/components/responses/RoutingError" }
+        "204": { description: The worktree and the branch are gone. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ConfigInvalid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
+  /api/v1/projects/{projectId}/inbox:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+    get:
+      tags: [understanding]
+      operationId: getInbox
+      summary: Every open item that needs a person, with the call that resolves it
+      description: |
+        Aggregates what already exists: open decisions and questions, open blocking findings,
+        parked tasks (with the `JudgmentReason`), criteria that need a person (`needs_manual`) and
+        a release that waits for approval (`release_gate` is on, or the automatic merge was
+        skipped). Each item carries the `actions` that resolve it, which are calls the API already
+        has; a client performs an action by sending `method` `path` with `body`.
+
+        `?initiative=<id>` limits the list to one initiative. Oldest first. A failed initiative lists
+        nothing, and a complete one only the criteria that still need a person and a release that
+        waits. Each item's `created_at` is its own time. Item ids are unique in the project
+        (`<initiative id>:<kind>:<ref>`).
+      parameters:
+        - name: initiative
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        default: { $ref: "#/components/responses/RoutingError" }
+        "200":
+          description: The items.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Inbox" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/ConfigInvalid" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+
   /api/v1/projects/{projectId}/initiatives/{id}/changed:
     parameters:
       - $ref: "#/components/parameters/ProjectId"
@@ -5925,6 +6103,213 @@ components:
           schema: { $ref: "#/components/schemas/OperationAccepted" }
 
   schemas:
+    AutopilotMerge:
+      type: object
+      title: AutopilotMerge
+      description: What happened to the release branch when the run finished.
+      properties:
+        merged: { type: boolean }
+        skipped_reason: { type: string, description: "Why the branch was not merged; empty when it was." }
+        merge_sha: { type: string }
+      required: [merged, skipped_reason, merge_sha]
+
+    MergeOutcome:
+      type: object
+      title: MergeOutcome
+      properties:
+        merged: { type: boolean }
+        skipped_reason: { type: string }
+        merge_sha: { type: string }
+        pr_url: { type: string, description: "Set when `pr` was requested." }
+      required: [merged, skipped_reason, merge_sha, pr_url]
+
+    AutopilotTask:
+      type: object
+      title: AutopilotTask
+      properties:
+        code: { type: string, description: "TASK-n." }
+        title: { type: string }
+        wave: { type: integer, description: "0 for the tasks that can run first; one more for each level of task they wait on." }
+        status: { type: string, enum: [waiting, running, applied, parked, cancelled] }
+        round: { type: integer }
+        max_rounds: { type: integer }
+        last_failure: { type: string, description: "What the last failed round said was wrong, one line; empty when it passed." }
+        change_set: { type: string, description: "CHG-n of the task's newest change set; empty before one exists." }
+        park_reason: { type: string, description: "The `JudgmentReason` when the task is parked; empty otherwise." }
+      required: [code, title, wave, status, round, max_rounds, last_failure, change_set, park_reason]
+
+    AutopilotCommit:
+      type: object
+      title: AutopilotCommit
+      properties:
+        task: { type: string }
+        change_set: { type: string }
+        sha: { type: string }
+      required: [task, change_set]
+
+    ReportCriterion:
+      type: object
+      title: ReportCriterion
+      properties:
+        key: { type: string }
+        text: { type: string }
+        status: { type: string, enum: [pass, fail, needs_you, waived, unverified] }
+        command: { type: string, description: "The criterion's `verify` command; empty for a manual one." }
+        exit_code: { type: [integer, "null"], description: "The command's exit code when it ran; null otherwise." }
+        manual_reason: { type: string }
+      required: [key, text, status, command, exit_code, manual_reason]
+
+    ReportRequirement:
+      type: object
+      title: ReportRequirement
+      properties:
+        code: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [verified, failed, needs_you, pending] }
+        criteria:
+          type: array
+          items: { $ref: "#/components/schemas/ReportCriterion" }
+      required: [code, title, status, criteria]
+
+    ReportHotspots:
+      type: object
+      title: ReportHotspots
+      description: What a reviewer should read first.
+      properties:
+        suppression: { type: array, items: { type: string }, description: "Open suppression findings, one line each." }
+        tamper: { type: array, items: { type: string }, description: "Open verify-tamper findings, one line each." }
+        protected_paths: { type: array, items: { type: string }, description: "Files the release changed that run automatically (CI workflows, git hooks)." }
+        test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed; null, because the harness does not measure it yet." }
+      required: [suppression, tamper, protected_paths, test_count_delta]
+
+    AutopilotReport:
+      type: object
+      title: AutopilotReport
+      description: |
+        What a run did, from the journal and the run records. The fields up to `max_minutes` are what
+        `Engine.AutopilotReport` always returned; the rest were added with the CLI report.
+      properties:
+        rounds_per_task: { type: object, additionalProperties: { type: integer } }
+        rounds: { type: integer }
+        parked:
+          type: array
+          items:
+            type: object
+            properties:
+              task: { type: string }
+              reason: { type: string }
+              why: { type: string }
+            required: [task, reason, why]
+        replans: { type: integer }
+        resumes: { type: integer }
+        agent_minutes: { type: number }
+        spend_usd: { type: number, description: Measured spend only. }
+        agent_spend_measured: { type: boolean }
+        unmeasured_agent_minutes: { type: number, description: "Agent minutes whose cost the executor did not report." }
+        commits:
+          type: array
+          items: { $ref: "#/components/schemas/AutopilotCommit" }
+        manual_criteria:
+          type: array
+          items:
+            type: object
+            properties:
+              requirement: { type: string }
+              key: { type: string }
+              text: { type: string }
+              manual_reason: { type: string }
+            required: [requirement, key, text]
+        max_rounds_per_task: { type: integer }
+        max_rounds: { type: integer }
+        max_minutes: { type: integer }
+        branch: { type: string }
+        start_branch: { type: string }
+        requirements:
+          type: array
+          items: { $ref: "#/components/schemas/ReportRequirement" }
+        hotspots: { $ref: "#/components/schemas/ReportHotspots" }
+        merge:
+          oneOf:
+            - { $ref: "#/components/schemas/AutopilotMerge" }
+            - { type: "null" }
+        inbox_count: { type: integer, description: "Open items that need a person." }
+        demo: { type: boolean, description: "The project runs on the demo provider; the output is synthetic." }
+        commits_unsigned: { type: boolean, description: "Always true: harness commits are made with `commit.gpgsign=false`." }
+        test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed across the release; null because the harness has no cheap source for it yet." }
+        summary: { type: string, description: "One line, for notifications." }
+      required: [rounds_per_task, rounds, parked, replans, resumes, agent_minutes, spend_usd, agent_spend_measured, unmeasured_agent_minutes, commits, manual_criteria, max_rounds_per_task, max_rounds, max_minutes, branch, start_branch, requirements, hotspots, merge, inbox_count, demo, commits_unsigned, summary]
+
+    AutopilotStatus:
+      type: object
+      title: AutopilotStatus
+      properties:
+        enabled: { type: boolean, description: "The project's autopilot switch." }
+        driven:
+          type: boolean
+          description: |
+            Autopilot runs this initiative: it has a release branch (`idea/*`) or any `autopilot.*`
+            journal event. Unlike `enabled`, it is false for an initiative built by hand before
+            autopilot was turned on, which keeps its manual controls.
+        state: { type: string, enum: [running, waiting, paused, parked, complete, merged, failed, "off"] }
+        why: { type: string }
+        driver_running: { type: boolean }
+        branch: { type: string, description: "idea/<slug>; empty when there is none." }
+        start_branch: { type: string }
+        merge:
+          oneOf:
+            - { $ref: "#/components/schemas/AutopilotMerge" }
+            - { type: "null" }
+        tasks:
+          type: array
+          items: { $ref: "#/components/schemas/AutopilotTask" }
+        report: { $ref: "#/components/schemas/AutopilotReport" }
+      required: [enabled, driven, state, why, driver_running, branch, start_branch, merge, tasks, report]
+
+    InboxAction:
+      type: object
+      title: InboxAction
+      properties:
+        label: { type: string }
+        method: { type: string, enum: [POST] }
+        path: { type: string, description: "The full path, `/api/v1/projects/...`." }
+        body:
+          type: [object, "null"]
+          description: 'The JSON body to send. A string value of "<answer>" is a placeholder the client fills in from the person.'
+          additionalProperties: true
+      required: [label, method, path, body]
+
+    InboxItem:
+      type: object
+      title: InboxItem
+      properties:
+        id:
+          type: string
+          description: |
+            Unique in the project and stable: `<initiative id>:<kind>:<ref>`, for example
+            `01HX…:decision:DEC-3`, `01HX…:question:<question id>`, `01HX…:finding:<finding id>`,
+            `01HX…:review:CHG-2`, `01HX…:parked:TASK-2`, `01HX…:manual:REQ-1#0` and
+            `01HX…:release`. The CLI also accepts the form without the initiative prefix when it
+            names one item.
+        kind: { type: string, enum: [decision, question, finding, parked_task, manual_criterion, release, change_set] }
+        initiative_id: { type: string }
+        title: { type: string }
+        detail: { type: string }
+        reason: { type: string, description: "The `JudgmentReason` or the finding's code, when there is one." }
+        created_at: { type: string, format: date-time }
+        actions:
+          type: array
+          items: { $ref: "#/components/schemas/InboxAction" }
+      required: [id, kind, initiative_id, title, detail, reason, created_at, actions]
+
+    Inbox:
+      type: object
+      title: Inbox
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/InboxItem" }
+      required: [items]
+
     BudgetStatus:
       type: object
       title: BudgetStatus
@@ -6146,7 +6531,7 @@ components:
         for `/` matched everything and Go synthesizes `405` only when nothing matches.
 
         Neither is declared per operation below: they apply uniformly to every path under
-        `/api/`, and repeating them 151 times would say less than saying it once here. `403` is the
+        `/api/`, and repeating them 156 times would say less than saying it once here. `403` is the
         same shape and comes from the host/origin guard rather than the router.
 
         Every operation does carry a `default` response, so a generated client has somewhere to put
@@ -6310,6 +6695,18 @@ components:
         manual_reason:
           type: string
           description: Why no command can decide a `manual` criterion (it needs a network, a browser or a human).
+        evidence:
+          type: [object, "null"]
+          description: |
+            The criterion's most recent machine verify result, added when a response is built
+            (never stored). Absent when no machine run exists: a manual criterion, or a change set
+            that has not been applied.
+          properties:
+            command: { type: string }
+            exit_code: { type: integer }
+            passed: { type: boolean }
+            tail: { type: string, description: "The last lines of output, redacted and capped when it was recorded." }
+          required: [command, exit_code, passed, tail]
       required: [metric, target, condition]
 
     VerifyKind:

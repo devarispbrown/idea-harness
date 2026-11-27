@@ -22,7 +22,7 @@ if this file has drifted.
 | `idea decisions` | list open/blocked decisions | `--json` | yes |
 | `idea questions` | list open/answered questions | `--json` | yes |
 | `idea answer <question> "<answer>" [<initiative>]` | answer an open question | none | takes no flags |
-| `idea resolve <decision> <option#>\|"<resolution>" [<initiative>]` | resolve an open decision, by option number or free text | none | takes no flags |
+| `idea resolve <decision\|inbox-id> [<option#>\|"<answer>"] [<initiative>]` | resolve an open decision by option number or free text, or any inbox item (`idea inbox` lists them: decision:DEC-1, parked:TASK-2, manual:REQ-1#0, release:…) | none | takes no flags |
 | `idea reopen-decision <decision> [<initiative>]` | return a resolved decision to open | none | takes no flags |
 | `idea accept-recommendations` | resolve every open decision with its own recommendation | `--json` | yes |
 | `idea triage` | show the ranked "needs your judgment" view | `--json` | yes |
@@ -88,8 +88,14 @@ if this file has drifted.
 | `idea executors setup [<kind>]` | wire a coding agent (hermes, omp, acp, or openhands) | — | — |
 | `idea integrations [status]` | show Slack/Linear integration health: tokens present, deliveries, socket and poll state | `--json`, `status --json`, `test --json` | yes |
 | `idea integrations test slack\|linear` | post a Slack test message or validate the Linear setup | — | — |
-| `idea watch` | watch a run live | none | takes no flags |
-| `idea run events <run-id\|current> [<initiative>] [--follow] [--json]` | print a coding-agent run's events (--follow tails live, --json one object per line) | `events --follow`, `events --json` | takes no flags |
+| `idea watch [<initiative>] [--json]` | follow a run live: the task table under autopilot (--json: one status object per change), the PRD run otherwise | `--json` | yes |
+| `idea run [--until-done]` | run the initiative to the end: under autopilot, follow the daemon's driver and print the run report; otherwise the `next` loop (--until-done keeps going until a person is needed) | `--until-done`, `events --follow`, `events --json` | no |
+| `idea run events <run-id\|current> [<initiative>] [--follow] [--json]` | print a coding-agent run's events (--follow tails live, --json one object per line) | — | — |
+| `idea inbox [<initiative>] [--json]` | list everything that needs you (decisions, questions, findings, parked tasks, manual criteria, a release waiting), each with the command that resolves it | `--json` | yes |
+| `idea release show\|approve [--pr]\|discard` | the finished release: show the run report, merge it (or open a pull request with --pr), or discard its branch | `approve --pr`, `discard`, `show --json` | takes no flags |
+| `idea release show [<initiative>] [--json]` | print the run report: per requirement what was verified and how, commits, hotspots, spend, how the branch ended | — | — |
+| `idea release approve [--pr] [<initiative>]` | merge idea/<slug> into the branch the run started from, or push it and open a pull request | — | — |
+| `idea release discard [<initiative>]` | remove the release worktree and delete its branch (refused while the branch is not merged) | — | — |
 | `idea runs remote [<initiative>] [--all] [--json]` | list the OpenHands executor's remote runs (--all: every initiative) | `remote --all`, `remote --json` | takes no flags |
 | `idea steer <run-id\|current> "<note>" [<initiative>] [--interrupt]` | send a note to a running coding agent (--interrupt ends the turn first) | `--interrupt`, `--json` | yes |
 | `idea cancel <op-id>` | interrupt a running operation | none | takes no flags |
@@ -197,7 +203,7 @@ invocation on `2`.
 | 2 | `usage` | the command line was wrong: unknown command, subcommand or flag, a missing or extra argument, or a request the daemon rejected as malformed (HTTP 400, 405, 413) |
 | 3 | `not_found` | a reference named nothing: an initiative, change set, decision, question, artifact or project that does not exist (HTTP 404) |
 | 4 | `conflict` | the request is valid but the current state does not allow it — approving what is already approved, revising under an approved plan (HTTP 409) |
-| 5 | `gate_unmet` | a gate a script asked about is not met: `idea verify` with requirements still unverified, or `idea gaps --fail-on <severity>` with a gap at or above that severity |
+| 5 | `gate_unmet` | a gate a script asked about is not met: `idea verify` with requirements still unverified, or `idea gaps --fail-on <severity>` with a gap at or above that severity, or `idea run` (and `idea new --autopilot`) that ended parked on something a person decides, or complete with its merge skipped |
 | 6 | `daemon_unavailable` | the daemon could not be reached, started, or is not initialized |
 | 7 | `unauthorized` | the daemon rejected this CLI's token or origin (HTTP 401, 403) |
 | 8 | `config_invalid` | the project's configuration is invalid or incomplete: harness.yaml does not parse (HTTP 422), `idea config validate` found errors, or no model or API key is configured |

@@ -104,6 +104,7 @@ func (n *Notifier) redactEvent(ev integrations.Event) integrations.Event {
 	ev.InitiativeTitle = n.Redact(ev.InitiativeTitle)
 	ev.Reason = n.Redact(ev.Reason)
 	ev.TaskTitle = n.Redact(ev.TaskTitle)
+	ev.Summary = n.Redact(ev.Summary)
 	return ev
 }
 

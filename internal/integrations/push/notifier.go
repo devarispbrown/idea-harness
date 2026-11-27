@@ -28,12 +28,19 @@ import (
 
 // Kinds are the event kinds a browser can ask to be notified about: the four
 // that mean "a person is needed", which is what a notification on a phone is
-// for. Pinned against integrations.AllKinds by a test.
+// for, and the five an autopilot run sends (it is unattended, so these are how
+// it reaches you). A subscription that names no kinds gets all of them.
+// Pinned against integrations.AllKinds by a test.
 var Kinds = []integrations.Kind{
 	integrations.KindNeedsJudgment,
 	integrations.KindChangeSetReady,
 	integrations.KindVerifyFailed,
 	integrations.KindOutcomeDrifted,
+	integrations.KindAutopilotReady,
+	integrations.KindAutopilotEscalated,
+	integrations.KindAutopilotPaused,
+	integrations.KindAutopilotCapHit,
+	integrations.KindAutopilotNoProgress,
 }
 
 // ValidKind reports whether k is one of Kinds.
@@ -133,6 +140,11 @@ func BuildPayload(ev integrations.Event, redact func(string) string) Payload {
 		p.Title = "Outcome drifting: " + title
 		p.Body = strings.TrimSpace(fmt.Sprintf("%s %s is %s", ev.MetricCode, ev.MetricName, strings.ReplaceAll(ev.Status, "_", " ")))
 		p.URL = ini + "/outcomes"
+	case integrations.KindAutopilotReady, integrations.KindAutopilotEscalated, integrations.KindAutopilotPaused,
+		integrations.KindAutopilotCapHit, integrations.KindAutopilotNoProgress:
+		p.Title = autopilotTitle(ev.Kind) + ": " + title
+		p.Body = autopilotBody(ev)
+		// The link stays on the project's queue, which lists what needs a person.
 	default:
 		p.Title = title
 		p.Body = string(ev.Kind)

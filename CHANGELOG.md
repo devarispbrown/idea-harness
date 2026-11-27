@@ -11,6 +11,34 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **The autopilot experience on the CLI and the API (milestone 10, slice S4).**
+  `idea new "<idea>" --autopilot` now follows the run to its end and prints a **run report**; in a
+  project with autopilot off the flag writes `autopilot.enabled: true` and the default caps to
+  `harness.yaml`, says so in one line and goes on (it refuses only outside a git repository with a
+  commit). New commands: `idea run [--until-done]` (follows the daemon's driver, starting one if
+  none runs; with autopilot off it is the `idea next` loop), `idea watch [--json]` (the task table,
+  or one status object per change), `idea inbox [--json]`, `idea resolve <inbox-id> [<answer>]`
+  (the original `idea resolve <decision> <option#>` is unchanged) and `idea release
+  show|approve [--pr]|discard`. The report lists, per requirement, what was verified and with
+  which command and exit code or manual reason, the commits (unsigned), parked tasks, the
+  hotspots (open suppression and tamper findings, protected paths; the test-count delta is not
+  measured), spend against the caps, how the branch ended and the inbox count, and says `DEMO` on
+  the demo provider. `idea release discard` removes the worktree and branch without force and
+  refuses, with the reason, while the branch is not merged. New API: `GET .../initiatives/{id}/autopilot`
+  (`enabled`, `driven`, `state`, tasks by wave, the report), `GET .../inbox`,
+  `POST .../autopilot/resume`, `POST .../release/approve` and `.../release/discard`; requirement
+  responses carry each criterion's latest machine verify result as `evidence`. Autopilot sends
+  `autopilot.ready_for_review`, `escalated`, `paused`, `cap_hit` and `no_progress` (a 15-minute
+  watchdog) to push, Slack and email, each with the report summary and the inbox count, and the
+  per-change-set `change_set.ready_for_review` ping is off for those channels while autopilot is
+  on, for initiatives autopilot runs (a hand-built one in the same project still pings). A
+  web-push subscription made earlier keeps the kinds it chose. With no `prd_gate`, autopilot
+  answers the PRD's open intake questions itself, so a zero-touch run leaves one item in the
+  inbox: the criterion that needs a person. Inbox ids are `<initiative id>:<kind>:<ref>`;
+  `idea run` and `idea watch` never unpark (they send `start_driver_only`); `idea run` exits 5
+  when the run parked or its merge was skipped; release approve and discard answer 409 while a
+  driver is working, and discard only once the run is complete or failed.
+
 - **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
   `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD
   passes its review the daemon starts one driver, which is `idea next --until-human` running in the
