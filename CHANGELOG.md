@@ -11,6 +11,19 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **Acceptance criteria can be executable.** A criterion may carry an optional `verify` shell
+  command, `verify_kind` (`command` or `manual`) and `manual_reason`; no migration, and criteria
+  without them read as before. The PRD, plan and verification prompts ask for a command per
+  criterion (repository root, no network, exit 0 passes) or a manual marker, and an advisory
+  `not_machine_checkable` finding flags a criterion with neither. After build and tests, the check
+  phase runs each criterion's command in the same no-network check sandbox (no `/repo` mount, never
+  on the host): a failing one is a blocking `acceptance` finding and the change set is rejected
+  before anything is written; a passing one becomes `pass` evidence on apply
+  (`VerifiedBy: autopilot`). Commands are frozen at plan approval, and a change set that deletes,
+  skips or edits what a command runs gets a blocking finding. With no sandbox image the commands
+  are not run. See [configuration.md](docs/configuration.md#executable-acceptance-criteria). The
+  demo PRD now has one command criterion and one manual one.
+
 - **`idea tasks` shows each slice's status and its change set.** The plan list now renders each
   task's lifecycle (`done` green, `blocked` red, `ready`/`proposed` muted, `cancelled` dim) and,
   when a task has produced one, its `CHG-n` with the change-set status — so the plan is also the

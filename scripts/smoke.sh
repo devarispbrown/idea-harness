@@ -140,6 +140,11 @@ git checkout -q -b feature/smoke
 # Enable the opt-in git commit-on-apply flag, then restart the daemon so it
 # re-loads the project config (the daemon caches config on first open).
 sed -i.bak 's/git_commit: false/git_commit: true/' .idea-harness/harness.yaml
+# The demo PRD's first criterion carries a verify command (`test -f hello.txt`).
+# It runs only in the no-network check sandbox, so this project names an image;
+# the passes below that do not are the case "no image: not run, never on the
+# host", and they must still complete.
+sed -i.bak 's/^check: {}$/check: {image: alpine:3}/' .idea-harness/harness.yaml
 rm -f .idea-harness/harness.yaml.bak
 kill "$DAEMON_PID" 2>/dev/null || true
 wait "$DAEMON_PID" 2>/dev/null || true
@@ -188,6 +193,11 @@ echo "--- APPLY CHG-1 ---"
 wait_for "hello.txt to be written by apply" 30 hello_txt_present
 echo "--- WORKSPACE FILE (after apply) ---"
 test -f "$PROJ/hello.txt" && echo "hello.txt present:" && cat "$PROJ/hello.txt"
+echo "--- VERIFY COVERAGE (after apply) ---"
+# The demo PRD has two criteria: `test -f hello.txt` ran in the check sandbox
+# and passed on apply (a machine `pass`), and the manual one still needs a person.
+assert_out "the verify command did not produce a machine pass" "1/2 verified" "$ROOT/bin/idea" verify
+assert_out "the manual criterion should still need sign-off" "1 need manual sign-off" "$ROOT/bin/idea" verify
 echo "--- GIT COMMIT (after apply) ---"
 # wait for the opt-in commit to land, then assert it exists and contains
 # exactly the applied file (path-scoped, hooks-disabled).

@@ -67,7 +67,10 @@ const PRD = `{
               "properties": {
                 "metric": {"type": "string"},
                 "target": {"type": "string"},
-                "condition": {"type": "string"}
+                "condition": {"type": "string"},
+                "verify": {"type": "string", "description": "A shell command that decides this criterion: run from the repository root in a sandbox with no network, exit 0 means it holds. Leave empty only when verify_kind is manual."},
+                "verify_kind": {"enum": ["command", "manual"], "description": "command when verify decides the criterion; manual when it needs a network, a browser or a human, in which case manual_reason says why."},
+                "manual_reason": {"type": "string", "description": "Why no command can decide this criterion. Required when verify_kind is manual."}
               },
               "required": ["metric", "target", "condition"]
             }

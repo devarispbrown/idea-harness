@@ -182,7 +182,7 @@ Top-level fields:
 | `executor.mcp_servers` | `acp` only: MCP servers passed in `session/new` — `name` plus `command`/`args`/`env` (stdio, runs inside the agent's container) or `type: http\|sse`/`url`/`headers`. Each `env`/`headers` entry is `{name, value}` for a literal or `{name, value_env}` naming a variable resolved from the daemon's environment, then `.env`; a literal that looks like a secret is refused at load. See [agents.md](agents.md#mcp-servers-acp-only) for the trust tradeoff | none |
 | `check.image` | image holding the project toolchain for the build/test checks | unset — derived from the project's own toolchain markers when unambiguous, otherwise the check fails closed (see "Check auto-detection" below) |
 | `build_cmd`, `test_cmd` | deterministic check commands; config-supplied, never model output | unset — derived from the project's own toolchain markers when unambiguous, otherwise the check is recorded `not_applicable` (see "Check auto-detection" below) |
-| `check_timeout_seconds` | per-check timeout | `600` |
+| `check_timeout_seconds` | per-check timeout. Also bounds each acceptance criterion's `verify` command (see "Executable acceptance criteria" below) | `600` |
 | `execute.max_files` | the **blast-radius guard** (review C): the most files a single change set's diff may touch before `idea execute` refuses it, before the adversarial review ever runs. Counts only what `fsdiff.Diff` reports, which already excludes its own well-known-dir/control-plane paths and (for the produced image) the workspace's own `.gitignore` — a lockfile regen or another generated/ignored file never counts against it. `0` is **not** unlimited: the engine coerces any value `<= 0` to `10`. See "Blast radius" below | `10` |
 | `execute.max_parallel` | how many independent ready tasks `idea execute` runs at once (a wave): tasks whose `depends_on` predecessors are applied run concurrently, each in its own work root. Independent tasks editing overlapping files are caught at apply by the stale-base guard (the later change set is refused as stale and re-run). `0`/unset means `1` — serial | `1` |
 | `git_commit` | also create a git commit (repository hooks disabled) for each applied change set | `false` |
@@ -217,6 +217,55 @@ anything `idea config validate` would refuse — the schema, an inline secret, a
 project so the change applies without restarting the daemon. A reload is refused while an operation
 is running; the file is then written but not applied (`409 config written but not applied`), and
 the next request after the operation finishes picks it up.
+
+### Executable acceptance criteria
+
+An acceptance criterion may carry a `verify` shell command (and `verify_kind`: `command` or
+`manual`, with a `manual_reason` for a manual one). The PRD, plan and verification prompts ask the
+model for one per criterion: it runs from the repository root, with no network, and exit 0 means
+the criterion holds. A criterion that needs a network, a browser or a human is marked `manual`
+instead. A criterion with neither is reported as an advisory `not_machine_checkable` finding on the
+PRD review; it never blocks.
+
+The commands are model output, so they run only where the build and tests checks run: the check
+sandbox, in `check.image` (or the image derived from the toolchain markers), with no network, the
+`check_timeout_seconds` bound, output redaction and the credential sweep, and **no `/repo` mount**
+([isolation properties](security-model.md#execution-gateway)). They never run on the host. They run after build and tests, for each criterion of each
+requirement the change set's task implements:
+
+- a failing command is a blocking `acceptance` finding (criterion key, command, exit code, the last
+  20 lines of output). The change set is rejected like a failing tests check; nothing is written to
+  the workspace or committed;
+- a passing command is recorded, and on apply becomes `pass` evidence (`VerifiedBy: autopilot`, note
+  `<cmd> → exit <n>: <output tail>`). Criteria with no command, or marked `manual`, stay
+  `needs_manual` for a person;
+- with no `check.image` and no detectable toolchain, the commands are **not run** (and never run on
+  the host): an advisory finding says so and the criteria stay `needs_manual`. Unlike build and
+  tests, this does not reject the change set;
+- the commands are **frozen at plan approval** (the commands and a digest of them are recorded, in
+  the harness database); the check phase runs the frozen ones, and a requirement edited afterwards
+  gets an advisory finding;
+- a change set that deletes, skips (`t.Skip`, `.skip`, `xit`, `xdescribe`) or focuses (`.only`) a
+  test a verify command references, or edits a script, Makefile target or `package.json` script it
+  runs, gets a blocking `acceptance` finding, signed off with `--accept-findings` like any
+  `suppression` finding.
+
+A command that exits 0 without running a test is not a pass: a `go test` command is run with
+`-json` and fails unless a test matching its `-run` pattern passed, and output saying "no tests
+found" (jest, pytest) fails too. A command no plan approval froze (a criterion added afterwards)
+runs and is reported but cannot pass; frozen commands are matched by the criterion's content, so
+reordering criteria cannot swap them. Reverting a change set removes the machine evidence it
+produced. The tamper check also covers a new or edited `TestMain`, a `go.mod` change that rewires
+the build (a `replace` added or changed, a removed `require`, a version downgrade, an `exclude` or
+`retract` edit, a module path change), removed `go.sum` lines, removal or downgrade of a test-runner
+package in `package.json` (new and upgraded dependencies are allowed), test-runner
+config (`jest`/`vitest` config, `conftest.py`, `pytest.ini`, `setup.cfg`, the `jest`/`vitest`
+fields of `package.json`, `[tool.pytest]` in `pyproject.toml`), existing `testdata/` and fixtures,
+Makefile variables a followed recipe expands, and a `go run` package. Additive test files and new
+fixtures stay allowed.
+
+A requirement is verified when every criterion has `pass` evidence, from a machine or a person.
+`needs_manual` is never passed automatically.
 
 ### Check auto-detection
 

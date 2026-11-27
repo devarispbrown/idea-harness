@@ -398,6 +398,7 @@ below is the actual `docker run` argv, not a summary of intent.
 | `acp` | `ACPExecutor` | **unrestricted** | `/work`, **read-write** | **yes**, via `-e NAME` (value from the docker CLI's environment) |
 | `openhands` | `OpenHandsExecutor` | **whatever the Agent Server allows** — no container here | a **copy** of the work root, uploaded to the server | **yes, sent to the server** in the conversation request, unless `withhold_provider_key` |
 | (deterministic checks) | `ContainerSandbox` | `--network none` | `/work` only — **no `/repo`** (see [check output in the next run's brief](#check-output-in-the-next-runs-brief)) | no |
+| (acceptance-criterion `verify` commands) | `ContainerSandbox` | `--network none` | `/work` only — **no `/repo`**; verify commands are model output and run only in the no-network check sandbox, never on the host: with no sandbox image they do not run at all | no |
 | (verify quality dimensions) | `ContainerSandbox` | `--network none`; **bridge only for `verify.setup.prepare` and scanners marked `network: true`** | `/work` (a fresh copy) | no |
 | (outcome metric `command` sources) | `ContainerSandbox` | `--network none` | empty `/work` + `/repo:ro` | no |
 

@@ -346,7 +346,15 @@ func demoResponse(schemaName, idea string) string {
 					// has requirement --derived_from--> assertion edges.
 					"based_on": []string{},
 					"acceptance_criteria": []any{
-						map[string]any{"metric": "delivered outcome", "target": "1", "condition": "matching the described idea"},
+						// A command criterion the demo can really pass: the
+						// internal executor's placeholder file exists. It runs
+						// in the check sandbox, from the repo root, no network.
+						map[string]any{"metric": "placeholder file written", "target": "1", "condition": "hello.txt exists after the change set is applied",
+							"verify": "test -f hello.txt", "verify_kind": "command"},
+						// And one that no command can decide, so the demo shows
+						// the human half of verification too.
+						map[string]any{"metric": "delivered outcome", "target": "1", "condition": "matching the described idea",
+							"verify_kind": "manual", "manual_reason": "synthetic demo: a person judges whether the idea was delivered"},
 					},
 				},
 			},

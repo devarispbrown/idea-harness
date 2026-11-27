@@ -136,6 +136,9 @@ func (e *Engine) ApprovePlan(ctx context.Context, initiativeID string) (domain.I
 	if err := e.db.DispositionOpenFindings(ctx, initiativeID, domain.DispositionAcceptedRisk, store.HumanActor); err != nil {
 		return "", err
 	}
+	if err := e.freezeVerifyCommands(ctx, initiativeID); err != nil {
+		return "", err
+	}
 	if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativePlanApproved, store.HumanActor); err != nil {
 		return "", err
 	}
@@ -891,6 +894,9 @@ func (e *Engine) runExecutionPlanReview(ctx context.Context, initiativeID string
 		// Quick converges in one pass and accepts with advisories (review
 		// B1): the findings stand but do not gate plan approval.
 		e.log.Info("plan review passed (quick, advisory)", "initiative", initiativeID, "findings", len(all))
+	}
+	if err := e.freezeVerifyCommands(ctx, initiativeID); err != nil {
+		return domain.InitiativeFailed, err
 	}
 	if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativePlanApproved, RoleAdversarialReviewer); err != nil {
 		return domain.InitiativeFailed, err

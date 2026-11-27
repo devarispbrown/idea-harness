@@ -6290,7 +6290,25 @@ components:
         metric: { type: string }
         target: { type: string }
         condition: { type: string }
+        verify:
+          type: string
+          description: |
+            Shell command that decides the criterion. It runs from the repository root in the
+            check sandbox (no network, no host access) and exit 0 means it holds. It is model
+            output, frozen when the plan is approved.
+        verify_kind: { $ref: "#/components/schemas/VerifyKind" }
+        manual_reason:
+          type: string
+          description: Why no command can decide a `manual` criterion (it needs a network, a browser or a human).
       required: [metric, target, condition]
+
+    VerifyKind:
+      type: string
+      title: VerifyKind
+      description: |
+        `command` means the criterion's `verify` decides it. `manual` means it needs a network, a
+        browser or a human; it is never passed automatically.
+      enum: [command, manual]
 
     RequirementPriority:
       type: string

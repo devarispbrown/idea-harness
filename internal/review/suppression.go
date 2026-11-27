@@ -140,6 +140,10 @@ func isTestFile(p string) bool {
 	return false
 }
 
+// IsTestFile reports whether p is a test source file by the per-language rules
+// DetectSuppression uses, and not under testdata/, vendor/ or node_modules/.
+func IsTestFile(p string) bool { return !excludedPath(p) && isTestFile(p) }
+
 // excludedPath is data the toolchains never run as code: Go ignores testdata/,
 // and vendored or installed dependencies are not the agent's change.
 func excludedPath(p string) bool {

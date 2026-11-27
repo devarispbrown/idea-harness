@@ -9,35 +9,63 @@ import (
 )
 
 // recordAutomatedEvidence records the verification_engineer's deterministic
-// output when a change set is applied: the checks passed (or it would have been
-// rejected), but the acceptance criterion itself needs a human or a real
-// measurement to verify (§70). This makes the pending state explicit, traceable,
-// and surfaced by the verify command instead of silently absent.
+// output when a change set is applied. The checks passed (or the change set
+// would have been rejected), but what that says about each acceptance criterion
+// depends on the criterion:
+//
+//   - a criterion whose verify command ran in the check phase and exited 0 gets
+//     `pass` evidence, VerifiedBy "autopilot", and a Note of the form
+//     "<cmd> → exit <n>: <last 20 lines, redacted>". A machine's pass is
+//     evidence like a human's: VerifyInitiative counts either;
+//   - every other criterion -- no verify command, verify_kind manual, or a
+//     command with no recorded pass -- needs a human or a real measurement
+//     (§70), so it gets `needs_manual`, which makes the pending state explicit,
+//     traceable, and surfaced by the verify command instead of silently absent.
+//     needs_manual is never promoted to a pass automatically.
 func (e *Engine) recordAutomatedEvidence(ctx context.Context, cs *domain.ChangeSet) error {
-	if cs.TaskID == "" {
-		return nil
-	}
-	edges, err := e.db.ListGraphEdgesFrom(ctx, cs.InitiativeID, "task", cs.TaskID)
+	reqs, err := e.implementedRequirements(ctx, cs)
 	if err != nil {
 		return err
 	}
-	for _, edge := range edges {
-		if edge.EdgeType != domain.EdgeImplements || edge.ToType != "requirement" {
-			continue
-		}
-		req, err := e.db.GetRequirementByRef(ctx, cs.InitiativeID, edge.ToID)
-		if err != nil {
-			return err
-		}
+	if len(reqs) == 0 {
+		return nil
+	}
+	results, resultsDigest, err := e.verifyResultsFor(ctx, cs.ID)
+	if err != nil {
+		return err
+	}
+	for _, req := range reqs {
 		for i := range req.AcceptanceCriteria {
+			key := domain.CriterionKey(req.ID, i)
 			ev := &domain.VerificationEvidence{
 				InitiativeID:  cs.InitiativeID,
 				RequirementID: req.ID,
-				CriterionKey:  domain.CriterionKey(req.ID, i),
+				CriterionKey:  key,
 				Kind:          domain.VerificationAcceptance,
 				Status:        domain.VerificationNeedsManual,
 				VerifiedBy:    "verification_engineer",
 				Note:          "change set " + cs.HumanID + " applied; criterion needs manual verification",
+			}
+			// A criterion declared manual stays manual even if a result exists
+			// for it (a command frozen before it was re-marked): someone said no
+			// command decides it.
+			if r, ok := results[key]; ok && r.Ran && !req.AcceptanceCriteria[i].DeclaredManual() {
+				switch {
+				case r.Passed && r.Trusted:
+					ev.Status = domain.VerificationPass
+					ev.VerifiedBy = verifiedByAutopilot
+					ev.Note = e.verifyEvidenceNote(r)
+					ev.EvidenceDigest = resultsDigest
+				case !r.Passed:
+					// The command failed and the change set was applied anyway (a
+					// human signed the finding off): the failure is the record, not
+					// "needs a person to look".
+					ev.Status = domain.VerificationFail
+					ev.VerifiedBy = verifiedByAutopilot
+					ev.Note = e.verifyEvidenceNote(r)
+					ev.EvidenceDigest = resultsDigest
+				}
+				// A pass of a command no plan approval froze stays needs_manual.
 			}
 			if err := e.db.CreateVerificationEvidence(ctx, ev); err != nil {
 				return err

@@ -98,6 +98,12 @@ func renderPRD(obj map[string]any) string {
 		b.WriteString("Acceptance criteria:\n\n")
 		for _, ac := range objSlice(r["acceptance_criteria"]) {
 			fmt.Fprintf(&b, "- %s %s (%s)\n", str(ac["metric"]), str(ac["target"]), str(ac["condition"]))
+			if v := strings.TrimSpace(str(ac["verify"])); v != "" {
+				fmt.Fprintf(&b, "  - verify: `%s`\n", v)
+			}
+			if r := strings.TrimSpace(str(ac["manual_reason"])); r != "" {
+				fmt.Fprintf(&b, "  - manual: %s\n", r)
+			}
 		}
 		b.WriteString("\n")
 	}
@@ -115,6 +121,11 @@ func renderRequirements(reqs []domain.Requirement) string {
 		fmt.Fprintf(&b, "- %s: %s\n", r.Code, r.Statement)
 		for _, ac := range r.AcceptanceCriteria {
 			fmt.Fprintf(&b, "  - %s %s (%s)\n", ac.Metric, ac.Target, ac.Condition)
+			if ac.MachineCheckable() {
+				fmt.Fprintf(&b, "    verify: `%s`\n", ac.Verify)
+			} else if ac.DeclaredManual() {
+				fmt.Fprintf(&b, "    manual: %s\n", ac.ManualReason)
+			}
 		}
 	}
 	return b.String()

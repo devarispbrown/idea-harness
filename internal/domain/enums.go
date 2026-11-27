@@ -327,6 +327,25 @@ func (p RequirementPriority) Valid() bool {
 	return false
 }
 
+// VerifyKind says who decides an acceptance criterion: a command in the check
+// sandbox, or a human (milestone 10, S1).
+type VerifyKind string
+
+const (
+	// VerifyCommand: the criterion's Verify command decides it.
+	VerifyCommand VerifyKind = "command"
+	// VerifyManual: it needs a network, a browser or a human, so no command can.
+	VerifyManual VerifyKind = "manual"
+)
+
+func (k VerifyKind) Valid() bool {
+	switch k {
+	case VerifyCommand, VerifyManual:
+		return true
+	}
+	return false
+}
+
 // VerificationKind is the evidence category for a verification (§70).
 type VerificationKind string
 
