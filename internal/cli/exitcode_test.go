@@ -298,13 +298,7 @@ func TestMainVerifyJSONKeepsStdoutOneDocument(t *testing.T) {
 	if _, ok := payload["coverage"]; !ok {
 		t.Fatalf("stdout should be the coverage payload, got %v", payload)
 	}
-	// The bare gate is deprecated (it is `idea run`), so its one note leads
-	// stderr; the error object is the line after it.
-	lines := strings.SplitN(strings.TrimRight(stderr, "\n"), "\n", 2)
-	if len(lines) != 2 || lines[0] != "note: 'idea verify' is now 'idea run'" {
-		t.Fatalf("stderr should be the deprecation note then the error object, got %q", stderr)
-	}
-	if r := decodeErrorObject(t, lines[1]); r.Kind != kindGateUnmet || !strings.Contains(r.Message, "REQ-1") {
+	if r := decodeErrorObject(t, stderr); r.Kind != kindGateUnmet || !strings.Contains(r.Message, "REQ-1") {
 		t.Errorf("stderr error object = %+v", r)
 	}
 

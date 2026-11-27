@@ -79,7 +79,7 @@ func doctorOpenHands(cfg config.Config, dotEnv map[string]string, stdout io.Writ
 	}
 	oh := cfg.Harness.Executor.OpenHands
 	if oh.URL == "" {
-		fmt.Fprintln(stdout, errText("⚠ openhands: executor.openhands.url is not set; run idea executors setup --kind openhands --url <agent-server-url> --yes"))
+		fmt.Fprintln(stdout, errText("⚠ openhands: executor.openhands.url is not set; run idea setup executor --kind openhands --url <agent-server-url> --yes"))
 		return
 	}
 	key := os.Getenv(oh.EffectiveAPIKeyEnv())

@@ -153,7 +153,7 @@ func cmdStatus(a cmdArgs, stdout, stderr io.Writer) error {
 		return failedInitiativeExit(inis)
 	}
 	if isDemoMode(c, projectID) {
-		fmt.Fprintln(stdout, warn("demo mode — synthetic output. Configure a model with:")+" "+bold("idea model set <provider/model>"))
+		fmt.Fprintln(stdout, warn("demo mode — synthetic output. Configure a model with:")+" "+bold("idea setup model set <provider/model>"))
 		fmt.Fprintln(stdout)
 	}
 	if len(inis) == 0 {
@@ -271,7 +271,7 @@ func failedInitiativeExit(inis []cliInitiative) error {
 	if ini.FailureReason != "" {
 		return errorf(kindRunFailed, "%s failed: %s", ini.Title, ini.FailureReason)
 	}
-	return errorf(kindRunFailed, "%s failed; `idea logs` has the full text", ini.Title)
+	return errorf(kindRunFailed, "%s failed; `idea watch --log` has the full text", ini.Title)
 }
 
 // cmdChanged shows What Changed since last look, per initiative, in human

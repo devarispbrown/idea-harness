@@ -76,7 +76,7 @@ func TestEnsureDaemonReportsAStartFailureFast(t *testing.T) {
 		t.Errorf("error does not name the bind failure, so the user is told nothing:\n  %v", err)
 	}
 	// Quoting one line must not replace the route to the rest of the output.
-	if !strings.Contains(err.Error(), "idea logs") {
+	if !strings.Contains(err.Error(), "idea watch --log") {
 		t.Errorf("error drops the `idea logs` hint, removing the route to the full output:\n  %v", err)
 	}
 }
@@ -142,7 +142,7 @@ func TestEnsureDaemonDoesNotQuoteAPreviousRun(t *testing.T) {
 	if strings.Contains(err.Error(), stale) {
 		t.Errorf("the message quotes a PREVIOUS run's log line as this run's cause:\n  %v", err)
 	}
-	if !strings.Contains(err.Error(), "idea logs") {
+	if !strings.Contains(err.Error(), "idea watch --log") {
 		t.Errorf("the message drops the route to the real output:\n  %v", err)
 	}
 }

@@ -18,7 +18,8 @@ Start
   doctor                                     check daemon/config/state health
 
 Run the loop
-  run [--until-done]                         run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)
+  run [--until-done] [--retry [--model <provider/model>] [--note <text>]]
+                                             run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)
   watch [<initiative>] [--json] [--events <run-id|current> [--follow]] [--log [-f] [-n <lines>]]
                                              follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log
   inbox [<initiative>] [--kind decisions|questions|reviews|triage] [--json]
@@ -26,7 +27,7 @@ Run the loop
   resolve <id> [<answer>] [--accept-all] [--reopen] [--note <text>] [<initiative>]
                                              resolve what `idea inbox` lists: a decision (option# or text), question (answer), finding (disposition), assumption (accept|dispute|retract) or inbox id; --accept-all takes every open decision's recommendation, --reopen reopens a decision
   approve <PRD|PLAN|CHG-n> [--apply|--no-apply] [--accept-findings] [--note <text>] [<initiative>]
-                                             accept the PRD, the plan or a change set; a change set is also applied when autopilot drives the initiative (--apply / --no-apply override)
+                                             accept the PRD, the plan or a change set; --apply also writes a change set to your workspace (under autopilot the driver applies it)
   reject <PRD|PLAN|CHG-n> [--note <text>] [--changes] [<initiative>]
                                              send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set)
   verify <REQ> --pass|--fail|--waive [--note <text>]

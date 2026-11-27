@@ -137,6 +137,6 @@ func keyList(a cmdArgs, stdout io.Writer) error {
 		fmt.Fprintln(stdout, muted("  no keyed providers configured"))
 	}
 	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, muted("set one: ")+bold("idea key set <provider>")+muted("  (prompts for the key, writes it to .env, never shows it)"))
+	fmt.Fprintln(stdout, muted("set one: ")+bold("idea setup key set <provider>")+muted("  (prompts for the key, writes it to .env, never shows it)"))
 	return nil
 }

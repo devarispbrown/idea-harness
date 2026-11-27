@@ -91,7 +91,7 @@ func renderScorecard(w io.Writer, sc *cliScorecard) {
 			shown = true
 		}
 		status := "not measured"
-		summary := "never measured — `idea verify` measures it"
+		summary := "never measured — `idea run` measures it"
 		if d.Result != nil {
 			status = strings.ReplaceAll(d.Result.Status, "_", " ")
 			summary = d.Result.Summary

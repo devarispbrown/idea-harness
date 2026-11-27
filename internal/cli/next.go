@@ -203,7 +203,7 @@ func waitForOperation(c *client, projectID, iniID, opID string, stdout io.Writer
 			if step, nerr := nextAction(c, projectID, iniID); nerr == nil && step.Action == "failed" {
 				return failedInitiativeError(step.FailureReason)
 			}
-			return errorf(kindRunFailed, "%s failed — run `idea logs` for details", op.Type)
+			return errorf(kindRunFailed, "%s failed — run `idea watch --log` for details", op.Type)
 		case "cancelled":
 			return errorf(kindRunFailed, "%s was cancelled", op.Type)
 		}
@@ -257,7 +257,7 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 		}
 	}
 	if len(pending) == 0 {
-		fmt.Fprintln(stdout, bold("Next:")+" verify — "+muted("`idea verify` shows what the gate is waiting on"))
+		fmt.Fprintln(stdout, bold("Next:")+" verify — "+muted("`idea run` shows what the gate is waiting on"))
 		return nil
 	}
 	fmt.Fprintln(stdout, bold("Next:")+" record verification evidence for "+code(strings.Join(pending, ", ")))
@@ -312,11 +312,11 @@ func renderNextAction(step nextStep, stdout io.Writer) error {
 		line := func(cmd, what string) {
 			fmt.Fprintln(stdout, "  "+bold(cmd)+"  "+muted(what))
 		}
-		line("idea review "+id+" approve", "review it, and approve if it passes")
-		line("idea review "+id+" approve --accept-findings", "accept it, findings and all")
+		line("idea approve "+id, "review it, and approve if it passes")
+		line("idea approve "+id+" --accept-findings", "accept it, findings and all")
 	case strings.HasPrefix(action, "apply "):
 		id := strings.TrimPrefix(action, "apply ")
-		fmt.Fprintln(stdout, bold("Next:")+" apply "+code(id)+" — "+muted("idea apply "+id))
+		fmt.Fprintln(stdout, bold("Next:")+" apply "+code(id)+" — "+muted("idea approve "+id+" --apply"))
 	case strings.HasPrefix(action, "resolve"):
 		// Prefix, not equality. The token gained an argument naming *why* the
 		// initiative is parked, and an exact-match arm would have gone dead and
@@ -362,22 +362,22 @@ func reportJudgment(reason string, stdout io.Writer) {
 	}
 	switch reason {
 	case "prd":
-		fmt.Fprintln(stdout, bold("Next:")+" the PRD review did not converge — "+muted("idea reviews")+muted(" lists the findings"))
+		fmt.Fprintln(stdout, bold("Next:")+" the PRD review did not converge — "+muted("idea inbox --kind reviews")+muted(" lists the findings"))
 		// "accept ... and move to design" promised more than approve does:
 		// cmdApprove posts and prints `next: idea next --until-human`, so the
 		// command's own output contradicted this line one step earlier.
-		line("idea approve", "accept the PRD as it stands; `idea next` then moves to design")
-		line("idea revise ", "regenerate it from the findings (may not converge either)")
+		line("idea approve PRD", "accept the PRD as it stands; `idea run` then moves to design")
+		line("idea reject PRD", "regenerate it from the findings (may not converge either)")
 	case "plan-dependencies":
 		fmt.Fprintln(stdout, bold("Next:")+" the execution plan has unresolved task dependencies — "+muted("idea tasks")+muted(" shows the order"))
 		// Deliberately only one option. The API refuses approve-plan on this
 		// reason -- the undisposed plan_dependency finding is the guard keeping
 		// an incomplete graph out of `complete` -- so offering it would name a
 		// command that 409s.
-		line("idea revise-plan", "regenerate the plan")
+		line("idea reject PLAN", "regenerate the plan")
 	case "plan":
-		fmt.Fprintln(stdout, bold("Next:")+" the plan review raised blocking findings — "+muted("idea reviews")+muted(" lists them"))
-		line("idea revise-plan ", "regenerate the plan from the findings")
+		fmt.Fprintln(stdout, bold("Next:")+" the plan review raised blocking findings — "+muted("idea inbox --kind reviews")+muted(" lists them"))
+		line("idea reject PLAN ", "regenerate the plan from the findings")
 		// This used to read "re-run the plan review (it can block again)", and
 		// that was honest about a defect rather than a feature: ApprovePlan
 		// re-ran the adversarial review, so whether it escaped depended on the
@@ -402,7 +402,7 @@ func reportJudgment(reason string, stdout io.Writer) {
 		// revise-plan and reopen-phase -- all refuse once a change set exists.
 		// One execute here therefore wedges the completion gate, which requires
 		// no open blocking findings.
-		line("idea approve-plan", "accept the plan, findings and all, and move to Build")
+		line("idea approve PLAN", "accept the plan, findings and all, and move to Build")
 	case "verification":
 		fmt.Fprintln(stdout, bold("Next:")+" a requirement was failed after this initiative completed")
 		line("idea verify <REQ-n> --pass|--fail --note \"<how you checked>\"", "record the evidence")
@@ -414,7 +414,7 @@ func reportJudgment(reason string, stdout io.Writer) {
 	default:
 		// A daemon older than the recorded reason, or an initiative parked
 		// before it existed. Name where to look rather than a wrong command.
-		fmt.Fprintln(stdout, bold("Next:")+" this initiative is waiting on your judgment — "+muted("idea status")+muted(" says why, ")+muted("idea reviews")+muted(" lists any findings"))
+		fmt.Fprintln(stdout, bold("Next:")+" this initiative is waiting on your judgment — "+muted("idea status")+muted(" says why, ")+muted("idea inbox --kind reviews")+muted(" lists any findings"))
 	}
 }
 
@@ -431,7 +431,7 @@ func failedInitiativeError(reason string) error {
 	// `idea status` leads, because retry is not always the right move: an
 	// initiative can be `failed` while a change set still waits on review, and
 	// re-running the pipeline is not what that needs.
-	const recovery = "`idea status` shows where it is; `idea run` re-runs it, `idea watch --log` has the full text"
+	const recovery = "`idea status` shows where it is; `idea run --retry` re-runs it, `idea watch --log` has the full text"
 	if strings.TrimSpace(reason) == "" {
 		return errorf(kindRunFailed, "the initiative failed, and no reason was recorded — %s", recovery)
 	}

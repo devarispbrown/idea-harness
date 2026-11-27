@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,12 +23,13 @@ func TestAliases(t *testing.T) {
 		want string // "" = hidden but not deprecated
 	}{
 		{[]string{"next"}, "run"},
-		{[]string{"next", "--until-human"}, "run"},
+		{[]string{"next", "--until-human"}, "run --until-done"},
 		{[]string{"advance"}, "run"},
 		{[]string{"execute"}, "run"},
-		{[]string{"retry"}, "run"},
-		{[]string{"verify"}, "run"},
-		{[]string{"verify", "--json"}, "run"},
+		{[]string{"retry"}, "run --retry"},
+		{[]string{"verify"}, "run (runs every remaining step, not only the gate)"},
+		{[]string{"verify", "--json"}, ""}, // --json: stderr is the JSON error object, so no note
+		{[]string{"decisions", "--json"}, ""},
 		{[]string{"changed"}, "status --changed"},
 		{[]string{"decisions"}, "inbox --kind decisions"},
 		{[]string{"questions"}, "inbox --kind questions"},
@@ -40,7 +42,7 @@ func TestAliases(t *testing.T) {
 		{[]string{"assumption", "ASM-1", "accept"}, "resolve"},
 		{[]string{"approve-plan"}, "approve PLAN"},
 		{[]string{"apply", "CHG-1"}, "approve CHG-n --apply"},
-		{[]string{"review", "CHG-1", "approve"}, "approve CHG-n"},
+		{[]string{"review", "CHG-1", "approve"}, "approve CHG-n (under autopilot the driver applies it; otherwise add --apply)"},
 		{[]string{"review", "CHG-1", "reject"}, "reject CHG-n"},
 		{[]string{"review", "CHG-1", "changes_requested"}, "reject CHG-n"},
 		{[]string{"review", "CHG-1", "rerun"}, ""},
@@ -125,7 +127,11 @@ func TestAliases(t *testing.T) {
 			}
 			want := ""
 			if tc.want != "" {
-				want = "note: 'idea " + strings.Join(noteName(tc.argv), " ") + "' is now 'idea " + tc.want + "'\n"
+				repl, extra, _ := strings.Cut(tc.want, " (")
+				if extra != "" {
+					extra = " (" + extra
+				}
+				want = "note: 'idea " + strings.Join(noteName(tc.argv), " ") + "' is now 'idea " + repl + "'" + extra + "\n"
 			}
 			if errBuf.String() != want {
 				t.Errorf("stderr = %q, want %q", errBuf.String(), want)
@@ -138,6 +144,8 @@ func TestAliases(t *testing.T) {
 // sub-command for the two that are deprecated only with one.
 func noteName(argv []string) []string {
 	switch {
+	case argv[0] == "next" && len(argv) > 1 && argv[1] == "--until-human":
+		return []string{"next", "--until-human"}
 	case argv[0] == "run" && len(argv) > 1 && argv[1] == "events":
 		return []string{"run", "events"}
 	case argv[0] == "executors" && len(argv) > 1 && argv[1] == "setup":
@@ -320,15 +328,34 @@ func TestApproveChangeApplyRule(t *testing.T) {
 			t.Errorf("missing the apply hint:\n%s", stdout)
 		}
 	})
-	t.Run("autopilot on approves and applies", func(t *testing.T) {
+	t.Run("autopilot on approves only and leaves the apply to the driver", func(t *testing.T) {
 		f := approveHarness(t, "review_required", "running")
-		if _, _, err := run(t, "approve", "CHG-1"); err != nil {
+		stdout, _, err := run(t, "approve", "CHG-1")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if !f.asked("/review") || !f.asked("/apply") {
-			t.Errorf("must approve and apply: %v", f.requests)
+		if !f.asked("/review") || f.asked("/apply") {
+			t.Errorf("must approve and not apply: %v", f.requests)
+		}
+		if !strings.Contains(stdout, "autopilot applies it") {
+			t.Errorf("should say the driver applies it:\n%s", stdout)
 		}
 	})
+	for status, phrase := range map[string]string{"applying": "being applied", "applied": "already applied"} {
+		t.Run("already "+status+" is success", func(t *testing.T) {
+			f := approveHarness(t, status, "running")
+			stdout, _, err := run(t, "approve", "CHG-1")
+			if err != nil {
+				t.Fatalf("exit must be 0: %v", err)
+			}
+			if f.asked("/review") || f.asked("/apply") {
+				t.Errorf("nothing left to send: %v", f.requests)
+			}
+			if !strings.Contains(stdout, phrase) {
+				t.Errorf("should say so: %q", stdout)
+			}
+		})
+	}
 	t.Run("--apply overrides autopilot off", func(t *testing.T) {
 		f := approveHarness(t, "review_required", "off")
 		if _, _, err := run(t, "approve", "CHG-1", "--apply"); err != nil {
@@ -444,25 +471,105 @@ func TestConsolidatedRouting(t *testing.T) {
 	})
 }
 
-// TestRunRetriesAFailedInitiative: `idea retry` is an alias of `idea run`, so
-// run on a failed initiative re-runs the phase that failed instead of printing
-// the failure and stopping.
-func TestRunRetriesAFailedInitiative(t *testing.T) {
+// failedHarness is a failed initiative with autopilot off, and a recorder for
+// the retry endpoint.
+func failedHarness(t *testing.T, apState string) (*fakeDaemon, *[]string) {
+	t.Helper()
 	f := newFakeDaemon(t)
 	f.seedInitiative()
-	f.json("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot", map[string]any{"state": "off"})
-	f.seedNextSequence(&scriptedNext{actions: []string{"failed"}, reason: "framing: status 401"}, "succeeded")
-	f.json("POST /api/v1/projects/{projectId}/initiatives/{id}/retry", map[string]any{"operation_id": ""})
+	f.json("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot", map[string]any{"state": apState})
+	f.seedNextSequence(&scriptedNext{actions: []string{"failed", "failed"}, reason: "framing: status 401"}, "succeeded")
 	f.providers.DefaultModel = "demo/demo"
+	var bodies []string
+	f.mux.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(raw))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"operation_id":""}`))
+	})
+	return f, &bodies
+}
 
-	_, stderr, err := run(t, "run")
+// TestRunStopsOnAFailedInitiative: a plain `idea run` does not retry for you.
+// It stops with exit 9 and names `idea run --retry`.
+func TestRunStopsOnAFailedInitiative(t *testing.T) {
+	f, bodies := failedHarness(t, "off")
+	_, _, err := run(t, "run")
+	if err == nil {
+		t.Fatal("run on a failed initiative must fail")
+	}
+	rep := classify(err)
+	if rep.ExitCode != 9 || rep.Kind != kindRunFailed {
+		t.Errorf("exit %d kind %s, want 9 run_failed", rep.ExitCode, rep.Kind)
+	}
+	if !strings.Contains(err.Error(), "idea run --retry") {
+		t.Errorf("the failure must name `idea run --retry`: %v", err)
+	}
+	if len(*bodies) != 0 || f.asked("/retry") {
+		t.Errorf("plain run must not retry: %v", f.requests)
+	}
+}
+
+// TestRunRetriesAFailedInitiative: `--retry` retries once, passes --model and
+// --note to the retry endpoint, and never loops.
+func TestRunRetriesAFailedInitiative(t *testing.T) {
+	_, bodies := failedHarness(t, "off")
+	if _, _, err := run(t, "run", "--retry", "--model", "openai/gpt-5", "--note", "smaller diff"); err != nil {
+		t.Fatalf("run --retry: %v", err)
+	}
+	if len(*bodies) != 1 {
+		t.Fatalf("retried %d times, want exactly once: %v", len(*bodies), *bodies)
+	}
+	if !strings.Contains((*bodies)[0], `"model":"openai/gpt-5"`) || !strings.Contains((*bodies)[0], `"note":"smaller diff"`) {
+		t.Errorf("flags not passed through: %s", (*bodies)[0])
+	}
+}
+
+func TestRunRetryDefaultsToTheConfiguredModel(t *testing.T) {
+	_, bodies := failedHarness(t, "off")
+	if _, _, err := run(t, "run", "--retry"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*bodies) != 1 || !strings.Contains((*bodies)[0], `"model":"demo/demo"`) {
+		t.Errorf("want one retry on the default model, got %v", *bodies)
+	}
+}
+
+func TestRunModelAndNoteNeedRetry(t *testing.T) {
+	failedHarness(t, "off")
+	if _, _, err := run(t, "run", "--model", "x"); err == nil {
+		t.Fatal("--model without --retry must be a usage error")
+	}
+}
+
+// The retry alias keeps its flags and names `run --retry`.
+func TestRetryAliasStillWorks(t *testing.T) {
+	_, bodies := failedHarness(t, "off")
+	_, stderr, err := run(t, "retry", "--model", "x/y")
 	if err != nil {
-		t.Fatalf("run on a failed initiative: %v", err)
+		t.Fatal(err)
 	}
-	if !f.asked("/retry") {
-		t.Errorf("run must re-run the failed phase: %v", f.requests)
+	if stderr != "note: 'idea retry' is now 'idea run --retry'\n" {
+		t.Errorf("stderr = %q", stderr)
 	}
-	if !strings.Contains(stderr, "status 401") {
-		t.Errorf("run should say why it is retrying, got %q", stderr)
+	if len(*bodies) != 1 || !strings.Contains((*bodies)[0], `"model":"x/y"`) {
+		t.Errorf("bodies = %v", *bodies)
+	}
+}
+
+// Under autopilot, --retry restarts the driver after the retry.
+func TestRunRetryRestartsTheAutopilotDriver(t *testing.T) {
+	f, bodies := failedHarness(t, "failed")
+	f.json("POST /api/v1/projects/{projectId}/initiatives/{id}/autopilot/resume", map[string]any{"state": "running"})
+	_, _, _ = run(t, "run", "--retry")
+	if len(*bodies) != 1 {
+		t.Fatalf("retried %d times, want once", len(*bodies))
+	}
+	if !f.asked("/autopilot") {
+		t.Errorf("the driver was not asked for after the retry: %v", f.requests)
+	}
+	last := f.requests[len(f.requests)-1]
+	if strings.Contains(last, "/retry") {
+		t.Errorf("nothing followed the retry: %v", f.requests)
 	}
 }

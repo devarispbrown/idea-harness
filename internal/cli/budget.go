@@ -75,7 +75,7 @@ func cmdBudget(a cmdArgs, stdout, _ io.Writer) error {
 				fmt.Fprintf(stdout, "%s project default cap set to $%.2f per initiative\n", ok("✓"), v)
 			}
 			for _, id := range out.Resumed {
-				fmt.Fprintf(stdout, "  %s %s is back where it stopped; %s runs the next step\n", ok("↺"), id, bold("idea next"))
+				fmt.Fprintf(stdout, "  %s %s is back where it stopped; %s runs the next step\n", ok("↺"), id, bold("idea run"))
 			}
 			return nil
 		}
@@ -135,7 +135,7 @@ func cmdBudget(a cmdArgs, stdout, _ io.Writer) error {
 		}
 		fmt.Fprintln(stdout, ok("✓")+" "+budgetLine(out.Budget))
 		if out.Resumed {
-			fmt.Fprintln(stdout, ok("↺")+" the initiative is back where it stopped; "+bold("idea next")+" runs the step again")
+			fmt.Fprintln(stdout, ok("↺")+" the initiative is back where it stopped; "+bold("idea run")+" runs the step again")
 		} else if out.Budget.Parked {
 			fmt.Fprintln(stdout, warn("!")+" still at its cap: raise it above what it has already spent")
 		}

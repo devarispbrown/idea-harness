@@ -295,7 +295,7 @@ func attachAutopilot(c *client, projectID, iniID string, stdout, stderr io.Write
 		return err
 	}
 	if st.State == "off" {
-		return errorf(kindConflict, "autopilot is off for this project; `idea next --until-human` is the manual loop, or run `idea new \"<idea>\" --autopilot`")
+		return errorf(kindConflict, "autopilot is off for this project; `idea run --until-done` is the manual loop, or run `idea new \"<idea>\" --autopilot`")
 	}
 	if !apTerminal(st) && !st.DriverRunning && (st.State == "waiting" || st.State == "paused") {
 		_ = c.do("POST", initiativeResource(projectID, iniID, "autopilot/resume"), map[string]any{"start_driver_only": true}, nil)
@@ -357,7 +357,7 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	title := "Run report"
 	fmt.Fprintln(w, heading(title))
 	if r.Demo {
-		fmt.Fprintln(w, warn("DEMO")+muted(" — the demo provider wrote this; the output is synthetic. Configure a model with `idea model set <provider/model>`."))
+		fmt.Fprintln(w, warn("DEMO")+muted(" — the demo provider wrote this; the output is synthetic. Configure a model with `idea setup model set <provider/model>`."))
 	}
 	fmt.Fprintln(w, muted("state    ")+st.State+muted(" — "+st.Why))
 
@@ -501,14 +501,19 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 	if a.sub == "events" {
 		return cmdRunEvents(a, stdout, stderr)
 	}
-	if len(a.positional) > 0 {
-		return usageErrorf("usage: idea run [--until-done] | idea run events <run-id|current> [<initiative>] [--follow] [--json]")
+	if !a.has("--retry") {
+		if a.has("--model") || a.has("--note") {
+			return usageErrorf("--model and --note go with --retry: idea run --retry [--model <provider/model>] [--note <text>]")
+		}
+		if len(a.positional) > 0 {
+			return usageErrorf("usage: idea run [--until-done] | idea run --retry [--model <provider/model>] [--note <text>] | idea run events <run-id|current> [<initiative>] [--follow] [--json]")
+		}
 	}
 	c, projectID, err := connect()
 	if err != nil {
 		return err
 	}
-	iniID, err := resolveInitiative(c, projectID, nil)
+	iniID, err := resolveInitiative(c, projectID, a.positional)
 	if err != nil {
 		return err
 	}
@@ -516,14 +521,20 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if st.State == "off" {
-		// A failed initiative is what `idea retry` was for; `run` is the one
-		// command now, so it re-runs the phase that failed rather than
-		// printing the failure and stopping.
-		if step, err := nextAction(c, projectID, iniID); err == nil && step.Action == "failed" {
-			fmt.Fprintln(stderr, muted("the initiative failed ("+strings.TrimSpace(step.FailureReason)+"); re-running the phase that failed"))
-			return cmdRetry(cmdArgs{}, stdout, stderr)
+	if a.has("--retry") {
+		// Once, on request: the retry `idea retry` does, with its --model and
+		// --note. A plain `run` on a failed initiative stops and names this
+		// flag. Under autopilot the driver is restarted after it, since a retry
+		// starts the pipeline over from the failed phase.
+		if err := cmdRetry(cmdArgs{positional: a.positional, flags: a.flags}, stdout, stderr); err != nil {
+			return err
 		}
+		if st.State != "off" {
+			return attachAutopilot(c, projectID, iniID, stdout, stderr)
+		}
+		return nil
+	}
+	if st.State == "off" {
 		// Autopilot off: the same loop `idea next` has, stopping at a person.
 		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), stdout, stderr); err != nil {
 			return err
@@ -785,7 +796,7 @@ func cmdResolveInbox(a cmdArgs, stdout, _ io.Writer) error {
 	case strings.HasSuffix(act.Path, "/autopilot/resume"):
 		fmt.Fprintln(stdout, muted("autopilot carries on by itself: ")+bold("idea watch")+muted(" follows it"))
 	case it.Kind == "decision" || it.Kind == "question" || it.Kind == "finding":
-		fmt.Fprintln(stdout, muted("next: ")+bold("idea next --until-human")+muted(" (or `idea run` under autopilot)"))
+		fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done")+muted(" (or `idea run` under autopilot)"))
 	}
 	return nil
 }

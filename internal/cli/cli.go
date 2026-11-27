@@ -140,7 +140,7 @@ func baseCommands() []command {
 		{names: []string{"explain"}, usage: "explain", summary: "show the Current Understanding", flags: jsonFlag, maxPositional: 1, run: cmdExplain, inHelp: true},
 		{names: []string{"export"}, usage: "export [kind]", summary: "export an artifact as markdown", flags: flagSpec{}, maxPositional: 2, run: cmdExport, inHelp: true},
 		{names: []string{"advance"}, usage: "advance [--wait]", summary: "run Design → Execution Plan", flags: flagSpec{"--wait": flagBool}, maxPositional: 1, run: cmdAdvance, inHelp: true},
-		{names: []string{"approve"}, usage: "approve <PRD|PLAN|CHG-n> [--apply|--no-apply] [--accept-findings] [--note <text>] [<initiative>]", summary: "accept the PRD, the plan or a change set; a change set is also applied when autopilot drives the initiative (--apply / --no-apply override)", flags: flagSpec{"--apply": flagBool, "--no-apply": flagBool, "--accept-findings": flagBool, "--note": flagValue, "--no-wait": flagBool, "--wait": flagBool}, maxPositional: 2, run: cmdApproveCmd, inHelp: true},
+		{names: []string{"approve"}, usage: "approve <PRD|PLAN|CHG-n> [--apply|--no-apply] [--accept-findings] [--note <text>] [<initiative>]", summary: "accept the PRD, the plan or a change set; --apply also writes a change set to your workspace (under autopilot the driver applies it)", flags: flagSpec{"--apply": flagBool, "--no-apply": flagBool, "--accept-findings": flagBool, "--note": flagValue, "--no-wait": flagBool, "--wait": flagBool}, maxPositional: 2, run: cmdApproveCmd, inHelp: true},
 		{names: []string{"reject"}, usage: "reject <PRD|PLAN|CHG-n> [--note <text>] [--changes] [<initiative>]", summary: "send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set)", flags: flagSpec{"--note": flagValue, "--changes": flagBool, "--no-wait": flagBool}, maxPositional: 2, run: cmdRejectCmd, inHelp: true},
 		{names: []string{"show"}, usage: "show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]", summary: "show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown", flags: flagSpec{"--export": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdShow, inHelp: true},
 		{names: []string{"setup"}, usage: "setup <model|key|env|executor> …", summary: "configure a model, an API key, a plan environment variable or a coding agent (rows below)", flags: flagSpec{}, subs: map[string]flagSpec{"model": {}, "key": {}, "env": {}, "executor": {}}, subsAreRequired: true, raw: true, run: cmdSetup, inHelp: true},
@@ -217,7 +217,7 @@ func baseCommands() []command {
 		}, maxPositional: 1, run: cmdIntegrations, inHelp: true},
 		{usage: "integrations test slack|linear", summary: "post a Slack test message or validate the Linear setup", inHelp: true},
 		{names: []string{"watch"}, usage: "watch [<initiative>] [--json] [--events <run-id|current> [--follow]] [--log [-f] [-n <lines>]]", summary: "follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log", flags: flagSpec{"--json": flagBool, "--events": flagValue, "--follow": flagBool, "--log": flagBool, "-f": flagBool, "-n": flagValue}, maxPositional: 1, run: cmdWatchAny, inHelp: true},
-		{names: []string{"run"}, usage: "run [--until-done]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)", flags: flagSpec{"--until-done": flagBool}, subs: map[string]flagSpec{
+		{names: []string{"run"}, usage: "run [--until-done] [--retry [--model <provider/model>] [--note <text>]]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)", flags: flagSpec{"--until-done": flagBool, "--retry": flagBool, "--model": flagValue, "--note": flagValue}, subs: map[string]flagSpec{
 			"events": {"--follow": flagBool, "--json": flagBool},
 		}, maxPositional: 2, run: cmdRunCommand, inHelp: true},
 		{usage: "run events <run-id|current> [<initiative>] [--follow] [--json]", summary: "print a coding-agent run's events (--follow tails live, --json one object per line)", inHelp: true},
@@ -331,7 +331,9 @@ func dispatch(table []command, args []string, stdout, stderr io.Writer, notes bo
 				return &cliError{kind: kindUsage, err: err,
 					hint: "`idea " + cmd + " --help` shows its arguments and flags"}
 			}
-			if notes {
+			// No note under --json: stderr carries the JSON error object there,
+			// and a prose line in front of it would corrupt it.
+			if notes && !a.has("--json") {
 				if note := deprecationNote(cmd, a); note != "" {
 					fmt.Fprintln(stderr, note)
 				}
@@ -674,7 +676,7 @@ func stopDaemon() (int, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return pid, fmt.Errorf("the daemon (pid %d) is still stopping after 35 s; check `idea logs`", pid)
+	return pid, fmt.Errorf("the daemon (pid %d) is still stopping after 35 s; check `idea watch --log`", pid)
 }
 
 // ---------- init / new ----------
@@ -722,7 +724,7 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	// port -- or hitting `idea dev`'s bind error moments later trying to guess.
 	fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
 	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(" \"<describe your idea>\""))
-	fmt.Fprintln(stdout, muted("agent: ")+bold("idea executors setup")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
+	fmt.Fprintln(stdout, muted("agent: ")+bold("idea setup executor")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
 	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel telegram|slack|email")+muted(" to capture/judge from anywhere"))
 	return nil
 }
@@ -901,7 +903,7 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintln(stdout, ok("✓ initiative started")+" "+code(out["initiative_id"]))
 	if isDemoMode(c, projectID) {
-		fmt.Fprintln(stdout, warn("demo mode — synthetic output. Configure a model with:")+" "+bold("idea model set <provider/model>"))
+		fmt.Fprintln(stdout, warn("demo mode — synthetic output. Configure a model with:")+" "+bold("idea setup model set <provider/model>"))
 	}
 
 	// Wait for the run this command just started, unless asked not to.
@@ -966,9 +968,9 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 		// The initiative exists and its run succeeded; a failure to ask what is
 		// next is not a reason to report failure. Fall back to the line that was
 		// unconditional before, which is right for the converging case.
-		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea next --until-human"))
+		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea run --until-done"))
 	case step.Action == "advance":
-		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea next --until-human"))
+		fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— next: ")+bold("idea run --until-done"))
 	default:
 		// Errors are swallowed on purpose. `idea new` succeeded: it created the
 		// initiative and its run finished. A parked review is the workflow
@@ -1275,7 +1277,7 @@ func cmdDoctor(stdout io.Writer) error {
 		// daemon reporting demo mode, and hoisting the fetch had silently made
 		// this banner conditional on the config loading.
 		if view.Demo {
-			fmt.Fprintln(stdout, warn("demo mode — no model configured; run `idea model set <provider>/<model>` for real output."))
+			fmt.Fprintln(stdout, warn("demo mode — no model configured; run `idea setup model set <provider>/<model>` for real output."))
 		}
 	}
 

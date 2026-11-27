@@ -65,7 +65,7 @@ var hiddenSubRow = map[string]bool{"run events": true, "executors setup": true}
 // is printed as the replacement. Commands with an argument-dependent answer
 // (verify, review, run events, executors setup) are in deprecationNote.
 var deprecations = map[string]string{
-	"next": "run", "advance": "run", "execute": "run", "retry": "run",
+	"next": "run", "advance": "run", "execute": "run", "retry": "run --retry",
 	"changed":   "status --changed",
 	"decisions": "inbox --kind decisions", "questions": "inbox --kind questions",
 	"triage": "inbox --kind triage", "reviews": "inbox --kind reviews",
@@ -95,13 +95,13 @@ func deprecationNote(cmd string, a cmdArgs) string {
 	case "verify":
 		// verify <REQ> --pass|--fail|--waive is current; the bare gate is `run`.
 		if !a.has("--pass") && !a.has("--fail") && !a.has("--waive") {
-			return note("verify", "run")
+			return note("verify", "run") + " (runs every remaining step, not only the gate)"
 		}
 		return ""
 	case "review":
 		switch a.arg(1) {
 		case "approve", "approved":
-			return note("review", "approve CHG-n")
+			return note("review", "approve CHG-n") + " (under autopilot the driver applies it; otherwise add --apply)"
 		case "reject", "rejected", "changes_requested":
 			return note("review", "reject CHG-n")
 		}
@@ -111,6 +111,11 @@ func deprecationNote(cmd string, a cmdArgs) string {
 			return note("run events", "watch --events")
 		}
 		return ""
+	case "next":
+		if a.has("--until-human") {
+			return note("next --until-human", "run --until-done")
+		}
+		return note("next", "run")
 	case "executors":
 		if a.sub == "setup" {
 			return note("executors setup", "setup executor")
@@ -348,9 +353,11 @@ func cmdApproveCmd(a cmdArgs, stdout, stderr io.Writer) error {
 	return cmdApprove(a, stdout, stderr)
 }
 
-// approveChange approves a change set and, per H5, applies it only when
-// autopilot drives its initiative (or --apply says so). Otherwise it prints
-// the command that applies it.
+// approveChange approves a change set. Without autopilot it prints the command
+// that applies it (`--apply` applies at once). Under autopilot the driver
+// applies what is approved, so approving is all there is to do and a second
+// apply here would race it; a change set the driver already applied, or is
+// applying, is a success, not a conflict.
 func approveChange(a cmdArgs, id string, stdout, stderr io.Writer) error {
 	c, projectID, err := connect()
 	if err != nil {
@@ -362,7 +369,10 @@ func approveChange(a cmdArgs, id string, stdout, stderr io.Writer) error {
 	}
 	switch cs.Status {
 	case "applied":
-		fmt.Fprintln(stdout, muted(id+" is already applied"))
+		fmt.Fprintln(stdout, ok("✓")+" "+id+muted(" is already applied"))
+		return nil
+	case "applying":
+		fmt.Fprintln(stdout, ok("✓")+" "+id+muted(" is being applied"))
 		return nil
 	case "approved":
 		fmt.Fprintln(stdout, muted(id+" is already approved"))
@@ -371,13 +381,13 @@ func approveChange(a cmdArgs, id string, stdout, stderr io.Writer) error {
 			return err
 		}
 	}
-	apply := a.has("--apply")
-	if !apply && !a.has("--no-apply") {
-		if st, err := apStatusFor(c, projectID, cs.InitiativeID); err == nil && st.State != "off" {
-			apply = true
+	if !a.has("--apply") {
+		if !a.has("--no-apply") {
+			if st, err := apStatusFor(c, projectID, cs.InitiativeID); err == nil && st.State != "off" {
+				fmt.Fprintln(stdout, muted("autopilot applies it; ")+bold("idea watch")+muted(" follows the run"))
+				return nil
+			}
 		}
-	}
-	if !apply {
 		fmt.Fprintln(stdout, muted("next: ")+bold("idea approve "+id+" --apply")+muted("  (writes it to your workspace)"))
 		return nil
 	}
@@ -413,6 +423,9 @@ func cmdShow(a cmdArgs, stdout, stderr io.Writer) error {
 	kind := strings.ToLower(a.arg(0))
 	rest := a.positional[min(1, len(a.positional)):]
 	export := a.has("--export")
+	if kind == "" && export {
+		kind = "prd" // `idea export` with no kind was the PRD
+	}
 	if kind == "" {
 		return usageErrorf("usage: idea show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]")
 	}
@@ -479,19 +492,22 @@ func cmdResolveCmd(a cmdArgs, stdout, stderr io.Writer) error {
 		return cmdResolveInbox(a, stdout, stderr)
 	}
 	second := a.arg(1)
+	// A DEC- code is a decision whatever the answer says: "deferred", "rejected",
+	// "accept" are valid resolution text and also dispositions and judgments.
+	if strings.HasPrefix(strings.ToUpper(ref), "DEC-") {
+		return cmdResolve(a, stdout, stderr)
+	}
+	// An opaque id: a decision first, then by what the answer looks like.
+	err := cmdResolve(a, stdout, stderr)
+	var ce *cliError
+	if err == nil || !errors.As(err, &ce) || ce.kind != kindNotFound {
+		return err
+	}
 	switch {
 	case second == "accept" || second == "dispute" || second == "retract":
 		return cmdAssumption(a, stdout, stderr)
 	case contains(validDispositions, second):
 		return cmdDisposition(a, stdout, stderr)
-	case strings.HasPrefix(strings.ToUpper(ref), "DEC-"):
-		return cmdResolve(a, stdout, stderr)
 	}
-	// An opaque id: a decision first, then a question.
-	err := cmdResolve(a, stdout, stderr)
-	var ce *cliError
-	if err != nil && errors.As(err, &ce) && ce.kind == kindNotFound {
-		return cmdAnswer(a, stdout, stderr)
-	}
-	return err
+	return cmdAnswer(a, stdout, stderr)
 }
