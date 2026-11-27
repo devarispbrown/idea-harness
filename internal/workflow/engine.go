@@ -601,7 +601,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 			// change-set review, that is handled as an explicit, recorded
 			// "review unavailable" state rather than a hard failure (see
 			// ErrReviewUnavailable in execute.go), which is what keeps this
-			// from wedging `idea execute` behind a guard with no way
+			// from wedging `idea run` behind a guard with no way
 			// forward.
 			if attempt < maxAttempts && errors.Is(err, model.ErrTruncated) {
 				e.log.Warn("model output truncated, retrying with a smaller ask", "stage", stageKey, "role", roleName, "model", modelSpec, "attempt", attempt, "err", err)
@@ -1889,11 +1889,11 @@ func (e *Engine) Revise(ctx context.Context, initiativeID string) (domain.Initia
 // `approved` is a legal source so a repeated approve is a no-op rather than an
 // error. Every other status is refused: `running` because work is in flight,
 // `plan_approved` and `complete` because approving there walks the state machine
-// backwards, and `failed` because the recovery for that is `idea retry`.
+// backwards, and `failed` because the recovery for that is `idea run --retry`.
 func (e *Engine) Approve(ctx context.Context, initiativeID string) error {
 	// The reason, not just the status. All four JudgmentReasons share
 	// needs_human_judgment, so a status-only gate let `idea approve` -- whose
-	// help says "accept the reviewed PRD" and which `idea next` only ever offers
+	// help says "accept the reviewed PRD" and which `idea run` only ever offers
 	// for a stalled PRD review -- act on an initiative parked for the plan or
 	// for verification. With the disposition below that is not a no-op: it signs
 	// off findings the human was never shown, including the `plan_dependency`
@@ -1926,7 +1926,7 @@ func (e *Engine) Approve(ctx context.Context, initiativeID string) error {
 	// refuses `complete` while any undisposed critical/high exists. So the one
 	// command offered as the way out of a non-converged PRD review handed back
 	// an initiative that could reach a change set and never finish -- the
-	// README's last step, `idea next` printing "✓ initiative complete", was
+	// README's last step, `idea run` printing "✓ initiative complete", was
 	// still unreachable. Nothing in the CLI can disposition a finding, so there
 	// was no way to undo it from the CLI either; the disposition endpoint exists
 	// but has no client outside the web UI.

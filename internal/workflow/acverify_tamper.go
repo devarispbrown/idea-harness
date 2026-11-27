@@ -681,7 +681,7 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 		Impact: "The criterion's verify command would pass because the test or script it relies on was removed, " +
 			"skipped or rewritten, not because the code does what the criterion says.",
 		Recommendation: fmt.Sprintf("Read the flagged lines. If the agent hid a failure, reject and run the task again with a note to fix the cause. "+
-			"If the change is intended, approve with `idea review %s approve --accept-findings` to sign it off.", cs.HumanID),
+			"If the change is intended, approve with `idea approve %s --accept-findings` to sign it off.", cs.HumanID),
 	})
 }
 

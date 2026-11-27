@@ -20,7 +20,7 @@ func (f *fakeDaemon) seedGaps() {
 				"kind": "unimplemented_requirement", "state": "not_applied", "severity": "high",
 				"nodes":      []map[string]any{{"type": "requirement", "id": "req-1", "code": "REQ-1"}, {"type": "task", "id": "task-1", "code": "TASK-1"}},
 				"why":        "REQ-1 is planned (TASK-1) but no change set implementing it has been applied",
-				"next":       "idea review CHG-1 approve",
+				"next":       "idea approve CHG-1",
 				"dependents": 0, "initiative_id": "ini-1",
 			},
 			{
@@ -50,7 +50,7 @@ func TestGapsHumanOutputGroupsByKindWithNextCommand(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Gaps · 2", "(1 high · 1 low)",
-		"unimplemented_requirement · 1", "high   REQ-1", "→ idea review CHG-1 approve",
+		"unimplemented_requirement · 1", "high   REQ-1", "→ idea approve CHG-1",
 		"untested_acceptance_criterion · 1", "REQ-1/AC-1", "→ idea verify REQ-1 --pass|--fail|--waive",
 	} {
 		if !strings.Contains(stdout, want) {

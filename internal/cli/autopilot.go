@@ -506,7 +506,7 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 			return usageErrorf("--model goes with --retry: idea run --retry [--model <provider/model>] [--note <text>]")
 		}
 		if len(a.positional) > 0 {
-			return usageErrorf("usage: idea run [--until-done] | idea run --retry [--model <provider/model>] [--note <text>] | idea run events <run-id|current> [<initiative>] [--follow] [--json]")
+			return usageErrorf("usage: idea run [--until-done] | idea run --retry [--model <provider/model>] [--note <text>] | idea watch --events <run-id|current> [<initiative>] [--follow] [--json]")
 		}
 	}
 	c, projectID, err := connect()

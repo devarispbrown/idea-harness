@@ -154,7 +154,7 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 			}
 			rp := "/change-sets/" + cs.ID + "/review"
 			items = append(items, InboxItem{ID: id("review:" + cs.HumanID), Kind: "change_set", InitiativeID: ini.ID,
-				Title: cs.HumanID + " awaits review", Detail: "Review it with `idea review " + cs.HumanID + " approve`.", CreatedAt: cs.CreatedAt,
+				Title: cs.HumanID + " awaits review", Detail: "Review it with `idea approve " + cs.HumanID + "`.", CreatedAt: cs.CreatedAt,
 				Actions: []InboxAction{
 					post("Approve", rp, map[string]any{"verdict": "approve"}),
 					post("Reject", rp, map[string]any{"verdict": "reject"}),

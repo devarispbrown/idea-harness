@@ -13,7 +13,7 @@ import (
 // OutcomeReport is the GET .../outcomes body: the outcome end of the Product
 // Graph for one initiative -- live objectives, live metrics with their drift,
 // the "works but fails its objective" signals, and the chain's gaps. It is the
-// one shape `idea status`, `idea next`, the Health page and the MCP outcomes
+// one shape `idea status`, `idea run`, the Health page and the MCP outcomes
 // tool all read, so they cannot disagree about what is drifting.
 type OutcomeReport struct {
 	Objectives       []domain.Objective               `json:"objectives"`
@@ -113,7 +113,7 @@ func outcomeGapsOf(c domain.OutcomeChainGaps) OutcomeGaps {
 	return g
 }
 
-// OutcomeGuidance is the sentence `idea next` / the guidance projection
+// OutcomeGuidance is the sentence `idea run` / the guidance projection
 // appends about outcomes, and the codes it is about. "" when nothing needs
 // attention.
 func OutcomeGuidance(rep OutcomeReport) (string, []string) {

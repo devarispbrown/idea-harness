@@ -319,7 +319,7 @@ func TestRunEventsStillWorks(t *testing.T) {
 	f := newFakeDaemon(t)
 	f.seedInitiative()
 	_, _, err := run(t, "run", "events")
-	if err == nil || !strings.Contains(err.Error(), "usage: idea run events") {
+	if err == nil || !strings.Contains(err.Error(), "usage: idea watch --events") {
 		t.Fatalf("run events with no id = %v, want its usage", err)
 	}
 }

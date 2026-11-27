@@ -144,10 +144,10 @@ func baseCommands() []command {
 		{names: []string{"reject"}, usage: "reject <PRD|PLAN|CHG-n> [--note <text>] [--changes] [<initiative>]", summary: "send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set)", flags: flagSpec{"--note": flagValue, "--changes": flagBool, "--no-wait": flagBool}, maxPositional: 2, run: cmdRejectCmd, inHelp: true},
 		{names: []string{"show"}, usage: "show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]", summary: "show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown", flags: flagSpec{"--export": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdShow, inHelp: true},
 		{names: []string{"setup"}, usage: "setup <model|key|env|executor> …", summary: "configure a model, an API key, a plan environment variable or a coding agent (rows below)", flags: flagSpec{}, subs: map[string]flagSpec{"model": {}, "key": {}, "env": {}, "executor": {}}, subsAreRequired: true, raw: true, run: cmdSetup, inHelp: true},
-		{usage: "setup model [list|ls|set|add] …", summary: "pick or add a model provider (the `idea model` arguments)", inHelp: true},
-		{usage: "setup key set|list …", summary: "set or list provider API keys (the `idea key` arguments)", inHelp: true},
-		{usage: "setup env [set <NAME>] …", summary: "list or set the environment variables the plan needs (the `idea env` arguments)", inHelp: true},
-		{usage: "setup executor [<kind>] …", summary: "wire a coding agent: hermes, omp, acp or openhands (the `idea executors setup` arguments)", inHelp: true},
+		{usage: "setup model [list|ls|set|add] …", summary: "pick or add a model provider", inHelp: true},
+		{usage: "setup key set|list …", summary: "set or list provider API keys", inHelp: true},
+		{usage: "setup env [set <NAME>] …", summary: "list or set the environment variables the plan needs", inHelp: true},
+		{usage: "setup executor [<kind>] …", summary: "wire a coding agent: hermes, omp, acp or openhands", inHelp: true},
 		{names: []string{"revise"}, usage: "revise", summary: "regenerate the PRD from the review findings", flags: flagSpec{}, maxPositional: 1, run: cmdRevise, inHelp: true},
 		{names: []string{"approve-plan"}, usage: "approve-plan", summary: "accept the execution plan as it stands", flags: flagSpec{}, maxPositional: 1, run: cmdApprovePlan, inHelp: true},
 		{names: []string{"revise-plan"}, usage: "revise-plan [--note <text>]", summary: "regenerate the execution plan", flags: flagSpec{"--note": flagValue}, maxPositional: 1, run: cmdRevisePlan, inHelp: true},
@@ -1054,12 +1054,12 @@ func cmdLogs(a cmdArgs, stdout io.Writer) error {
 	if arg := a.arg(0); arg != "" {
 		parsed, err := strconv.Atoi(arg)
 		if err != nil || parsed <= 0 {
-			return usageErrorf("idea logs takes a positive line count, got %q", arg)
+			return usageErrorf("idea watch --log takes a positive line count, got %q", arg)
 		}
 		n = parsed
 	}
 	if len(a.positional) > 1 {
-		return usageErrorf("usage: idea logs [-f] [-n <lines>] [<lines>]")
+		return usageErrorf("usage: idea watch --log [-f] [-n <lines>] [<lines>]")
 	}
 	if follow {
 		return followLogs(stdout)
@@ -1437,7 +1437,7 @@ func (c command) jsonDoc() string {
 	// can refuse it with a pointer somewhere better, and an ordering that tested
 	// the spec first would silently relabel it "takes no flags".
 	case c.rejectsJSON:
-		return "rejected — use `idea tasks --json`"
+		return "rejected — use `idea show tasks --json`"
 	case len(c.flags) == 0:
 		// Subcommands may still take flags; the Flags column shows them. What
 		// this column reports is the command's own flag surface, and it has none.

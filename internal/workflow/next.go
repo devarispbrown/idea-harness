@@ -81,7 +81,7 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 		// return "execute" unconditionally, so an initiative whose tasks were
 		// all done -- or whose remaining tasks were blocked on unsatisfied
 		// dependencies -- was told to execute and then failed in the background.
-		// `idea next --until-human` drives itself from this string, so once the
+		// `idea run --until-human` drives itself from this string, so once the
 		// execute handler gained a precondition (audit finding b) an
 		// unconditional "execute" would have turned that background failure into
 		// a hard error out of the loop.
@@ -131,9 +131,9 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 		return "done", nil
 	case domain.InitiativeFailed:
 		// Split from `wait`. Collapsing the two told a failed initiative the
-		// workflow was still running: `idea next` printed "workflow running --
-		// try `idea watch`" and exited 0, forever, while `idea execute`
-		// correctly pointed back at `idea next` and `idea watch` needed a TTY.
+		// workflow was still running: `idea run` printed "workflow running --
+		// try `idea watch`" and exited 0, forever, while `idea run`
+		// correctly pointed back at `idea run` and `idea watch` needed a TTY.
 		// A closed recovery loop, reported as success. Found by audit 5, shipped
 		// unfixed, found again by audit 6.
 		return "failed", nil
@@ -239,7 +239,7 @@ func (e *Engine) RunBlockedReason(ctx context.Context, initiativeID string) (str
 	return "", nil
 }
 
-// changeSetRef is the reference `idea next` should print for a change set.
+// changeSetRef is the reference `idea run` should print for a change set.
 //
 // The human id is the readable one and is right almost always. But human ids
 // are assigned per initiative while apply/review/change resolve project-wide,

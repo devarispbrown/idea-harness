@@ -378,7 +378,7 @@ func reportJudgment(reason string, stdout io.Writer) {
 		line("idea approve PRD", "accept the PRD as it stands; `idea run` then moves to design")
 		line("idea reject PRD", "regenerate it from the findings (may not converge either)")
 	case "plan-dependencies":
-		fmt.Fprintln(stdout, bold("Next:")+" the execution plan has unresolved task dependencies — "+muted("idea tasks")+muted(" shows the order"))
+		fmt.Fprintln(stdout, bold("Next:")+" the execution plan has unresolved task dependencies — "+muted("idea show tasks")+muted(" shows the order"))
 		// Deliberately only one option. The API refuses approve-plan on this
 		// reason -- the undisposed plan_dependency finding is the guard keeping
 		// an incomplete graph out of `complete` -- so offering it would name a

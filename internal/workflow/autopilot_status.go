@@ -168,7 +168,7 @@ func apStateOf(ini domain.Initiative, st apState, rep *AutopilotReport, enabled,
 	case ini.Status == domain.InitiativeFailed:
 		why := ini.FailureReason
 		if why == "" {
-			why = "the initiative failed; `idea retry` runs it again"
+			why = "the initiative failed; `idea run --retry` runs it again"
 		}
 		return "failed", oneLine(why, 200)
 	case ini.Status == domain.InitiativeComplete:

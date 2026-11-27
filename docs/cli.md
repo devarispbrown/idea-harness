@@ -27,10 +27,10 @@ What `idea help` lists by default.
 | `idea reject <PRD\|PLAN\|CHG-n> [--note <text>] [--changes] [<initiative>]` | send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set) | `--changes`, `--no-wait`, `--note` | no |
 | `idea show <prd\|plan\|tasks\|explain\|change\|diff> [--export] [<initiative>]` | show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown | `--export`, `--json` | yes |
 | `idea setup <model\|key\|env\|executor> …` | configure a model, an API key, a plan environment variable or a coding agent (rows below) | `env`, `executor`, `key`, `model` | takes no flags |
-| `idea setup model [list\|ls\|set\|add] …` | pick or add a model provider (the `idea model` arguments) | — | — |
-| `idea setup key set\|list …` | set or list provider API keys (the `idea key` arguments) | — | — |
-| `idea setup env [set <NAME>] …` | list or set the environment variables the plan needs (the `idea env` arguments) | — | — |
-| `idea setup executor [<kind>] …` | wire a coding agent: hermes, omp, acp or openhands (the `idea executors setup` arguments) | — | — |
+| `idea setup model [list\|ls\|set\|add] …` | pick or add a model provider | — | — |
+| `idea setup key set\|list …` | set or list provider API keys | — | — |
+| `idea setup env [set <NAME>] …` | list or set the environment variables the plan needs | — | — |
+| `idea setup executor [<kind>] …` | wire a coding agent: hermes, omp, acp or openhands | — | — |
 | `idea trace <type> <id>` | show provenance + dependents | `--json` | yes |
 | `idea gaps [<initiative>] [--kind k,...] [--fail-on <sev>] [--all] [--risk]` | list Product Graph gaps with the command that closes each (--fail-on: exit 5); --risk shows the risk profile | `--all`, `--fail-on`, `--json`, `--kind`, `--risk` | yes |
 | `idea revert <id> [--wait]` | roll back a change set | `--wait` | no |
@@ -119,7 +119,7 @@ Hidden from `idea help`. Each still works with the same output and exit code, an
 | `idea revise` | regenerate the PRD from the review findings | none | takes no flags |
 | `idea approve-plan` | accept the execution plan as it stands | none | takes no flags |
 | `idea revise-plan [--note <text>]` | regenerate the execution plan | `--note` | no |
-| `idea plan` | render the execution plan | `--json` | rejected — use `idea tasks --json` |
+| `idea plan` | render the execution plan | `--json` | rejected — use `idea show tasks --json` |
 | `idea tasks` | list the ordered plan tasks | `--json` | yes |
 | `idea why <type> <id>` | show the provenance chain | `--json` | yes |
 | `idea impact <type> <id>` | show dependents + staleness | `--json` | yes |

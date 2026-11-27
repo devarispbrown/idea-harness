@@ -278,7 +278,7 @@ func (h *SocketHub) handleBlockAction(ctx context.Context, routes map[string]Rou
 			h.respond(ctx, p.ResponseURL, ":no_entry: Not "+strings.ToLower(verb)+": "+escape(actionMessage(err)))
 			return
 		}
-		h.respond(ctx, p.ResponseURL, ":white_check_mark: "+verb+". Applying it is still a separate step (`idea apply`).")
+		h.respond(ctx, p.ResponseURL, ":white_check_mark: "+verb+". Applying it is still a separate step (`idea approve CHG-n --apply`).")
 	case ActionAcceptRecommendations:
 		resolved, err := r.Actions.AcceptRecommendations(actx, r.ProjectID, v.Initiative)
 		if err != nil {

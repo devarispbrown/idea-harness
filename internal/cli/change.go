@@ -196,7 +196,7 @@ func cmdChanges(a cmdArgs, stdout, stderr io.Writer) error {
 func cmdChange(a cmdArgs, stdout, stderr io.Writer) error {
 	positional, flags := a.positional, a.flags
 	if len(positional) < 1 {
-		return usageErrorf("usage: idea change <id>")
+		return usageErrorf("usage: idea show change <id>")
 	}
 	c, projectID, err := connect()
 	if err != nil {
@@ -562,7 +562,7 @@ func cmdExecutorSetup(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		effectiveModel = view.DefaultModel
 		if effectiveModel == "" {
-			return usageErrorf("--smoke needs a model: pass --model <provider>/<model>, or set a default with `idea model set <provider>/<model>`")
+			return usageErrorf("--smoke needs a model: pass --model <provider>/<model>, or set a default with `idea setup model set <provider>/<model>`")
 		}
 		fmt.Fprintln(stderr, muted("no --model; smoking the configured default ")+code(effectiveModel))
 	}
@@ -741,7 +741,7 @@ func cmdOpenHandsSetup(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		effectiveModel = view.DefaultModel
 		if effectiveModel == "" {
-			return usageErrorf("--smoke needs a model: pass --model <provider>/<model>, or set a default with `idea model set <provider>/<model>`")
+			return usageErrorf("--smoke needs a model: pass --model <provider>/<model>, or set a default with `idea setup model set <provider>/<model>`")
 		}
 		fmt.Fprintln(stderr, muted("no --model; smoking the configured default ")+code(effectiveModel))
 	}

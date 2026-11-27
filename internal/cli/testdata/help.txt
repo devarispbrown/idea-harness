@@ -49,10 +49,10 @@ Look at things
 
 Set up
   setup <model|key|env|executor> …           configure a model, an API key, a plan environment variable or a coding agent (rows below)
-  setup model [list|ls|set|add] …            pick or add a model provider (the `idea model` arguments)
-  setup key set|list …                       set or list provider API keys (the `idea key` arguments)
-  setup env [set <NAME>] …                   list or set the environment variables the plan needs (the `idea env` arguments)
-  setup executor [<kind>] …                  wire a coding agent: hermes, omp, acp or openhands (the `idea executors setup` arguments)
+  setup model [list|ls|set|add] …            pick or add a model provider
+  setup key set|list …                       set or list provider API keys
+  setup env [set <NAME>] …                   list or set the environment variables the plan needs
+  setup executor [<kind>] …                  wire a coding agent: hermes, omp, acp or openhands
   config                                     show or validate .idea-harness config
   config validate                            validate .idea-harness/harness.yaml (non-zero exit when invalid)
   channel slack|show                         configure Slack notifications, or show the current setup

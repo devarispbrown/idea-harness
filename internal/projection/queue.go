@@ -45,7 +45,7 @@ func BuildQueue(ctx context.Context, db *store.DB, blobs, rawBlobs *blob.Store) 
 	out := make([]domain.QueueItem, 0)
 	for _, ini := range inis {
 		// Terminal initiatives (H3, review fix): complete has nothing left to
-		// act on, and failed is resolved by `idea retry`, not by acting on a
+		// act on, and failed is resolved by `idea run --retry`, not by acting on a
 		// queue item -- neither belongs in a list titled "needs you".
 		if ini.Status == domain.InitiativeComplete || ini.Status == domain.InitiativeFailed {
 			continue

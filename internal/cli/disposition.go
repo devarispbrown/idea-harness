@@ -67,7 +67,7 @@ func resolveFindingRef(c *client, projectID, iniID, ref string) (*cliFinding, er
 // after it.
 func cmdDisposition(a cmdArgs, stdout, stderr io.Writer) error {
 	if len(a.positional) < 2 {
-		return fmt.Errorf(`usage: idea disposition <finding> <%s> [--note "<text>"] [<initiative>]`,
+		return fmt.Errorf(`usage: idea resolve <finding> <%s> [--note "<text>"] [<initiative>]`,
 			strings.Join(validDispositions, "|"))
 	}
 	ref, disp := a.positional[0], a.positional[1]

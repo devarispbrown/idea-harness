@@ -145,7 +145,7 @@ func (s *Syncer) Deliver(ctx context.Context, ev integrations.Event) error {
 		if err := s.setTaskState(ctx, ev.TaskID, stateInReview); err != nil {
 			return err
 		}
-		return s.commentTask(ctx, ev.TaskID, fmt.Sprintf("**%s** is ready for review in idea-harness: `idea review %s approve` (or `reject`).", ev.ChangeSetRef, ev.ChangeSetRef))
+		return s.commentTask(ctx, ev.TaskID, fmt.Sprintf("**%s** is ready for review in idea-harness: `idea approve %s` (or `reject`).", ev.ChangeSetRef, ev.ChangeSetRef))
 	case integrations.KindChangeSetRejected:
 		if err := s.setTaskState(ctx, ev.TaskID, stateTodo); err != nil {
 			return err
@@ -328,7 +328,7 @@ func (s *Syncer) taskDescription(ctx context.Context, initiativeID string, t dom
 			b.WriteString("\n**Why** (provenance in idea-harness)\n")
 			for i, st := range steps {
 				if i == 12 {
-					fmt.Fprintf(&b, "- …and %d more (`idea why task %s`)\n", len(steps)-12, t.Code)
+					fmt.Fprintf(&b, "- …and %d more (`idea trace task %s`)\n", len(steps)-12, t.Code)
 					break
 				}
 				fmt.Fprintf(&b, "- %s *%s* %s\n", s.redact(clip(st.From, 120)), st.Edge, s.redact(clip(st.To, 160)))

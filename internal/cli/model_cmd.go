@@ -58,12 +58,12 @@ func cmdModel(a cmdArgs, stdout, stderr io.Writer) error {
 	case "set":
 		spec := a.arg(0)
 		if spec == "" {
-			return usageErrorf("usage: idea model set <provider/model> [--role <role>]")
+			return usageErrorf("usage: idea setup model set <provider/model> [--role <role>]")
 		}
 		return setModel(spec, a.value("--role"), stdout)
 	case "add":
 		return addProvider(a, stdout)
-	default: // "list" or bare `idea model`
+	default: // "list" or bare `idea setup model`
 		return listModels(a, stdout)
 	}
 }
@@ -217,12 +217,12 @@ func listModels(a cmdArgs, stdout io.Writer) error {
 	fmt.Fprintln(stdout)
 	if truncated {
 		fmt.Fprintln(stdout, muted("showing a curated set of models per provider — ")+
-			bold("idea model list --all")+muted(" lists every model, ")+
-			bold("idea model list <provider>")+muted(" lists one provider in full"))
+			bold("idea setup model list --all")+muted(" lists every model, ")+
+			bold("idea setup model list <provider>")+muted(" lists one provider in full"))
 	}
 	fmt.Fprintln(stdout, muted("set the default: ")+bold("idea setup model set <provider/model>"))
 	fmt.Fprintln(stdout, muted("set per-role:    ")+bold("idea setup model set <provider/model> --role <role>"))
-	fmt.Fprintln(stdout, muted("add a provider:  ")+bold("idea model add <name> --type <type> --base-url <url> --key-env <ENV>"))
+	fmt.Fprintln(stdout, muted("add a provider:  ")+bold("idea setup model add <name> --type <type> --base-url <url> --key-env <ENV>"))
 	fmt.Fprintln(stdout, muted("set an API key:  ")+bold("idea setup key set <provider>"))
 	return nil
 }
@@ -304,7 +304,7 @@ func warnIfDaemonMissedTheKey(c *client, projectID, spec string, stdout io.Write
 func addProvider(a cmdArgs, stdout io.Writer) error {
 	name := a.arg(0)
 	if name == "" {
-		return usageErrorf("usage: idea model add <name> [--type <type>] [--base-url <url>] [--key-env <ENV>]")
+		return usageErrorf("usage: idea setup model add <name> [--type <type>] [--base-url <url>] [--key-env <ENV>]")
 	}
 	pc := map[string]any{}
 	if v := a.value("--type"); v != "" {

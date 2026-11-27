@@ -21,7 +21,7 @@ export const DENY_CODES: Record<string, DenyExplanation> = {
     what: "A produced file contains something that looks like a credential or secret.",
     why: "Secrets must never be written to the repository.",
     next: "Remove it and re-run, or, if it is not really a secret, mark it “not a secret”.",
-    command: "idea disposition <id> not_a_secret",
+    command: "idea resolve <id> not_a_secret",
   },
   pii: {
     label: "personal data",
@@ -34,7 +34,7 @@ export const DENY_CODES: Record<string, DenyExplanation> = {
     what: "A diff path points outside the workspace.",
     why: "The change set may only touch files inside the project.",
     next: "Run the task again — this is a safety refusal, not a content defect.",
-    command: "idea execute",
+    command: "idea run",
   },
   host_exec: {
     label: "build outside the sandbox",
@@ -48,21 +48,21 @@ export const DENY_CODES: Record<string, DenyExplanation> = {
     what: "Stored content does not match its expected digest.",
     why: "Content integrity failed.",
     next: "Run the task again.",
-    command: "idea execute",
+    command: "idea run",
   },
   trust_deny: {
     label: "executor not authorized",
     what: "The selected executor's trust tier does not allow it to write files.",
     why: "An executor must be authorized before it can produce a change set.",
     next: "Choose an executor whose trust tier allows write_file.",
-    command: "idea executors setup",
+    command: "idea setup executor",
   },
   review_open_blocking: {
     label: "blocking finding open",
     what: "An undisposed critical/high finding is still open on the change set.",
     why: "A system deny cannot be overridden by a human approve.",
     next: "Disposition the finding, then approve — or accept the findings in one step.",
-    command: "idea review <CHG-n> approve --accept-findings",
+    command: "idea approve <CHG-n> --accept-findings",
   },
   blast_radius: {
     label: "too many files",

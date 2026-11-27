@@ -84,7 +84,7 @@ func runTerminalStatus(s string) bool { return s == "succeeded" || s == "failed"
 // cmdRunEvents is `idea run events` (cmdRunCommand dispatches it).
 func cmdRunEvents(a cmdArgs, stdout, _ io.Writer) error {
 	if a.sub != "events" || len(a.positional) < 1 {
-		return usageErrorf("usage: idea run events <run-id|current> [<initiative>] [--follow] [--json]")
+		return usageErrorf("usage: idea watch --events <run-id|current> [<initiative>] [--follow] [--json]")
 	}
 	c, projectID, err := connect()
 	if err != nil {
@@ -216,7 +216,7 @@ func followRunEvents(c *client, projectID, runID string, after int64, p *runEven
 				err = errors.New("the stream kept closing")
 			}
 			return &cliError{kind: kindDaemonUnavailable, err: fmt.Errorf("lost the run's event stream after %d tries: %w", failures, err),
-				hint: "`idea run events " + runID + " --follow` resumes where this stopped"}
+				hint: "`idea watch --events " + runID + " --follow` resumes where this stopped"}
 		}
 		time.Sleep(backoff)
 		backoff = min(backoff*2, runFollowBackoffMax)

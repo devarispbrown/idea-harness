@@ -179,7 +179,7 @@ var failureModesFragments = []failureModesFragment{
 	{
 		desc:   "approve refusal way-forward when a review was genuinely attempted",
 		source: "internal/workflow/execute.go",
-		text:   "run `idea review %s rerun` to try again, or `idea review %s approve --accept-findings` to proceed without a completed review",
+		text:   "run `idea review %s rerun` to try again, or `idea approve %s --accept-findings` to proceed without a completed review",
 	},
 	// Class 5 — the truncation chain: ErrReviewUnavailable wraps
 	// wrapTruncationGuidance wraps model.truncatedError.
