@@ -108,11 +108,16 @@ export function useAutopilotData(projectId: string, initiativeId: string): Autop
 
   const live = useProjectChanges(projectId, reload);
   useEffect(() => {
+    if (projectId) reload();
+  }, [projectId, reload]);
+  // The backstop timer. After a failed read the note says "retrying", so it
+  // does, sooner, rather than leaving the page unavailable for a quarter minute.
+  const retrying = ap.unavailable;
+  useEffect(() => {
     if (!projectId) return;
-    reload();
-    const id = setInterval(reload, live ? 30000 : 15000);
+    const id = setInterval(reload, retrying ? 5000 : live ? 30000 : 15000);
     return () => clearInterval(id);
-  }, [projectId, reload, live]);
+  }, [projectId, reload, live, retrying]);
 
   // Anything read for another initiative is not this one's.
   const mine = ap.initiativeId === initiativeId;

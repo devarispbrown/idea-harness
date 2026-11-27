@@ -52,6 +52,23 @@ describe("useAutopilotData", () => {
     expect(result.current.status?.state).toBe("complete");
   });
 
+  it("retries within seconds after a failed read, not at the 15 s backstop", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const s = stub({ [inboxP]: { status: 200, body: { items: [] } }, [apP("i1")]: { status: 500, body: { error: "boom" } } });
+      const { result } = renderHook(() => useAutopilotData("p1", "i1"));
+      await waitFor(() => expect(result.current.unavailable).toBe(true));
+      s.answers[apP("i1")] = { status: 200, body: ap() };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5100);
+      });
+      await waitFor(() => expect(result.current.unavailable).toBe(false));
+      expect(result.current.status?.driven).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("treats only a 404 as off", async () => {
     const s = stub({ [inboxP]: { status: 200, body: { items: [] } }, [apP("i1")]: { status: 200, body: ap() } });
     const { result } = renderHook(() => useAutopilotData("p1", "i1"));
