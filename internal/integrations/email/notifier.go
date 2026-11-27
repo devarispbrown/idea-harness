@@ -49,6 +49,7 @@ func (n *Notifier) Deliver(ctx context.Context, ev integrations.Event) error {
 		ev.InitiativeTitle = n.Redact(ev.InitiativeTitle)
 		ev.Reason = n.Redact(ev.Reason)
 		ev.TaskTitle = n.Redact(ev.TaskTitle)
+		ev.Summary = n.Redact(ev.Summary)
 	}
 	return n.send(headline(ev), body(ev, n.uiURL(ev)))
 }
@@ -101,6 +102,12 @@ func body(ev integrations.Event, url string) string {
 	if ev.Reason != "" {
 		b.WriteString("\nReason: " + ev.Reason)
 	}
+	if ev.Summary != "" {
+		b.WriteString("\nRun report: " + ev.Summary)
+	}
+	if ev.InboxCount > 0 {
+		fmt.Fprintf(&b, "\nWaiting for you: %d item(s); run `idea inbox`", ev.InboxCount)
+	}
 	if url != "" {
 		b.WriteString("\nOpen: " + url)
 	}
@@ -117,6 +124,9 @@ func humanKind(k integrations.Kind) string {
 		return "Verification failed"
 	case integrations.KindOutcomeDrifted:
 		return "Outcome metric drifted"
+	case integrations.KindAutopilotReady, integrations.KindAutopilotEscalated, integrations.KindAutopilotPaused,
+		integrations.KindAutopilotCapHit, integrations.KindAutopilotNoProgress:
+		return integrations.AutopilotHeadline(k)
 	default:
 		return strings.ReplaceAll(strings.ReplaceAll(string(k), "_", " "), ".", " ")
 	}

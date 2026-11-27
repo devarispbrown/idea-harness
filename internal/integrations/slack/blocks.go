@@ -101,6 +101,16 @@ func withConfirm(b Block, title, text, confirm string) Block {
 	return b
 }
 
+// autopilotDetailText is the cause, the run report in one line and the inbox
+// count, as the tail of an autopilot headline.
+func autopilotDetailText(ev integrations.Event) string {
+	d := integrations.AutopilotDetail(ev)
+	if d == "" {
+		return ""
+	}
+	return ": " + escape(clip(d, 600))
+}
+
 // judgmentReasonText explains a JudgmentReason in one line.
 func judgmentReasonText(reason string) string {
 	switch domain.JudgmentReason(reason) {
@@ -182,6 +192,16 @@ func headline(ev integrations.Event) string {
 			msg += ": " + escape(clip(ev.Reason, 200))
 		}
 		return msg
+	case integrations.KindAutopilotReady:
+		return ":white_check_mark: Autopilot finished " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotEscalated:
+		return ":raising_hand: Autopilot needs you on " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotPaused:
+		return ":pause_button: Autopilot paused on " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotCapHit:
+		return ":no_entry: Autopilot hit a cap on " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotNoProgress:
+		return ":hourglass: Autopilot has made no progress on " + title + autopilotDetailText(ev)
 	case integrations.KindEvalRegressed:
 		msg := ":chart_with_downwards_trend: The scheduled eval regressed against its baseline"
 		if ev.Reason != "" {

@@ -166,8 +166,8 @@ func TestPushDeliversThroughTheIntegrationBus(t *testing.T) {
 	fake := newFakePushService(t)
 
 	all := fake.subscribe(t, ts, token, projectID, "/push/all", "")
-	if strings.Join(all.Events, ",") != "initiative.needs_judgment,change_set.ready_for_review,verify.failed,outcome.drifted" {
-		t.Fatalf("default events = %v, want the four needs-you kinds", all.Events)
+	if strings.Join(all.Events, ",") != "initiative.needs_judgment,change_set.ready_for_review,verify.failed,outcome.drifted,autopilot.ready_for_review,autopilot.escalated,autopilot.paused,autopilot.cap_hit,autopilot.no_progress" {
+		t.Fatalf("default events = %v, want the four needs-you kinds and the five autopilot ones", all.Events)
 	}
 	if all.EndpointHost == "" {
 		t.Fatal("endpoint_host is empty")
@@ -239,7 +239,7 @@ func TestPushSubscriptionAPI(t *testing.T) {
 	if raw, err := base64.RawURLEncoding.DecodeString(cfg.PublicKey); err != nil || len(raw) != 65 || raw[0] != 4 {
 		t.Fatalf("public key %q is not an uncompressed P-256 point", cfg.PublicKey)
 	}
-	if len(cfg.EventKinds) != 4 {
+	if len(cfg.EventKinds) != 9 {
 		t.Fatalf("event kinds = %v", cfg.EventKinds)
 	}
 
