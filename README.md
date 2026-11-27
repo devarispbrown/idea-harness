@@ -157,7 +157,7 @@ A real model's reviewer can push back, so the loop may stop earlier and ask you 
 PRD` or `idea reject PRD`. If `idea approve CHG-1` refuses because of reviewer findings, `idea
 inbox --kind reviews` lists them and `idea approve CHG-1 --accept-findings` signs them off.
 Requirement codes may not start at `REQ-1`; `idea status` lists the live ones. If an initiative
-fails, `idea run` re-runs the phase that failed.
+fails, `idea run` re-runs the phase that failed (`idea retry`, its old name, still does the same).
 
 If a *change set* is what's stuck instead — a review that never finished, a secret-sweep
 rejection, a revert that refuses — see [`docs/failure-modes.md`](docs/failure-modes.md):
