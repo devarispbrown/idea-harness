@@ -36,11 +36,11 @@ describe("palette commands", () => {
   it("lists the views of an open initiative, and only the project-wide ones without one", () => {
     const withIni = paletteCommands("i1").map((c) => c.href);
     expect(withIni).toEqual(
-      expect.arrayContaining(["#/i/i1/gaps", "#/i/i1/outcomes", "#/i/i1/quality", "#/i/i1/changed", "#/i/i1/health", "#/queue", "#/settings"]),
+      expect.arrayContaining(["#/i/i1/gaps", "#/i/i1/outcomes", "#/i/i1/quality", "#/i/i1/changed", "#/i/i1/health", "#/inbox", "#/settings"]),
     );
     const bare = paletteCommands("").map((c) => c.href);
     expect(bare.some((h) => h.startsWith("#/i/"))).toBe(false);
-    expect(bare).toContain("#/queue");
+    expect(bare).toContain("#/inbox");
     expect(bare).toContain("#/runs");
   });
 

@@ -19,7 +19,10 @@ import DecisionPage from "./DecisionPage";
 import HealthPage from "./HealthPage";
 import ProductHome from "./ProductHome";
 import ChangedPage from "./ChangedPage";
-import QueuePage from "./QueuePage";
+import InboxPage from "./InboxPage";
+import ReleasePage from "./ReleasePage";
+import { getAutopilot, getInbox, type AutopilotStatus, type InboxItem } from "./autopilotApi";
+import type { BudgetStatus } from "./budget";
 import AutomationsPage from "./AutomationsPage";
 import RemoteRunsPage from "./RemoteRunsPage";
 import BudgetMeter from "./BudgetMeter";
@@ -151,6 +154,12 @@ export default function App() {
   const [modelDot, setModelDot] = useState<ProviderDotState>("ready");
   const [attention, setAttention] = useState<InitiativeRollup[]>([]);
   const [verifiedRequirements, setVerifiedRequirements] = useState(0);
+  // M10 S5: the open Inbox items for the project (null until the endpoint has
+  // answered; a daemon without it leaves it null and the older attention
+  // counts stand), and the current initiative's autopilot status and dollar cap.
+  const [inboxItems, setInboxItems] = useState<InboxItem[] | null>(null);
+  const [autopilot, setAutopilot] = useState<AutopilotStatus | null>(null);
+  const [capUsd, setCapUsd] = useState<number | null>(null);
   const [initiativesLoaded, setInitiativesLoaded] = useState(false);
   // Wave 3: stale items (A4 #5), cost/time (C3) and the timeline (C1) for
   // whichever initiative is currently open. Empty/null until it loads or
@@ -315,6 +324,26 @@ export default function App() {
     );
   }, [reportOutcome]);
 
+  // The Inbox and the current initiative's autopilot status (sidebar and
+  // Now/Next strip). Each keeps a null on any failure: a daemon that predates
+  // them just shows nothing extra, and an ordinary HTTP error is not the
+  // daemon being down.
+  const loadAutopilotData = useCallback(async (pid: string, iniId: string) => {
+    const [inbox, ap] = await Promise.all([
+      getInbox(pid).catch(() => null),
+      iniId ? getAutopilot(pid, iniId).catch(() => null) : Promise.resolve(null),
+    ]);
+    setInboxItems(inbox);
+    setAutopilot(ap);
+    if (ap?.enabled) {
+      get<BudgetStatus>(resource(pid, iniId, "budget"))
+        .then((b) => setCapUsd(b?.cap_usd ?? null))
+        .catch(() => setCapUsd(null));
+    } else {
+      setCapUsd(null);
+    }
+  }, []);
+
   useEffect(() => {
     if (authed) loadProjects();
   }, [loadProjects, authed]);
@@ -392,7 +421,7 @@ export default function App() {
     route.name !== "queue" &&
     route.name !== "automations" &&
     route.name !== "runs"
-      ? route.id
+      ? (route.id ?? "")
       : "";
   const currentInitiative = initiativeId
     ? initiatives.find((i) => i.id === initiativeId) ?? null
@@ -417,6 +446,14 @@ export default function App() {
       forgetOutcome("wave3-data");
     };
   }, [projectId, currentInitiativeId, loadInitiativeData, loadWave3Data, forgetOutcome]);
+
+  // `#/queue` is the old Needs-you page; the Inbox absorbed it. Replace, not
+  // push, so Back does not land on the redirect again.
+  useEffect(() => {
+    if (route.name !== "queue") return;
+    window.history.replaceState(null, "", withProject("#/inbox", projectIdRef.current));
+    setRoute(currentRoute());
+  }, [route]);
 
   // "Since you were last here" (C1): record this visit's end so, next time
   // Home is viewed, entriesSince() can show what changed after that moment.
@@ -451,11 +488,12 @@ export default function App() {
     if (!projectId) return;
     loadInitiatives(projectId);
     loadAttention(projectId);
+    loadAutopilotData(projectId, currentInitiativeId);
     if (currentInitiativeId) {
       loadInitiativeData(projectId, currentInitiativeId);
       loadWave3Data(projectId, currentInitiativeId);
     }
-  }, [projectId, currentInitiativeId, loadInitiatives, loadAttention, loadInitiativeData, loadWave3Data]);
+  }, [projectId, currentInitiativeId, loadInitiatives, loadAttention, loadInitiativeData, loadWave3Data, loadAutopilotData]);
   const projectStreamLive = useProjectChanges(projectId ?? "", refresh);
   useEffect(() => {
     if (!projectId) return;
@@ -626,15 +664,25 @@ export default function App() {
     : [];
   // Everything waiting on the person across the project: the way into the
   // queue from Home and Settings, and from the top bar on a phone.
-  const needsYou = attention.reduce((n, r) => n + attentionCount(r), 0);
+  // The Inbox, when the daemon has one, is the complete count (it also holds
+  // parked tasks, manual criteria and a release); otherwise the attention sum.
+  const needsYou = inboxItems ? inboxItems.length : attention.reduce((n, r) => n + attentionCount(r), 0);
 
   // P0.1: the current initiative's own open-judgment count, for the strip, and
   // the phase those items live on (where "Needs you" links to).
   const currentRollup = currentInitiativeId ? attention.find((r) => r.id === currentInitiativeId) : undefined;
-  const currentNeedsYou = currentRollup ? attentionCount(currentRollup) : 0;
+  const currentNeedsYou = inboxItems
+    ? inboxItems.filter((i) => i.initiative_id === currentInitiativeId).length
+    : currentRollup
+      ? attentionCount(currentRollup)
+      : 0;
+  // With an Inbox the count links to it; without one, to the phase where the
+  // judgments live (the earlier behaviour).
   const needsYouHref =
     currentInitiativeId && currentNeedsYou > 0
-      ? phaseHref(currentInitiativeId, currentPhase(phaseSource))
+      ? inboxItems
+        ? `#/i/${currentInitiativeId}/inbox`
+        : phaseHref(currentInitiativeId, currentPhase(phaseSource))
       : undefined;
 
   return (
@@ -699,6 +747,8 @@ export default function App() {
           graphView={route.name === "gaps" || route.name === "outcomes" || route.name === "quality" ? route.name : undefined}
           onNavigate={navigate}
           needsYou={needsYou}
+          autopilot={autopilot}
+          capUsd={capUsd}
           switcher={
             <ProjectSwitcher
               projects={projects}
@@ -728,7 +778,12 @@ export default function App() {
               to "where am I, what's waiting on me, what's the one next step",
               on every initiative view (not Home/Settings). */}
           {currentInitiativeId && route.name !== "home" && (
-            <NowNext phaseSource={phaseSource} needsYou={currentNeedsYou} needsYouHref={needsYouHref} />
+            <NowNext
+              phaseSource={phaseSource}
+              needsYou={currentNeedsYou}
+              needsYouHref={needsYouHref}
+              autopilot={autopilot}
+            />
           )}
 
           {currentInitiativeId && (
@@ -867,7 +922,10 @@ export default function App() {
         {route.name === "changed" && currentInitiative && (
           <ChangedPage projectId={projectId} initiativeId={route.id} />
         )}
-        {route.name === "queue" && <QueuePage projectId={projectId} />}
+        {route.name === "inbox" && !missingInitiative && <InboxPage projectId={projectId} initiativeId={route.id} />}
+        {route.name === "release" && currentInitiative && (
+          <ReleasePage projectId={projectId} initiativeId={route.id} />
+        )}
         {route.name === "automations" && <AutomationsPage projectId={projectId} />}
         {route.name === "runs" && <RemoteRunsPage projectId={projectId} initiatives={initiatives} />}
         {/* The Product Graph views (lineage, gaps, outcomes, quality). */}

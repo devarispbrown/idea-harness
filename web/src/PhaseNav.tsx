@@ -4,6 +4,8 @@ import { phaseHref } from "./router";
 import { currentPill, PHASE_TO_STAGE, STAGE_LABELS, type PhaseState } from "./phases";
 import { displayTitle } from "./title";
 import CostLine from "./CostLine";
+import AutopilotStatusCard from "./AutopilotStatusCard";
+import type { AutopilotStatus } from "./autopilotApi";
 import GraphNavLinks from "./GraphNavLinks";
 import GlossaryDialog from "./GlossaryDialog";
 import type { CostsView } from "./cost";
@@ -33,6 +35,10 @@ interface Props {
   // queue), shown when no initiative is focused -- Home, Settings, the queue
   // itself -- which on a phone is the top bar.
   needsYou?: number;
+  // M10 S5: the open initiative's autopilot status and its measured-dollar
+  // cap, for the run status card; nothing is shown when autopilot is off.
+  autopilot?: AutopilotStatus | null;
+  capUsd?: number | null;
   // The project switcher (ProjectSwitcher); renders nothing with one project.
   switcher?: ReactNode;
 }
@@ -51,6 +57,8 @@ export default function PhaseNav({
   graphView,
   onNavigate,
   needsYou = 0,
+  autopilot,
+  capUsd,
   switcher,
 }: Props) {
   const cur = initiative ? currentPill(initiative.status) : { pill: "", note: "" };
@@ -66,7 +74,7 @@ export default function PhaseNav({
       {switcher}
 
       {!initiative && needsYou > 0 && (
-        <button className="pn-needs-you" onClick={() => onNavigate("#/queue")}>
+        <button className="pn-needs-you" onClick={() => onNavigate("#/inbox")}>
           <span>Needs you</span>
           <span className="pn-inbox-count">{needsYou}</span>
         </button>
@@ -81,6 +89,12 @@ export default function PhaseNav({
             </span>
           </button>
           <CostLine costs={costs} />
+          <AutopilotStatusCard
+            autopilot={autopilot}
+            capUsd={capUsd}
+            releaseHref={`#/i/${initiative.id}/release`}
+            inboxHref={`#/i/${initiative.id}/inbox`}
+          />
         </>
       )}
 
@@ -89,7 +103,7 @@ export default function PhaseNav({
           {/* D-b: this used to go back to Home, which showed the inbox
               count but no way to act on any of it. It now opens the
               cross-initiative "Needs you" queue those items rank into. */}
-          <button className="pn-inbox-row" onClick={() => onNavigate("#/queue")}>
+          <button className="pn-inbox-row" onClick={() => onNavigate("#/inbox")}>
             <span className="pn-inbox-label">Needs you elsewhere</span>
             <span className="pn-inbox-count">
               {inbox.reduce((n, i) => n + i.count, 0)}

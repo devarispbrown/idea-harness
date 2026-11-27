@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import type { InboxItem } from "./autopilotApi";
+import { inboxActionPath } from "./autopilotApi";
+import { INBOX_EMPTY, inboxCountText, itemActions, kindLabel, sortInbox } from "./inbox";
+
+const item = (over: Partial<InboxItem> = {}): InboxItem => ({
+  id: "decision:DEC-1",
+  kind: "decision",
+  initiative_id: "i1",
+  title: "Which database?",
+  detail: "",
+  reason: "",
+  created_at: "2026-11-27T10:00:00Z",
+  actions: [],
+  ...over,
+});
+
+describe("inbox", () => {
+  it("has the empty-state copy the plan asks for", () => {
+    expect(INBOX_EMPTY).toBe("Nothing needs you.");
+  });
+
+  it("labels every kind, and a future kind still renders", () => {
+    expect(kindLabel("parked_task")).toBe("Parked task");
+    expect(kindLabel("manual_criterion")).toBe("Manual criterion");
+    expect(kindLabel("release")).toBe("Release");
+    expect(kindLabel("brand_new_kind")).toBe("Brand new kind");
+    expect(kindLabel("")).toBe("Item");
+  });
+
+  it("puts a release first, then parked tasks, then the rest, oldest first within a kind", () => {
+    const sorted = sortInbox([
+      item({ id: "q", kind: "question", created_at: "2026-11-27T09:00:00Z" }),
+      item({ id: "d2", kind: "decision", created_at: "2026-11-27T11:00:00Z" }),
+      item({ id: "d1", kind: "decision", created_at: "2026-11-27T08:00:00Z" }),
+      item({ id: "r", kind: "release" }),
+      item({ id: "p", kind: "parked_task" }),
+      item({ id: "x", kind: "weird" as InboxItem["kind"] }),
+    ]);
+    expect(sorted.map((i) => i.id)).toEqual(["r", "p", "d1", "d2", "q", "x"]);
+  });
+
+  it("never drops or mutates", () => {
+    const input = [item({ id: "a" }), item({ id: "b", kind: "release" })];
+    const copy = [...input];
+    expect(sortInbox(input)).toHaveLength(2);
+    expect(input).toEqual(copy);
+  });
+
+  it("reads missing actions as none", () => {
+    expect(itemActions(item({ actions: null }))).toEqual([]);
+    expect(itemActions(item({ actions: undefined }))).toEqual([]);
+  });
+
+  it("counts in words", () => {
+    expect(inboxCountText(1)).toBe("1 item needs you");
+    expect(inboxCountText(3)).toBe("3 items need you");
+  });
+
+  it("accepts an action path with or without the /api/v1 prefix", () => {
+    expect(inboxActionPath("/api/v1/projects/p/initiatives/i/autopilot/resume")).toBe("/projects/p/initiatives/i/autopilot/resume");
+    expect(inboxActionPath("/projects/p/initiatives/i/autopilot/resume")).toBe("/projects/p/initiatives/i/autopilot/resume");
+  });
+});
