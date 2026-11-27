@@ -88,7 +88,7 @@ func TestReleaseShowPrintsTheRunReport(t *testing.T) {
 		"REQ-1", "◐ needs you", "✓ test -f hello.txt (exit 0)", "AC-2", "manual: looks right in Safari", "needs a browser",
 		"abcdef01", "unsigned",
 		"suppression", "adds //nolint", "test count", "not measured",
-		"$1.25 measured", "4 agent minutes unmeasured", "3 of 12 rounds",
+		"$1.25 measured", "4.0 agent minutes unmeasured", "3 of 12 rounds",
 		"not merged", "release_gate", "2 item(s) need you", "idea release approve",
 	} {
 		if !strings.Contains(out, want) {
