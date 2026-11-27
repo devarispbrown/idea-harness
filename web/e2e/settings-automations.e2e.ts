@@ -144,6 +144,28 @@ test("budget: a cap stops a demo run, and raising it sends the initiative back",
 });
 
 test("automations: every job is off until enabled; toggle, run now and history", async () => {
+  // Automations is experimental (M10 S6): absent from the sidebar and the
+  // palette until experimental.automations is set. The page and its API work
+  // regardless, so turning the flag on is all this test needs to reach it.
+  // The flag is read once the project is selected; wait for that read so
+  // "absent" is not just "not loaded yet".
+  const experimentalRead = page.waitForResponse((r) => r.url().includes("/experimental") && r.ok());
+  await page.goto("/");
+  await experimentalRead;
+  // The sidebar's footer is rendered (Glossary is always there) and offers neither page.
+  await expect(page.getByRole("button", { name: "Glossary" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Automations" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remote runs" })).toHaveCount(0);
+  const original = readFileSync(harnessPath(), "utf8");
+  writeFileSync(harnessPath(), original.replace(/\nexperimental:\n(\s+[a-z]+: .*\n)+/, "\n") + "\nexperimental:\n  automations: true\n");
+  try {
+    await automationsJourney();
+  } finally {
+    writeFileSync(harnessPath(), original);
+  }
+});
+
+async function automationsJourney() {
   await page.goto("/");
   await page.getByRole("button", { name: "Automations" }).click();
   await expect(page).toHaveURL(/#\/p\/[0-9a-f]{32}\/automations$/);
@@ -183,4 +205,4 @@ test("automations: every job is off until enabled; toggle, run now and history",
   await expect(row).toContainText("Run now");
   await expect(ev.getByRole("switch")).not.toBeChecked();
   await expectAccessible(page, "automations (after a run)");
-});
+}
