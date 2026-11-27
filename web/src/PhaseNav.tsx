@@ -9,6 +9,7 @@ import type { AutopilotStatus } from "./autopilotApi";
 import GraphNavLinks from "./GraphNavLinks";
 import GlossaryDialog from "./GlossaryDialog";
 import type { CostsView } from "./cost";
+import { ALL_ON, type ExperimentalEnabled } from "./experimental";
 
 interface InboxItem {
   initiativeId: string;
@@ -41,6 +42,8 @@ interface Props {
   capUsd?: number | null;
   // The project switcher (ProjectSwitcher); renders nothing with one project.
   switcher?: ReactNode;
+  // Which deferred features the sidebar lists (experimental.ts). Omitted, all.
+  experimental?: ExperimentalEnabled;
 }
 
 export default function PhaseNav({
@@ -60,6 +63,7 @@ export default function PhaseNav({
   autopilot,
   capUsd,
   switcher,
+  experimental = ALL_ON,
 }: Props) {
   const cur = initiative ? currentPill(initiative.status) : { pill: "", note: "" };
   const [glossaryOpen, setGlossaryOpen] = useState(false);
@@ -154,7 +158,12 @@ export default function PhaseNav({
               );
             })}
           </nav>
-          <GraphNavLinks initiativeId={initiative.id} active={graphView} onNavigate={onNavigate} />
+          <GraphNavLinks
+            initiativeId={initiative.id}
+            active={graphView}
+            onNavigate={onNavigate}
+            outcomes={experimental.outcomes}
+          />
         </>
       )}
 
@@ -186,18 +195,22 @@ export default function PhaseNav({
             </button>
           )}
         </div>
-        <button
-          className={`pn-settings pn-automations ${active === "automations" ? "on" : ""}`}
-          onClick={() => onNavigate("#/automations")}
-        >
-          <span>Automations</span>
-        </button>
-        <button
-          className={`pn-settings pn-automations ${active === "runs" ? "on" : ""}`}
-          onClick={() => onNavigate("#/runs")}
-        >
-          <span>Remote runs</span>
-        </button>
+        {experimental.automations && (
+          <button
+            className={`pn-settings pn-automations ${active === "automations" ? "on" : ""}`}
+            onClick={() => onNavigate("#/automations")}
+          >
+            <span>Automations</span>
+          </button>
+        )}
+        {experimental.openhands && (
+          <button
+            className={`pn-settings pn-automations ${active === "runs" ? "on" : ""}`}
+            onClick={() => onNavigate("#/runs")}
+          >
+            <span>Remote runs</span>
+          </button>
+        )}
         <button
           className={`pn-settings ${active === "settings" ? "on" : ""}`}
           onClick={() => onNavigate("#/settings")}

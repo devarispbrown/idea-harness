@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { filterCommands, paletteCommands, type PaletteCommand } from "./paletteCommands";
+import { ALL_ON, type ExperimentalEnabled } from "./experimental";
 import { dialogRoot, focusWhenReady, sectionHeading, setPendingFocus, useDialog } from "./focus";
 
 // CommandPalette is the ⌘K / Ctrl-K quick navigation overlay. It uses the WAI
@@ -15,9 +16,11 @@ import { dialogRoot, focusWhenReady, sectionHeading, setPendingFocus, useDialog 
 export default function CommandPalette({
   initiativeId,
   onNavigate,
+  experimental = ALL_ON,
 }: {
   initiativeId: string;
   onNavigate: (href: string) => void;
+  experimental?: ExperimentalEnabled;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -25,7 +28,7 @@ export default function CommandPalette({
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const commands = useMemo(() => paletteCommands(initiativeId), [initiativeId]);
+  const commands = useMemo(() => paletteCommands(initiativeId, experimental), [initiativeId, experimental]);
   const filtered = useMemo(() => filterCommands(commands, initiativeId, query), [commands, initiativeId, query]);
 
   // Global toggle (Cmd/Ctrl-K). Escape and Tab are useDialog's.
