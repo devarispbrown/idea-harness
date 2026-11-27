@@ -1119,7 +1119,7 @@ The merge is skipped, the commits stay on `idea/<slug>`, and the reason is recor
 would conflict, when git refuses because of uncommitted changes in your checkout, when a task is
 parked, or when `release_gate` is on. It never forces, stashes or resets anything in your
 checkout. Resolve the cause and retry the merge; the retry entry point is
-`Engine.RetryAutopilotMerge`, which `idea release approve` will call once that command exists.
+`Engine.RetryAutopilotMerge`, which a release-approval command will call once one exists.
 
 ## Budget
 
