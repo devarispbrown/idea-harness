@@ -96,6 +96,48 @@ func DeterministicChecks(initiativeID string, reqs []domain.Requirement) []domai
 	return out
 }
 
+// NotMachineCheckable is the category of the advisory finding VerifyChecks
+// raises for a criterion that says neither how a command can check it nor why
+// none can.
+const NotMachineCheckable = "not_machine_checkable"
+
+// VerifyChecks reports, per requirement, the acceptance criteria that carry no
+// verify command and are not marked manual (verify_kind manual, or a
+// manual_reason). Such a criterion can only ever be signed off by a human, and
+// nothing says why. The finding is Advisory: it is shown on the PRD review and
+// never gates approval, because a legacy PRD, a model that ignored the field
+// and a criterion that really is a judgment call all look the same here, and
+// the harness must not strand an initiative over any of them.
+func VerifyChecks(initiativeID string, reqs []domain.Requirement) []domain.Finding {
+	var out []domain.Finding
+	for _, r := range reqs {
+		var missing []string
+		for i, ac := range r.AcceptanceCriteria {
+			if ac.MachineCheckable() || ac.DeclaredManual() {
+				continue
+			}
+			missing = append(missing, fmt.Sprintf("#%d %s %s (%s)", i+1, ac.Metric, ac.Target, ac.Condition))
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		out = append(out, domain.Finding{
+			InitiativeID:   initiativeID,
+			Severity:       domain.SeverityLow,
+			Confidence:     domain.ConfidenceHigh,
+			Category:       NotMachineCheckable,
+			Advisory:       true,
+			Finding:        fmt.Sprintf("%s has %d acceptance criterion(s) with no verify command and no manual marker", r.Code, len(missing)),
+			Evidence:       strings.Join(missing, "\n"),
+			Impact:         "a person has to verify each of these by hand, and nothing says why a command cannot",
+			Recommendation: "add a verify shell command that exits 0 when the criterion holds, or set verify_kind to manual with a manual_reason (network, browser or human)",
+			TargetType:     "requirement",
+			TargetID:       r.ID,
+		})
+	}
+	return out
+}
+
 // EvaluateApproval implements the approval bar (§11): an initiative may not be
 // approved while any critical/high finding is not resolved (Finding.
 // ResolvesBlocking -- fixed, accepted_risk, or a human's rejected on a

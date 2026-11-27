@@ -1502,6 +1502,9 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 
 		all := append(detFindings, advFindings...)
 		all = capFindings(all, findingCap(rigor), rigor)
+		// Advisory only, so after the cap: they never gate approval and must
+		// not take a slot from a finding that does.
+		all = append(all, review.VerifyChecks(initiativeID, active)...)
 
 		for i := range all {
 			all[i].InitiativeID = initiativeID
