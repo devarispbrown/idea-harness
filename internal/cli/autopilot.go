@@ -663,7 +663,7 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 			}
 			for i := range it.Actions {
 				l := strings.ToLower(it.Actions[i].Label)
-				if act == nil && (l == strings.ToLower(answer) || strings.HasPrefix(l, strings.ToLower(answer))) {
+				if act == nil && (strings.Contains(l, strings.ToLower(answer))) {
 					act = &it.Actions[i]
 				}
 				for _, v := range it.Actions[i].Body {
