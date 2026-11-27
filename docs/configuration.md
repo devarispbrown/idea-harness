@@ -1281,11 +1281,11 @@ needs.
 
 **A feature you already use stays visible.** If the project's config or state shows a feature in
 use (a Telegram or email channel is configured, an objective exists, a capture token or a paired
-browser exists, the daemon already accepts proxied hosts (see [remote access](security-model.md#remote-access)), an eval automation is scheduled, the executor is
-OpenHands, an `outcomes` block is present), it counts as enabled without the flag, so an upgrade
+browser exists, the daemon already accepts proxied hosts or listens beyond loopback (see [remote access](security-model.md#remote-access)), an eval automation is scheduled, the executor is
+OpenHands or an OpenHands run was ever recorded, an `outcomes` block is present), it counts as enabled without the flag, so an upgrade
 never hides a user's data. `idea help` and Settings then print one line suggesting the flag, for
 example `note: channels in use here, so shown; set experimental.channels: true …`.
-`idea help` can see only what the config shows (it does not start the daemon); the web UI also reads
+`idea help` asks a running daemon (it never starts one) and uses the same answer as the web UI; with no daemon it can see only what the config shows. The web UI reads
 the project's state through `GET /projects/{projectId}/experimental`, which returns the flags, what
 is on only because it is in use, and the effective answer.
 

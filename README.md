@@ -82,27 +82,49 @@ idea init
 idea new "<idea>" --autopilot
 ```
 
-That is the whole run. On the demo provider (no key, about two minutes) it prints this:
+That is the whole run. This is the output of a plain `idea init` and `idea new --autopilot` on the demo provider (no key, about two minutes), unedited:
 
 ```text
-✓ initiative started 59f8e2e1389f0f31e1237f42b0c6755c
-demo mode — synthetic output. Configure a model with: idea model set <provider/model>
+✓ initiative started 78c5340349d898366450a409f1a5bc78
+demo mode — synthetic output. Configure a model with: idea setup model set <provider/model>
 working… (--no-wait returns immediately; idea watch follows it)
 ✓ reviewed PRD ready — autopilot is building it
+autopilot is running; Ctrl-C only stops watching (idea cancel stops the run)
 branch idea/a-shared-shopping-list (from main)
 TASK-1  Implement A shared shopping… ✓ applied  CHG-1
+running: autopilot is driving the release
 merged: merged idea/a-shared-shopping-list into main
 
 Run report
-DEMO — the demo provider wrote this; the output is synthetic. …
+DEMO — the demo provider wrote this; the output is synthetic. Configure a model with `idea setup model set <provider/model>`.
 state    merged — merged idea/a-shared-shopping-list into main
 
 Requirements
   REQ-1   ◐ needs you  Deliver: A shared shopping list
-      AC-1 ✓ test -f hello.txt (exit 0)
-      AC-2 ◐ manual: delivered outcome 1 matching the described idea …
-…
-1 item(s) need you — idea inbox
+      AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied
+      AC-2 ◐ manual: delivered outcome 1 matching the described idea (synthetic demo: a person judges whether the idea was delivered)
+
+Commits  (harness commits are unsigned: commit.gpgsign=false)
+  63ed9fea  TASK-1 (CHG-1)
+
+Parked
+  nothing
+
+Hotspots  (read these first)
+  suppression      none open
+  verify tamper    none open
+  protected paths  none open
+  test count       not measured
+
+Spend
+  $0.00 measured, 0.0 agent minutes unmeasured (the agent reported no cost)
+  1 of 3 rounds, 0 of 60 minutes
+
+Merge
+  ✓ merged idea/a-shared-shopping-list into main (e17e91414ddda84c30d0a820f8bb24cc8f3bf217)
+
+2 item(s) need you — idea inbox
+DEMO — synthetic output
 ```
 
 **What happened.** The PRD, the plan and each change set were approved by `autopilot`, not by you.
@@ -111,6 +133,11 @@ checkout was never touched. Anything a check or a review found went back to the 
 round. The branch was merged into the branch you started on. The run report says what was verified
 and how, what is still waiting for you (a criterion only a person can judge), the commits, the
 spend and what could not be measured.
+
+The two `◐ manual` criteria above are why the demo run ends with "2 item(s) need you": a default
+project has no `check.image`, so a criterion's `verify` command is skipped and the criterion stays
+for a person. With a `check.image` set in `harness.yaml` (or a toolchain the harness detects), the
+criterion that has a `verify` command becomes machine-checked and shows `✓ <command> (exit 0)`.
 
 **What stops it.** Only a **hard stop**: a credential in the change set, an escape from the
 workspace, a command that would run on your machine, or a corrupt blob. Autopilot never approves

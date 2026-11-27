@@ -167,8 +167,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `show`, `trace`, `gaps`, `setup`, `config`, `doctor`, `channel`, `ui`, `mcp`, `steer`, `cancel`,
   `version`, `help`. **Every old command still works**, with the same output and exit code, and
   prints one line on stderr naming its replacement (`note: 'idea next' is now 'idea run'`), so
-  `--json` on stdout stays clean. What replaced what: `next`/`advance`/`execute`/`retry` and a bare
-  `verify` are `run` (which now also re-runs a failed initiative); `changed` is `status --changed`;
+  `--json` on stdout stays clean. What replaced what: `next`/`advance`/`execute` and a bare
+  `verify` are `run`, and `retry` is `run --retry [--model] [--note]` (a plain `run` on a failed
+  initiative stops with exit 9 and names it); `changed` is `status --changed`;
   `decisions`/`questions`/`triage`/`reviews` are `inbox --kind …`; `answer`, `reopen-decision`
   (`--reopen`), `accept-recommendations` (`--accept-all`), `disposition` and `assumption` are
   `resolve`; `approve-plan`, `apply` and `review … approve` are `approve PLAN|CHG-n`; `revise`,
@@ -176,9 +177,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `tasks`, `explain`, `diff`, `change`, `changes` and `export` are `show … [--export]`; `why` and
   `impact` are `trace`; `risk` is `gaps --risk`; `logs` and `run events` are `watch --log` and
   `watch --events`; `model`, `key`, `env` and `executors setup` are `setup model|key|env|executor`.
-  `docs/cli.md` lists each in its own table. **`idea approve CHG-n` now applies the change set only
-  when autopilot drives that initiative**; otherwise it approves and prints `idea approve CHG-n
-  --apply` (`--apply` / `--no-apply` override). Plan editing (`add-task`, `merge-tasks`,
+  `docs/cli.md` lists each in its own table. **`idea approve CHG-n` approves only**: under autopilot the driver applies it (a change set already
+  applying or applied is a success), otherwise it prints `idea approve CHG-n --apply`, which
+  applies at once (`--no-apply` never does). A `--json` invocation of a deprecated command prints no note. Plan editing (`add-task`, `merge-tasks`,
   `split-task`, `depends-on`, `reorder`) is unchanged but hidden, as are `docs`, `budget`, `daemon`,
   `dev`, `eval`, `integrations`, `reopen-phase` and `executors`. `idea ui` with no argument now
   prints the web UI's address.

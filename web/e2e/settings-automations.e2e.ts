@@ -24,7 +24,18 @@ test.beforeAll(async ({ browser }, testInfo) => {
   const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
   page = await context.newPage();
 });
+// The automations test turns experimental.automations on in harness.yaml. The
+// original is kept in a sibling file first, and afterAll puts it back, so a
+// test that throws midway (or a worker that is stopped before its own finally
+// runs) leaves nothing behind. A hard kill is covered too: demo-daemon.sh
+// recreates the whole work dir at the start of every run.
+const backupPath = () => harnessPath() + ".e2e-orig";
 test.afterAll(async () => {
+  try {
+    writeFileSync(harnessPath(), readFileSync(backupPath(), "utf8"));
+  } catch {
+    // no backup: the test never started editing
+  }
   await page.context().close();
 });
 
@@ -90,6 +101,7 @@ test("budget: a cap stops a demo run, and raising it sends the initiative back",
   // Make the demo provider charge for its calls, so a cap can be reached
   // with no real provider. The daemon picks the edit up on the next request.
   const original = readFileSync(harnessPath(), "utf8");
+  writeFileSync(backupPath(), original);
   writeFileSync(harnessPath(), original + "demo:\n  cost_per_call_usd: 0.1\n");
   try {
     await page.goto("/#/settings");
