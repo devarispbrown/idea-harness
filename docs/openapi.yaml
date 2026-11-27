@@ -877,7 +877,7 @@ paths:
       description: |
         Live objectives, live metrics with drift, the "works but fails its objective" signals
         (a verified requirement whose objective has an off-track or regressed metric), the outcome
-        chain's gaps, and counts. The one shape `idea status`, `idea next`, the Health page and the
+        chain's gaps, and counts. The one shape `idea status`, `idea run`, the Health page and the
         MCP `outcomes` tool read.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
@@ -902,7 +902,7 @@ paths:
       description: |
         `action` is a machine-executable token from a closed set - `advance`, `execute`,
         `review <CHG-n>`, `apply <CHG-n>`, `verify`, `resolve <reason>`, `done`, `failed`, `wait` -
-        which `idea next` dispatches as the next CLI command. It walks the initiative's change
+        which `idea run` dispatches as the next CLI command. It walks the initiative's change
         sets, so it can name the specific one to act on.
 
         With `autopilot.enabled`, nothing waits on a person at a change set: `review <CHG-n>`
@@ -1166,7 +1166,7 @@ paths:
         C1, wave 3 contract. Built from the event log and the change-set, decision and stale-mark
         tables, scoped to this initiative throughout — the bug this replaces let `GET .../changed`
         leak another initiative's counts, since the events table carries no `initiative_id` of its
-        own. Newest first. `idea changed` uses this endpoint.
+        own. Newest first. `idea status --changed` uses this endpoint.
       parameters:
         - name: since
           in: query
@@ -3218,7 +3218,7 @@ paths:
         Moves an assertion out of `candidate`: `accepted` (validated), `disputed` (contested, still
         unvalidated) or `retracted` (refuted). The only path that does -- framing and research record
         every assumption as a candidate -- and what closes an `unvalidated_assumption` gap
-        (`idea assumption <id> accept|dispute|retract`). A retracted assertion that live nodes still
+        (`idea resolve <id> accept|dispute|retract`). A retracted assertion that live nodes still
         rest on becomes an `unvalidated_assumption` gap in state `refuted`.
       requestBody:
         required: true
@@ -3980,7 +3980,7 @@ paths:
                 verdict:
                   type: string
                   description: |
-                    The wire vocabulary, which is not the CLI's: `idea review <id> approve` sends
+                    The wire vocabulary, which is not the CLI's: `idea approve <id>` sends
                     `approved`. A client that posts `approve` or `reject` gets a 400.
 
                     `rerun` (ICP re-run defect #1) is not a verdict the ChangeSet state machine
@@ -4216,7 +4216,7 @@ paths:
         works without knowing which project the operation belongs to.
 
         Poll until `status` leaves `pending`/`running`. A terminal `failed` carries no reason here -
-        the initiative's `failure_reason` and `idea logs` do.
+        the initiative's `failure_reason` and `idea watch --log` do.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "200":
@@ -4537,7 +4537,7 @@ paths:
                 max_parallel:
                   type: integer
                   minimum: 1
-                  description: "`execute.max_parallel`: how many independent ready tasks `idea execute` runs at once (unset: 1, serial)."
+                  description: "`execute.max_parallel`: how many independent ready tasks `idea run` runs at once (unset: 1, serial)."
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "200":
@@ -4582,7 +4582,7 @@ paths:
         operation of type `executor_smoke`, with exactly what a real run would use: the configured
         kind and image, the implementer's model and provider, and the daemon's own keys (its
         environment, then the project's `.env`). **It makes one small real model call.**
-        `idea executors setup --smoke` does the same from the CLI, in the CLI's environment.
+        `idea setup executor --smoke` does the same from the CLI, in the CLI's environment.
 
         The operation carries no `initiative_id`. It fails with the smoke's own error, which
         includes the agent's output (redacted). The latest result is reported as
@@ -6102,7 +6102,7 @@ components:
     InternalError:
       description: |
         A storage or filesystem failure: `internal error (correlation id: a1b2c3d4e5f6)`. The full
-        error is logged server-side under that id (`idea logs`), so driver text, constraint names
+        error is logged server-side under that id (`idea watch --log`), so driver text, constraint names
         and absolute state paths never reach the client. A **domain** error that a handler passed
         with status 500 keeps its own message instead - `writeErr` masks only storage failures.
       content:
@@ -7091,7 +7091,7 @@ components:
         initiative_id: { type: string }
         code:
           type: string
-          description: Initiative-scoped human code (ASM-n). What a PRD cites in a requirement's or decision's based_on, and what `idea assumption` accepts.
+          description: Initiative-scoped human code (ASM-n). What a PRD cites in a requirement's or decision's based_on, and what `idea resolve` accepts.
         type:
           type: string
           enum: [fact, assumption, hypothesis]
@@ -8137,7 +8137,7 @@ components:
             The requirements, tasks and change sets marked stale by a decision that was reopened or
             re-resolved after they were built on it (review A4 #5). Omitted when nothing is stale.
             When present, `why` also carries a sentence naming the count and the decision code, and
-            the recommended path (`idea revise-plan`, or acknowledge each item via
+            the recommended path (`idea reject PLAN`, or acknowledge each item via
             `POST .../stale/{staleId}/ack`).
         executor_resolution:
           type: object
