@@ -905,6 +905,13 @@ paths:
         which `idea next` dispatches as the next CLI command. It walks the initiative's change
         sets, so it can name the specific one to act on.
 
+        With `autopilot.enabled`, nothing waits on a person at a change set: `review <CHG-n>`
+        becomes `gate <CHG-n>` (autopilot's own decision step, taken by the daemon's driver, never
+        by a client), `execute` is answered before `verify` for every task that can still run, and
+        `parked` means nothing automatic is left because a task or the run was parked (the
+        `judgment_reason` is `fix_rounds_exhausted`, `cap_hit` or `hard_stop`). `parked` is not a
+        command to run.
+
         `resolve` carries the reason the initiative is parked, because the four are not
         interchangeable: `resolve prd` (the PRD review did not converge - approve or revise),
         `resolve plan-dependencies` (the plan has unsatisfied task dependencies - **only**

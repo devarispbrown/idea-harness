@@ -1375,7 +1375,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 
 	// The apply half of the gate. A failure is not an error of this run: the
 	// change set is left approved or conflicted and the autopilot driver
-	// settles it (autopilotSettle), exactly as it does after a restart.
+	// settles it (apSettleOne), exactly as it does after a restart.
 	if autoApproved {
 		if err := e.ApplyChangeSet(ctx, initiativeID, cs.ID); err != nil {
 			if ctx.Err() != nil {
