@@ -744,9 +744,37 @@ autopilot_merged() {
   printf '%s' "$out" | grep -q 'Merge idea/'
 }
 
-"$ROOT/bin/idea" new "A shared shopping list" --autopilot
-wait_for "the autopilot run to complete" 90 autopilot_complete
+# The demo PRD's first criterion has a verify command; it runs in the check
+# sandbox, so this project names an image (the daemon re-reads the file).
+sed -i.bak 's/^check: {}$/check: {image: alpine:3}/' .idea-harness/harness.yaml
+rm -f .idea-harness/harness.yaml.bak
+
+# AC-9: ONE command. `idea new --autopilot` follows the run to its end and
+# prints the run report; there is no approve, review, apply or verify here.
+echo "--- idea new --autopilot (the only command) ---"
+NEW_RC=0
+NEW_OUT=$("$ROOT/bin/idea" new "A shared shopping list" --autopilot 2>&1) || NEW_RC=$?
+printf '%s\n' "$NEW_OUT"
+[ "$NEW_RC" -eq 0 ] || { echo "ERROR: idea new --autopilot exited $NEW_RC, want 0"; exit 1; }
+for want in "autopilot is building it" "Run report" "DEMO" "unsigned" "✓ merged" "needs you"; do
+  printf '%s' "$NEW_OUT" | grep -qF -- "$want" || { echo "ERROR: the run report lacks: $want"; exit 1; }
+done
+wait_for "the autopilot run to complete" 30 autopilot_complete
 wait_for "the release to be merged into main" 30 autopilot_merged
+
+# `idea release show` prints the same report again: DEMO, a machine pass with
+# its command and exit code, and the criterion that needs a person.
+echo "--- idea release show ---"
+SHOW_RC=0
+SHOW_OUT=$("$ROOT/bin/idea" release show 2>&1) || SHOW_RC=$?
+printf '%s\n' "$SHOW_OUT"
+[ "$SHOW_RC" -eq 0 ] || { echo "ERROR: idea release show exited $SHOW_RC, want 0"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "DEMO" || { echo "ERROR: the report does not say DEMO"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qE '✓ test -f hello.txt \(exit 0\)' || { echo "ERROR: no machine pass with its command and exit code"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "manual:" || { echo "ERROR: no manual criterion in the report"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "◐ needs you" || { echo "ERROR: the manual criterion is not marked as needing you"; exit 1; }
+# The inbox is where that criterion waits, and it is empty of anything else.
+assert_out "the inbox does not list the manual criterion" "manual:REQ-1" "$ROOT/bin/idea" inbox
 
 # The run's commits are on the release branch, one per change set, in the M10
 # format, and the work is in the checkout the run started from.

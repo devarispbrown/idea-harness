@@ -428,9 +428,9 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	fmt.Fprintln(w, bold("\nSpend"))
 	spend := fmt.Sprintf("$%.2f measured", r.SpendUSD)
 	if r.UnmeasuredAgentMinutes > 0 {
-		spend += fmt.Sprintf(", %.0f agent minutes unmeasured (the agent reported no cost)", r.UnmeasuredAgentMinutes)
+		spend += fmt.Sprintf(", %.1f agent minutes unmeasured (the agent reported no cost)", r.UnmeasuredAgentMinutes)
 	} else {
-		spend += fmt.Sprintf(", %.0f agent minutes", r.AgentMinutes)
+		spend += fmt.Sprintf(", %.1f agent minutes", r.AgentMinutes)
 	}
 	fmt.Fprintf(w, "  %s\n  %s\n", spend,
 		muted(fmt.Sprintf("%d of %d rounds, %.0f of %d minutes", r.Rounds, r.MaxRounds, r.AgentMinutes, r.MaxMinutes)))
