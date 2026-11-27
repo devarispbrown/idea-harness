@@ -199,6 +199,33 @@ is not merged. If you had set `auto_merge: false`, the run would stop at `idea r
 `idea release approve` (or `idea release approve --pr` for a pull request) merges it, or
 `idea release discard` throws the branch away with nothing merged.
 
+### The manual path on an existing repository
+
+With `autopilot.enabled: false`, steps 2–4 are the greenfield commands, run in your checkout. The
+loop stops at the change set:
+
+```bash
+idea run --until-done
+```
+
+```text
+→ advance …
+→ execute …
+…
+Next: review CHG-1
+  idea approve CHG-1  review it, and approve if it passes
+  idea approve CHG-1 --accept-findings  accept it, findings and all
+```
+
+`idea approve CHG-1 --apply` then writes the patch into your working directory, so on this path
+**the apply writes into your checkout**. `idea revert CHG-1` restores the exact pre-image, file by
+file, without git:
+
+```text
+✓ revert started CHG-1
+cancel with: idea cancel 0e6f163b0447780f2b0be4368468e0cf
+```
+
 ## Step 5 — generate real code
 
 Everything above ran without a model touching your source. For real edits you need a coding
