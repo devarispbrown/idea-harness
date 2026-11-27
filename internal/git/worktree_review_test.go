@@ -12,20 +12,26 @@ import (
 
 // slowMergeGit points BinPath at a wrapper that waits before running a merge,
 // so a test can cancel its context while git is mid-merge.
-func slowMergeGit(t *testing.T, delay string) {
+//
+// It returns a marker path the wrapper creates the moment a merge starts, so a
+// test cancels exactly then rather than after a guessed delay.
+func slowMergeGit(t *testing.T, delay string) string {
 	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git binary not available")
 	}
-	script := "#!/bin/sh\ncase \" $* \" in *\" merge \"*) sleep " + delay + " ;; esac\nexec " + real + " \"$@\"\n"
-	path := filepath.Join(t.TempDir(), "git")
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "merge-started")
+	script := "#!/bin/sh\ncase \" $* \" in *\" merge \"*) touch '" + marker + "'; sleep " + delay + " ;; esac\nexec " + real + " \"$@\"\n"
+	path := filepath.Join(dir, "git")
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	prev := BinPath
 	BinPath = path
 	t.Cleanup(func() { BinPath = prev })
+	return marker
 }
 
 // TestAutopilotMergeSurvivesCancel is review P2-1: cancelling the caller's
@@ -41,9 +47,18 @@ func TestAutopilotMergeSurvivesCancel(t *testing.T) {
 	gitOut(t, repo, "commit", "-q", "--no-verify", "-am", "main moves")
 	head := gitOut(t, repo, "rev-parse", "HEAD")
 
-	slowMergeGit(t, "1")
+	marker := slowMergeGit(t, "1")
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(300*time.Millisecond, cancel)
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(marker); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
 	res, err := MergeRelease(ctx, repo, wt.Branch, wt.StartBranch, "Merge")
 	if err != nil || res.Merged || !strings.Contains(res.Skipped, "conflict") {
 		t.Fatalf("result = %+v, err = %v; want the conflict skip even though the context was cancelled", res, err)
