@@ -101,11 +101,15 @@ func applyApprovedTitled(t *testing.T, eng *Engine, db *store.DB, iniID, title s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := eng.ReviewChangeSet(ctx, iniID, cs.ID, "approved"); err != nil {
-		t.Fatal(err)
-	}
-	if err := eng.ApplyChangeSet(ctx, iniID, cs.ID); err != nil {
-		t.Fatal(err)
+	// With autopilot on, a clean change set was approved and applied by the gate
+	// inside Execute (TestAutopilotGate); there is nothing left for a person to do.
+	if cs.Status != domain.ChangeSetApplied {
+		if err := eng.ReviewChangeSet(ctx, iniID, cs.ID, "approved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.ApplyChangeSet(ctx, iniID, cs.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
 	got, err := db.GetChangeSet(ctx, cs.ID)
 	if err != nil {
