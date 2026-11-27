@@ -4330,6 +4330,7 @@ body { overflow-x: clip; }
 .inbox-item { border: 1px solid var(--line-soft); border-radius: 10px; background: var(--sunken); padding: 12px 14px; }
 .inbox-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .inbox-title { font-weight: 600; overflow-wrap: anywhere; }
+.inbox-empty { overflow-wrap: anywhere; }
 .inbox-detail { margin: 6px 0 0; overflow-wrap: anywhere; }
 .inbox-reason { margin: 4px 0 0; font-size: 12px; }
 .inbox-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }

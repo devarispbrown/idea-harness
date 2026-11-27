@@ -151,7 +151,7 @@ test.describe("a phone on another device", () => {
     // The queue lists it, from the phone's top bar.
     await page.goto(`${base}/#/p/${p2}/`);
     await page.getByRole("button", { name: /Needs you/ }).click();
-    await expect(page.getByRole("heading", { name: "Needs you" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
     await expectAccessible(page, "queue (mobile)");
 
     await page.goto(`${base}/#/p/${p2}/i/${ini2}/build`);
