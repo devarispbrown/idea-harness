@@ -1,3 +1,5 @@
+import type { AutopilotStatus } from "./autopilotApi";
+import { autopilotNext, statusLabel } from "./autopilot";
 import { currentPill, currentStage, nextAction, STAGE_LABELS, STAGE_PURPOSE, type PhaseSource } from "./phases";
 
 // NowNext is the persistent "Now · Needs you · Next" strip (P0.1). It answers,
@@ -12,14 +14,19 @@ export default function NowNext({
   phaseSource,
   needsYou,
   needsYouHref,
+  autopilot,
 }: {
   phaseSource: PhaseSource;
   needsYou: number;
   needsYouHref?: string;
+  // M10 S5: when autopilot drives the initiative, Now carries its status
+  // (running, parked, ready for review, merged) and Next says what it is doing.
+  autopilot?: AutopilotStatus | null;
 }) {
   const stage = currentStage(phaseSource);
   const pill = currentPill(phaseSource.status);
-  const next = nextAction(phaseSource);
+  const status = statusLabel(autopilot);
+  const next = autopilotNext(autopilot) ?? nextAction(phaseSource);
 
   const needsYouBody = (
     <>
@@ -33,7 +40,8 @@ export default function NowNext({
       <div className={`nn-item nn-now nn-${stage}`}>
         <span className="nn-label">Now</span>
         <span className="nn-stage">{STAGE_LABELS[stage]}</span>
-        {pill.note && (
+        {status && <span className={`nn-state ap-tone-${status.tone}`}>{status.text}</span>}
+        {!status && pill.note && (
           <span className={`nn-state nn-state-${phaseSource.status}`}>
             {pill.pill} {pill.note}
           </span>

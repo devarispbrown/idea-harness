@@ -198,7 +198,7 @@ test("product graph views: gaps, outcomes, quality and a task's lineage", async 
 
 test("the queue, the design page and the document reader pass axe too", async () => {
   await page.goto("/#/queue");
-  await expect(page.getByRole("heading", { level: 1, name: "Needs you" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Inbox" })).toBeVisible();
   await expectAccessible(page, "queue");
   await page.goto(at("design"));
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();

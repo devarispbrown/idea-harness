@@ -616,3 +616,52 @@ export function reviewRequestBody(
   if (trimmed && (verdict === "changes_requested" || verdict === "rejected")) body.note = trimmed;
   return body;
 }
+
+// ---- autopilot progress (M10 S5, AC-15) ------------------------------------
+//
+// With autopilot on, Build is a read-only progress view: tasks by wave, each
+// with its status, its round counter and its last failure, then the commit
+// list. The buttons come back only for a parked task (autopilot.ts).
+
+export interface WaveTask {
+  code: string;
+  wave: number;
+}
+
+export interface WaveGroup<T extends WaveTask> {
+  wave: number;
+  tasks: T[];
+}
+
+// tasksByWave groups tasks by wave, earliest wave first. Within a wave the
+// server's order is kept (stable). The server numbers waves from 0, so the key
+// is the number as sent (a missing one is 0) and the page labels waves by
+// position, "Wave 1" for the earliest, never by the raw number.
+export function tasksByWave<T extends WaveTask>(tasks: T[]): WaveGroup<T>[] {
+  const groups = new Map<number, T[]>();
+  for (const t of tasks) {
+    const w = Number.isFinite(t.wave) ? t.wave : 0;
+    const list = groups.get(w);
+    if (list) list.push(t);
+    else groups.set(w, [t]);
+  }
+  return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([wave, list]) => ({ wave, tasks: list }));
+}
+
+// autopilotTaskLabel is the status word for a task row. The known statuses
+// read as themselves; an unknown future one does too, rather than vanishing.
+export function autopilotTaskLabel(status: string): string {
+  return status || "unknown";
+}
+
+// shortSha is the first 7 characters of a commit sha, or "" when none.
+export function shortSha(sha: string | undefined): string {
+  return sha ? sha.slice(0, 7) : "";
+}
+
+// waveProgress is "2 of 5 tasks applied" for the progress header.
+export function waveProgress(tasks: { status: string }[]): string {
+  const live = tasks.filter((t) => t.status !== "cancelled");
+  const done = live.filter((t) => t.status === "applied").length;
+  return `${done} of ${live.length} task${live.length === 1 ? "" : "s"} applied`;
+}

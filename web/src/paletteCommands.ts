@@ -81,7 +81,7 @@ export function paletteCommands(initiativeId: string): PaletteCommand[] {
   }
   out.push(
     { id: "home", label: "All initiatives", hint: "home", href: "#/" },
-    { id: "queue", label: "Needs you", hint: "queue", href: "#/queue", keywords: ["queue", "inbox", "attention"] },
+    { id: "inbox", label: "Needs you", hint: "inbox", href: "#/inbox", keywords: ["queue", "inbox", "needs you", "attention", "parked", "release"] },
     { id: "automations", label: "Automations", hint: "automations", href: "#/automations", keywords: ["schedule", "jobs", "eval", "measure"] },
     { id: "remote-runs", label: "Remote runs", hint: "runs", href: "#/runs", keywords: ["openhands", "agent server", "conversation"] },
     { id: "settings", label: "Settings", hint: "settings", href: "#/settings" },
