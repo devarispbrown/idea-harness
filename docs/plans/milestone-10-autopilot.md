@@ -448,6 +448,8 @@ reference each other.
 | **S6** | CLI consolidation + experimental flags + docs (§4.5, 4.9) | AC-12, 13, 16, 17 | S4 (CLI), S5 (UI flags) | 1–1.5 weeks |
 | **S7** | Parallel tasks: `Task.Paths`, overlap edges, per-task claims, wave scheduler (M10 B2, T8a, T8, T9) | AC-10, 11, 22 | S3 running on real projects | 2 weeks |
 
+**Progress (2026-11-27):** S1 merged `3a54e0b`, S2 `8cab803`, S3 `ed0d37a`, S4 `5a95403`, S5 `01d0771`, each after an independent review and its fixes, with `make ci` green on the branch. S6 next; S7 later.
+
 S1 and S6's CLI half do not depend on each other, so they can run in parallel. S5 can start on
 its mocked API while S4 is in progress.
 
