@@ -11,7 +11,7 @@ deliberately so the final rename is guaranteed to stay on one filesystem. `idea 
 
 `idea config validate` checks the files against embedded JSON Schemas and rejects inline secrets.
 You can also configure providers and the default model from the web UI (**Settings**) or the CLI
-(`idea model`), both of which write `harness.yaml` for you.
+(`idea setup model`), both of which write `harness.yaml` for you.
 
 A hand edit to `harness.yaml` — in an editor, not through the UI/CLI — takes effect on the daemon's
 next request for that project; no daemon restart is needed. The daemon notices the file's changed
@@ -71,7 +71,7 @@ review:
     stall_cycles: 1          # non-decreasing cycles tolerated before stopping for a human
 
 # Blast-radius guard (review C): the most files a single change set's diff may
-# touch before `idea execute` refuses it, before the adversarial review ever
+# touch before `idea run` refuses it, before the adversarial review ever
 # runs. 0 is not unlimited -- it means "use the built-in default of 10". See
 # "Blast radius" below.
 execute:
@@ -154,7 +154,7 @@ autopilot:
   plan_gate: false              # stop for a human at the plan
   release_gate: false           # stop for a human at the finished release
   auto_merge: true              # merge idea/<slug> into the starting branch when done
-  max_rounds_per_task: 3        # fix rounds one task gets
+  max_rounds_per_task: 3        # agent runs one task gets, the first included
   max_rounds_per_release: 0     # 0 = 3 x tasks, at most 30
   max_release_minutes: 60       # agent minutes per release
   max_parallel_tasks: 1         # reserved; only 1 is honoured today
@@ -208,14 +208,14 @@ Top-level fields:
 | `check.image` | image holding the project toolchain for the build/test checks | unset — derived from the project's own toolchain markers when unambiguous, otherwise the check fails closed (see "Check auto-detection" below) |
 | `build_cmd`, `test_cmd` | deterministic check commands; config-supplied, never model output | unset — derived from the project's own toolchain markers when unambiguous, otherwise the check is recorded `not_applicable` (see "Check auto-detection" below) |
 | `check_timeout_seconds` | per-check timeout. Also bounds each acceptance criterion's `verify` command (see "Executable acceptance criteria" below) | `600` |
-| `execute.max_files` | the **blast-radius guard** (review C): the most files a single change set's diff may touch before `idea execute` refuses it, before the adversarial review ever runs. Counts only what `fsdiff.Diff` reports, which already excludes its own well-known-dir/control-plane paths and (for the produced image) the workspace's own `.gitignore` — a lockfile regen or another generated/ignored file never counts against it. `0` is **not** unlimited: the engine coerces any value `<= 0` to `10`. See "Blast radius" below | `10` |
-| `execute.max_parallel` | how many independent ready tasks `idea execute` runs at once (a wave): tasks whose `depends_on` predecessors are applied run concurrently, each in its own work root. Independent tasks editing overlapping files are caught at apply by the stale-base guard (the later change set is refused as stale and re-run). `0`/unset means `1` — serial | `1` |
+| `execute.max_files` | the **blast-radius guard** (review C): the most files a single change set's diff may touch before `idea run` refuses it, before the adversarial review ever runs. Counts only what `fsdiff.Diff` reports, which already excludes its own well-known-dir/control-plane paths and (for the produced image) the workspace's own `.gitignore` — a lockfile regen or another generated/ignored file never counts against it. `0` is **not** unlimited: the engine coerces any value `<= 0` to `10`. See "Blast radius" below | `10` |
+| `execute.max_parallel` | how many independent ready tasks `idea run` runs at once (a wave): tasks whose `depends_on` predecessors are applied run concurrently, each in its own work root. Independent tasks editing overlapping files are caught at apply by the stale-base guard (the later change set is refused as stale and re-run). `0`/unset means `1` — serial | `1` |
 | `git_commit` | also create a git commit (repository hooks disabled) for each applied change set | `false` |
 | `git.allow_default_branch` | let commit-on-apply commit while the repository's default branch is checked out | `false` |
 | `git.branch_per_initiative` | create and check out `idea/<slug>` on an initiative's first apply, and commit each of its change sets there. **Implies committing on its own** — setting this alone, with `git_commit` left `false`, is sufficient (review defect D) | `false` |
 | `demo.block_review_cycles` | how many adversarial-review calls the **built-in demo provider** answers with a blocking finding before reverting to its usual empty list, capped at `review.max_cycles`. Does nothing when the default model resolves to a real provider | `0` |
-| `demo.block_plan_review_cycles` | the same for the M2 **execution-plan** review, on its own queue. Uncapped: `idea revise-plan` clears a plan review however many times it blocks | `0` |
-| `demo.block_change_set_review_cycles` | the same for the M3 **change-set** review, on its own queue. The change-set review runs exactly once, when the change set is created (right after checks pass) — not again on `approve` — so this only ever drains at most one entry off the queue; a surplus is harmless. This is the one whose escape needs `idea review <CHG-n> approve --accept-findings`: a plain `approve` only evaluates the findings the one review already persisted (it never calls the model again), and the deny gate refuses outright until a human dispositions them | `0` |
+| `demo.block_plan_review_cycles` | the same for the M2 **execution-plan** review, on its own queue. Uncapped: `idea reject PLAN` clears a plan review however many times it blocks | `0` |
+| `demo.block_change_set_review_cycles` | the same for the M3 **change-set** review, on its own queue. The change-set review runs exactly once, when the change set is created (right after checks pass) — not again on `approve` — so this only ever drains at most one entry off the queue; a surplus is harmless. This is the one whose escape needs `idea approve CHG-n --accept-findings`: a plain `approve` only evaluates the findings the one review already persisted (it never calls the model again), and the deny gate refuses outright until a human dispositions them | `0` |
 | `outcomes.image` | sandbox image a metric's `command` source runs in | `check.image`, then the image derived from the project's toolchain markers, then the sandbox's minimal `alpine:3.20` |
 | `outcomes.measure_timeout_seconds` | bound on one `command` source; past it the measurement fails and nothing is recorded | `120` |
 | `outcomes.allow_url_sources` | fetch metrics' `url` sources at all. Off by default: it is the one measurement path that reaches the network, and `network: enabled` (which is about research) does not imply it | `false` |
@@ -236,7 +236,7 @@ Top-level fields:
 
 ### Writes from Settings, Automations and the CLI
 
-`idea model set`, `idea executors setup`, `idea budget --set` and every save in the web UI's
+`idea setup model set`, `idea setup executor`, `idea budget --set` and every save in the web UI's
 Settings and Automations pages write `harness.yaml` through one path. It re-reads the file from
 disk (so a hand edit is never clobbered), changes only the fields the request names, refuses
 anything `idea config validate` would refuse — the schema, an inline secret, a token pasted into an
@@ -333,7 +333,7 @@ defect that failed 4/4 runs of this project's own quick start, on the model the
 README names, survived six rounds.
 
 Set it to `review.max_cycles` (3 by default) and the PRD review will not
-converge, so the initiative parks on a human and `idea approve` / `idea revise`
+converge, so the initiative parks on a human and `idea approve` / `idea reject PRD`
 become reachable without a provider key:
 
 ```yaml
@@ -345,7 +345,7 @@ Under the default `review.convergence` (guarded) any value of 2 or more parks th
 parks at **cycle 2**: the demo's blocking finding cites the requirement and justifies its re-raise,
 so it is a genuine persisting blocker, and the stall detector stops the loop as soon as the
 blocking count fails to fall. The surplus queue entry stays on the `review` queue (a later
-`idea revise` would consume it). A value of 1 blocks once and converges at cycle 2.
+`idea reject PRD` would consume it). A value of 1 blocks once and converges at cycle 2.
 
 The three demo knobs write to **separate queues** — `review`, `plan_review` and
 `execution_plan` — so a leftover response cannot outlive the call it was meant
@@ -354,7 +354,7 @@ three adversarial reviews used to share one key: a surplus could land on the
 **change-set** review, and a blocking finding there cannot be cleared by anything
 the CLI can do. `block_review_cycles` is still capped at `review.max_cycles`
 because M1's call count is position-dependent; the other two are not, because
-`idea revise-plan` clears whatever they produce.
+`idea reject PLAN` clears whatever they produce.
 
 It is a count rather than a flag on purpose. A standing response would answer
 every call on its queue, and the count is consumed by the first calls a run
@@ -483,13 +483,13 @@ applies a second, different filter.
 default sits strictly below it rather than at it, while still comfortably fitting this project's own
 target of 2-4 vertical slices per task.
 
-**The refusal.** The change set still exists — `idea status` / `idea reviews` show it `rejected`,
+**The refusal.** The change set still exists — `idea status` / `idea inbox --kind reviews` show it `rejected`,
 with a `blast_radius` finding naming the change set, the count, and the limit (e.g. `CHG-7 touches 23
 files, over execute.max_files (10)`), and a recommendation naming both ways forward: split the task
 (`POST .../tasks/{id}/split`) and execute each piece, or raise `execute.max_files` in `harness.yaml`
 if the task genuinely needs this many files. The task returns to `proposed` — the same recovery
 `idea status` already uses for a secret-sweep denial — so it is neither stuck nor silently marked
-done; running `idea execute` again re-picks it. No build/test check and no adversarial review ever
+done; running `idea run` again re-picks it. No build/test check and no adversarial review ever
 ran against the refused diff.
 
 ### The three review budgets
@@ -503,7 +503,7 @@ so it is worth being exact:
   the cap the initiative becomes `needs_human_judgment` rather than failing. The cap applies **per
   invocation of the loop**, so each entry into it — a new `idea new`, or a revise driven through
   `POST /initiatives/{id}/revise` — gets a fresh count. The CLI has no revise or resume verb
-  of its own; it reaches the loop through `idea new` and `idea next`. The M2 plan review
+  of its own; it reaches the loop through `idea new` and `idea run`. The M2 plan review
   is a single pass and does not consult this field.
 - **`review.max_tokens`** sets the output-token budget **requested** for every model call
   (`workflow.effectiveMaxOutput`) and is then checked against one response's actual output-token
@@ -579,7 +579,7 @@ In `guarded` mode (the default) the loop answers each:
 Nothing here lowers the bar for a genuine blocker: a cited finding that persists, with a reason,
 keeps blocking until a human acts. Deterministic checks are never subject to any of it. The plan
 review is a single pass, so only the per-finding rules (severity floor, citation) apply there.
-A human `idea revise` (or resume) starts a new loop seeded with the still-open findings, so a
+A human `idea reject PRD` (or resume) starts a new loop seeded with the still-open findings, so a
 reworded twin of something the human just revised away is a re-raise rather than a new blocker.
 
 `legacy` restores the pre-0.7 loop exactly — no prior-cycle context, no demotions, no stall
@@ -601,8 +601,8 @@ If a reply is still cut off at that ceiling (`model: output truncated at the tok
 engine retries ONCE with a smaller ask (fewer findings, more concise) before giving up — this is
 usually enough for a moderately oversized diff or PRD. If it still cannot complete: for the
 change-set adversarial review specifically, this is recorded on the change set explicitly (never
-silently) instead of failing the whole run, and `idea review <id> approve --accept-findings` is the
-supported way to proceed without a completed review (see the `idea review` row in
+silently) instead of failing the whole run, and `idea approve CHG-n --accept-findings` is the
+supported way to proceed without a completed review (see the `idea approve` row in
 [`cli.md`](cli.md)); for every other stage, the run fails with a message naming `review.max_tokens`
 as the field to raise, since that is now what actually controls the size of the request.
 
@@ -722,8 +722,8 @@ reports a `harness.yaml` that breaks these rules, and the API rejects the write.
 result — `pass`, `warn`, `fail`, `not_measured` or `not_applicable` — made of checks, each saying
 whether it was **deterministic** or **model-reviewed** and citing the file:line (and requirement)
 its evidence is in. Results are recorded in the product record and linked to the requirements they
-bear on with a `verifies` edge, so `idea impact requirement REQ-1` lists them and
-`idea why quality_result docs_completeness` walks back to the requirements.
+bear on with a `verifies` edge, so `idea trace requirement REQ-1` lists them and
+`idea trace quality_result docs_completeness` walks back to the requirements.
 
 `not_measured` is never a pass. It is what a dimension reports when the harness could not look
 (no Docker, no toolchain image, no scanner configured, a vulnerability database that needs the
@@ -885,7 +885,7 @@ Splitting is on the **first** slash, so `openrouter/anthropic/claude-opus-5` res
 Set it via:
 
 ```bash
-idea model set openai/gpt-5.6-luna
+idea setup model set openai/gpt-5.6-luna
 # or interactively / via the web UI (Settings)
 ```
 
@@ -894,9 +894,9 @@ idea model set openai/gpt-5.6-luna
 To see a provider's **current** models (not the bundled suggestions):
 
 ```bash
-idea model ls openrouter      # OpenRouter is public (no key needed)
-idea model ls ollama          # your locally installed Ollama models
-idea model ls openai          # needs OPENAI_API_KEY set
+idea setup model ls openrouter      # OpenRouter is public (no key needed)
+idea setup model ls ollama          # your locally installed Ollama models
+idea setup model ls openai          # needs OPENAI_API_KEY set
 ```
 
 The web UI has a **"Load latest models"** button under Settings → Model. When a provider can't
@@ -927,8 +927,8 @@ marks every claim as an **assumption** with source `"model knowledge, unverified
   The process environment takes precedence over `.env`; `.env` values are never written to config
   or state, only read for API calls and redaction.
 
-  The easy path is `idea key set <provider>` — it prompts for the key (input is hidden), writes
-  `.env`, and reloads the daemon so the next run picks it up without a restart; `idea key list`
+  The easy path is `idea setup key set <provider>` — it prompts for the key (input is hidden), writes
+  `.env`, and reloads the daemon so the next run picks it up without a restart; `idea setup key list`
   shows each provider's variable and whether it is set. The key is never shown back or written to
   `harness.yaml`.
 - `config validate` and the config API reject any key that would store a secret **value** inline
@@ -1121,7 +1121,7 @@ apply, revert, commits and the product graph. Autopilot never commits in your ow
 - Dependencies that git ignores (`node_modules`, a virtualenv) are not in a fresh worktree. Install
   them with the existing `verify.setup.prepare` step.
 - If the worktree is removed behind the harness's back, apply, revert and restore refuse with
-  "release worktree missing" rather than write into your checkout; `idea execute` recreates it from
+  "release worktree missing" rather than write into your checkout; `idea run` recreates it from
   the initiative's branch. Enabling autopilot on an initiative that already has an `idea/<slug>`
   branch (from `git.branch_per_initiative`) continues that branch in the worktree, or, when it is
   checked out in your checkout, starts `idea/<slug>-2` from its tip.
@@ -1188,9 +1188,9 @@ gets them all.
 
 With `autopilot.enabled` and the three gates off, `idea new "<idea>"` is the only command a run
 needs. Once the reviewed PRD is approved the daemon starts one driver for the initiative. It is
-`idea next --until-human` running inside the daemon, and it stops only when the initiative is
+`idea run --until-done` running inside the daemon, and it stops only when the initiative is
 done, failed, parked, or in someone else's hands. The steps a person used to take are steps of its
-own, all recorded under the actor `autopilot` (`idea next` shows them as `gate CHG-n` and `apply
+own, all recorded under the actor `autopilot` (`idea run` shows them as `gate CHG-n` and `apply
 CHG-n`; `parked` means nothing automatic is left):
 
 - **The PRD and the plan.** A PRD or plan that passes its adversarial review and its deterministic
@@ -1238,7 +1238,7 @@ CHG-n`; `parked` means nothing automatic is left):
 - **Criteria that need a person.** A criterion a command cannot decide (`verify_kind: manual`, or
   no command) does not hold a requirement back under autopilot: once its task is applied and
   nothing failed, the requirement counts as verified and the criterion stays `needs_manual`, which
-  `idea verify` and the run report (`manual_criteria`) list as needing you. Without autopilot
+  `idea inbox` and the run report (`manual_criteria`) list as needing you. Without autopilot
   nothing changes.
 - **Carrying on.** The driver waits (a few seconds at a time, for at most the minutes the cap has
   left) when another operation holds the initiative, then continues. When a person's operation on
@@ -1279,6 +1279,9 @@ Web push and Slack notify-only are **not** experimental: they are always availab
 Linear, `idea channel slack`, `idea ui` (which prints the UI's address) and everything autopilot
 needs.
 
+An unknown name under `experimental:` is refused by `idea config validate`
+(`additional properties 'bogus' not allowed`).
+
 **A feature you already use stays visible.** If the project's config or state shows a feature in
 use (a Telegram or email channel is configured, an objective exists, a capture token or a paired
 browser exists, the daemon already accepts proxied hosts or listens beyond loopback (see [remote access](security-model.md#remote-access)), an eval automation is scheduled, the executor is
@@ -1305,11 +1308,11 @@ meter, or `PUT …/initiatives/{id}/budget`. Its own cap wins; `--clear` returns
   container kinds, `acp` and `openhands` alike. A call already in flight finishes and is recorded,
   so an initiative can end at most one call over its cap.
 - **What happens.** The run stops with `budget exceeded: …` and the initiative is parked on
-  `needs_human_judgment` with reason `budget_exceeded` (`idea next` answers `resolve budget`),
+  `needs_human_judgment` with reason `budget_exceeded` (`idea run` points at `idea budget`),
   remembering the status it was in. An `initiative.budget_exceeded` event goes to the integration
   bus (Slack posts it by default). Raising the cap past the spend returns the initiative to where it
   stopped — `plan_approved` (or its earlier judgment) for a build-phase stop, `failed` naming
-  `idea retry` for a stop in a new initiative's design pipeline — and the step is run again.
+  `idea run --retry` for a stop in a new initiative's design pipeline — and the step is run again.
 - **Not the same as `review.max_cost_usd`**, which is a process-lifetime ceiling on model calls
   reset by every daemon restart or config reload. The budget survives both.
 
@@ -1355,11 +1358,11 @@ There is deliberately no networked `command` source: a number that lives behind 
 source, where the request is the daemon's own and goes through the address guard; a command with
 egress would be project code with the network, which the check sandbox exists to prevent. Nothing
 measures on a timer unless you enable [`automations.metric_measurement`](#automations) — a metric
-with a `cadence` that goes unmeasured becomes `stale`, which `idea status`, `idea next` and the
+with a `cadence` that goes unmeasured becomes `stale`, which `idea status`, `idea run` and the
 Health page report.
 
 An **observation** is one measured value. Recording one also records which change sets landed
-since the previous value, so `idea impact requirement REQ-1` reaches the metric the work moved and
+since the previous value, so `idea trace requirement REQ-1` reaches the metric the work moved and
 `idea trace metric MET-2` names the change sets behind a regression. A **hypothesis** ("we believe
 the checklist will move activation") is an assertion linked to the metric it predicts.
 
@@ -1394,7 +1397,7 @@ Drift is computed deterministically on every read (`domain.EvaluateMetricDrift`)
 The most urgent one wins (`regressed` > `off_track` > `stale` > `no_data` > `on_track`); every
 signal is still reported. A requirement that is **verified** while an objective it serves has an
 off-track or regressed metric is flagged **"works, but fails its objective"** — on `idea status`,
-`idea next`, the Health page, the MCP `list_metrics` tool, and `GET …/outcomes`. An observation
+`idea run`, the Health page, the MCP `list_metrics` tool, and `GET …/outcomes`. An observation
 that moves a metric into `off_track` or `regressed` publishes `outcome.drifted` to the
 integrations ([integrations.md](integrations.md)). `idea gaps` reports the same chain
 (`orphan_requirement`, `unmeasured_objective`, `unserved_objective`, `drifting_metric`,
