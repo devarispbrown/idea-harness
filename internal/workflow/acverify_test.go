@@ -621,3 +621,39 @@ func TestVerifyTamperBlocksApproval(t *testing.T) {
 		t.Fatalf("a plain approve must be denied with review_open_blocking, got %v", err)
 	}
 }
+
+// TestVerifyWithoutAnImageIsNotRunOnTheHost: with no check.image and no
+// toolchain to derive one from, nothing runs the verify command: not the
+// sandbox, and never the host. The change set is not rejected for it (the
+// project may simply have no toolchain, like the demo's), an advisory says so,
+// and the criterion stays needs_manual.
+func TestVerifyWithoutAnImageIsNotRunOnTheHost(t *testing.T) {
+	eng, db, iniID, req, sb := newVerifyCheckFixture(t, []domain.AcceptanceCriterion{
+		{Metric: "file", Target: "1", Condition: "exists", Verify: "test -f hello.txt", VerifyKind: domain.VerifyCommand},
+	}, func(string) (string, int) { return "", 0 })
+	eng.cfg.Check.Image = ""
+	ctx := context.Background()
+	cs, err := eng.Execute(ctx, iniID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cs.Status != domain.ChangeSetReviewRequired {
+		t.Fatalf("a missing image must not reject the change set: %s", cs.Status)
+	}
+	if got := sb.ranCommands(); len(got) != 0 {
+		t.Fatalf("nothing should have run, ran %v", got)
+	}
+	fs := findingsOfCategory(t, db, cs.ID, "acceptance")
+	if len(fs) != 1 || !fs[0].Advisory || !strings.Contains(fs[0].Finding, "not run") {
+		t.Fatalf("want one advisory saying the verify was not run, got %+v", fs)
+	}
+	if err := eng.ReviewChangeSet(ctx, iniID, cs.ID, "approved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.ApplyChangeSet(ctx, iniID, cs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := evidenceByKey(t, db, req.ID)[domain.CriterionKey(req.ID, 0)]; got.Status != domain.VerificationNeedsManual {
+		t.Fatalf("an unrun verify must leave the criterion needs_manual, got %+v", got)
+	}
+}

@@ -341,6 +341,26 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 	findings := append([]domain.Finding(nil), advisories...)
 	raw := map[string]string{}
 	blocked := false
+	if len(entries) > 0 {
+		if why := e.verifyImageMissing(); why != "" {
+			// Not a failure of the code: nothing can run the commands. Build and
+			// tests fail closed here because they are the project's own checks;
+			// a verify command is model output on a project that may have no
+			// toolchain at all (the demo's), and refusing every change set for
+			// want of an image would strand it. The criteria stay needs_manual,
+			// which is what they were before, and nothing ran on the host.
+			return append(findings, domain.Finding{
+				InitiativeID: cs.InitiativeID, TargetType: "change_set", TargetID: cs.ID,
+				Severity: domain.SeverityMedium, Confidence: domain.ConfidenceHigh, Category: "acceptance",
+				Advisory: true,
+				Finding:  fmt.Sprintf("%d acceptance verify command(s) were not run: no sandbox image", len(entries)),
+				Evidence: why,
+				Impact:   "the criteria stay needs_manual; nothing was run, and nothing is ever run on the host",
+				Recommendation: "set check.image in harness.yaml (a toolchain image such as golang:1.25 or node:22) " +
+					"so the verify commands can run in the check sandbox",
+			}), false, raw
+		}
+	}
 	results := make([]verifyResult, 0, len(entries))
 	for _, v := range entries {
 		var rc checkRaw
@@ -383,6 +403,20 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 		}
 	}
 	return findings, blocked, raw
+}
+
+// verifyImageMissing returns why the check sandbox has no image to run verify
+// commands in ("" when it has one): the same two sources checkCommand reads,
+// check.image and the image derived from the project's toolchain markers.
+func (e *Engine) verifyImageMissing() string {
+	if e.cfg.Check.Image != "" {
+		return ""
+	}
+	derived, evidence := detectToolchainImage(e.workspaceRoot)
+	if derived != "" {
+		return ""
+	}
+	return "check.image is not configured; " + evidence
 }
 
 // verifyResultsFor reads the results the change set's check phase recorded,
