@@ -126,7 +126,7 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 			latest[ev.CriterionKey] = ev
 		}
 		rr := ReportRequirement{Code: r.Code, Title: oneLine(r.Statement, 100), Criteria: []ReportCriterion{}}
-		failed, needsYou, pending := r.Status == domain.RequirementFailed, false, false
+		failed, needsYou := r.Status == domain.RequirementFailed, false
 		pass := 0
 		for i, ac := range r.AcceptanceCriteria {
 			key := domain.CriterionKey(r.ID, i)
@@ -142,7 +142,6 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 			switch {
 			case !has:
 				rc.Status = "unverified"
-				pending = true
 			case ev.Status == domain.VerificationPass:
 				rc.Status = "pass"
 				pass++
@@ -168,17 +167,18 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 			}
 			rr.Criteria = append(rr.Criteria, rc)
 		}
+		// Under autopilot a requirement whose open criteria all need a person
+		// counts as verified for the gate (S3), but it is not done: the report
+		// says "needs you", whatever the requirement's own status is.
 		switch {
 		case r.Status == domain.RequirementWaived:
 			rr.Status = "verified"
 		case failed:
 			rr.Status = "failed"
-		case r.Status == domain.RequirementVerified, len(r.AcceptanceCriteria) > 0 && pass == len(r.AcceptanceCriteria):
-			rr.Status = "verified"
-		case needsYou && !pending:
-			rr.Status = "needs_you"
 		case needsYou:
 			rr.Status = "needs_you"
+		case r.Status == domain.RequirementVerified, len(r.AcceptanceCriteria) > 0 && pass == len(r.AcceptanceCriteria):
+			rr.Status = "verified"
 		default:
 			rr.Status = "pending"
 		}
