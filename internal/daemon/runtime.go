@@ -2125,6 +2125,14 @@ func (r *Runtime) RunVerificationGateConfirmingTests(ctx context.Context, projec
 	if err != nil {
 		return "", nil, confirmResult, err
 	}
+	// Done: an autopilot release merges into the branch it started from. Its
+	// outcome (merged, or why it was skipped) is journaled; it never fails the
+	// verification that just succeeded.
+	if ini.Status == domain.InitiativeComplete {
+		if _, err := pr.engine.FinishAutopilot(ctx, initiativeID); err != nil {
+			r.log.Warn("autopilot: could not finish the release", "initiative", initiativeID, "err", err)
+		}
+	}
 	coverage, err := pr.engine.Coverage(ctx, initiativeID)
 	if err != nil {
 		return "", nil, confirmResult, err

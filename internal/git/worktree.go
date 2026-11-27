@@ -265,6 +265,13 @@ func RemoveWorktree(ctx context.Context, root, dir string) error {
 	return nil
 }
 
+// IsAncestor reports whether ancestor is reachable from descendant in root's
+// repository, i.e. whether merging ancestor into descendant would add nothing.
+func IsAncestor(ctx context.Context, root, ancestor, descendant string) bool {
+	_, err := runGit(ctx, root, sanitizedEnv(), "merge-base", "--is-ancestor", ancestor, descendant)
+	return err == nil
+}
+
 func firstLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
