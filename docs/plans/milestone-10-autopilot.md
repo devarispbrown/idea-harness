@@ -362,7 +362,7 @@ reference each other.
 | Slice | Content | ACs | Needs | Effort |
 |---|---|---|---|---|
 | **S1** | Executable criteria (§4.1), autopilot off | AC-1–4, 20, 21, 2 | — | 1–1.5 weeks |
-| **S2** | Release worktree + commit format + `AutopilotConfig` + cap validation + `idea init` question (§4.2, 4.4) | AC-8, 19, 23 | S1 review | 1 week |
+| **S2** | Release worktree + commit format + `AutopilotConfig` + default caps + auto-merge (§4.2, 4.4, §10) | AC-8, 19, 23, 27 | S1 review | 1 week |
 | **S3** | `CanAutoApprove`, automatic PRD/plan approval, fix loop, hard stops, `ActorAutopilot`, `verify_hollow` (§4.3) | AC-5, 6, 7, 26 | S2 | 1.5 weeks |
 | **S4** | CLI: `run --until-done`, `watch`, `inbox`, `resolve`, `release`, report, notifications, demo (§4.5, 4.7, 4.8) | AC-9, 18, 24 | S3 | 1 week |
 | **S5** | UI: Inbox, read-only Build/Verify, Release page, sidebar status (§4.6) | AC-14, 15, 25 | S4 API | 1.5 weeks |
@@ -434,6 +434,19 @@ The IDs follow Milestone 10. Changed or new rows are marked *(v3)*.
 ## 10. Open questions for the maintainer
 
 Answered 2026-11-27: no gates by default; the safety rules give way to productivity, except for
-the hard stops in §4.3. Still open: should a finished run merge into the starting branch
-automatically (`autopilot.auto_merge`), or leave the commits on `idea/<slug>`? The default in this
-plan leaves them on the branch.
+the hard stops in §4.3.
+
+Answered 2026-11-27: a finished run **merges automatically** into the branch that was checked out
+at start (`autopilot.auto_merge`, default true), using `--no-ff`. After the merge the worktree is
+removed and the `idea/<slug>` branch is kept.
+
+The merge is skipped, the commits stay on `idea/<slug>`, and the report says why in these cases:
+
+- the merge would conflict
+- git refuses because of uncommitted changes in the checkout
+- the run ended with a parked task
+- `release_gate` is on
+
+Autopilot never force-merges, never stashes the user's changes and never resets their checkout.
+`idea release approve` retries the merge later. Owned by S2; add AC-27:
+`go test ./internal/git/ ./internal/workflow/ -run AutopilotAutoMerge`.
