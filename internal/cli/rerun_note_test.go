@@ -87,3 +87,37 @@ func TestVerifyConfirmPassingTestsFlag(t *testing.T) {
 		t.Fatalf("verify body = %q, want confirm_passing_tests", f.verifyBodies[0])
 	}
 }
+
+// TestRunNoteRidesFirstExecute pins `idea run --note`: with autopilot off, the
+// note goes in the body of the first execute the loop starts.
+func TestRunNoteRidesFirstExecute(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	var bodies []string
+	f.mux.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"state": "off"})
+		})
+	f.mux.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/next",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"action": "execute"})
+		})
+	f.mux.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/execute",
+		func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(raw))
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"operation_id": "", "executor_kind": "internal"})
+		})
+	if _, _, err := run(t, "run", "--note", "keep the diff small"); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 || !strings.Contains(bodies[0], `"note":"keep the diff small"`) {
+		t.Fatalf("execute bodies = %q, want one carrying the note", bodies)
+	}
+	if _, _, err := run(t, "run", "--model", "x/y"); err == nil {
+		t.Fatal("--model without --retry must be a usage error")
+	}
+}

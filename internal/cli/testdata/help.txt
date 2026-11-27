@@ -18,8 +18,8 @@ Start
   doctor                                     check daemon/config/state health
 
 Run the loop
-  run [--until-done] [--retry [--model <provider/model>] [--note <text>]]
-                                             run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)
+  run [--until-done] [--note <text>] [--retry [--model <provider/model>]]
+                                             run the initiative to the end and print the run report (without autopilot: the loop stops at each human step; --note rides the first task it starts; --retry re-runs a failed initiative)
   watch [<initiative>] [--json] [--events <run-id|current> [--follow]] [--log [-f] [-n <lines>]]
                                              follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log
   inbox [<initiative>] [--kind decisions|questions|reviews|triage] [--json]

@@ -54,11 +54,13 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), stdout, stderr)
+	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), "", stdout, stderr)
 }
 
 // nextLoop is cmdNext on a resolved initiative; `idea run` shares it.
-func nextLoop(c *client, projectID, iniID string, untilHuman bool, stdout, stderr io.Writer) error {
+// note, when set, rides the first `execute` step the loop takes (the note path
+// `idea run --note` reaches); it is spent once, so a later task starts clean.
+func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, stdout, stderr io.Writer) error {
 	flags := parsedFlags{bools: map[string]bool{"--until-human": untilHuman}}
 
 	previous := ""
@@ -71,7 +73,7 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, stdout, stder
 
 		automatable := action == "advance" || action == "execute" || action == "verify"
 		if !flags.has("--until-human") || !automatable {
-			return reportNextAction(c, projectID, iniID, next, stdout, stderr)
+			return reportNextAction(c, projectID, iniID, next, note, stdout, stderr)
 		}
 
 		// The same action twice in a row means the step ran and changed
@@ -89,8 +91,11 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, stdout, stder
 			return fmt.Errorf("stopped after %d automatic steps; the initiative is still asking to %q — run `idea status` to see why", maxAutomaticSteps, action)
 		}
 
-		if err := runAutomaticStep(c, projectID, iniID, action, stdout, stderr); err != nil {
+		if err := runAutomaticStep(c, projectID, iniID, action, note, stdout, stderr); err != nil {
 			return err
+		}
+		if action == "execute" {
+			note = ""
 		}
 	}
 }
@@ -115,7 +120,7 @@ func nextAction(c *client, projectID, iniID string) (nextStep, error) {
 
 // runAutomaticStep performs one automatable step and, for the asynchronous ones,
 // waits for it to finish so the caller can ask what is next.
-func runAutomaticStep(c *client, projectID, iniID, action string, stdout, stderr io.Writer) error {
+func runAutomaticStep(c *client, projectID, iniID, action, note string, stdout, stderr io.Writer) error {
 	switch action {
 	case "verify":
 		// Synchronous: the response is the result.
@@ -125,7 +130,11 @@ func runAutomaticStep(c *client, projectID, iniID, action string, stdout, stderr
 	case "advance", "execute":
 		fmt.Fprintln(stdout, muted("→ ")+action+muted(" …"))
 		var out map[string]string
-		if err := c.do("POST", initiativeResource(projectID, iniID, action), nil, &out); err != nil {
+		var body any
+		if action == "execute" && note != "" {
+			body = map[string]any{"note": note}
+		}
+		if err := c.do("POST", initiativeResource(projectID, iniID, action), body, &out); err != nil {
 			return err
 		}
 		if action == "execute" {
@@ -274,12 +283,12 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 // a successful `idea new` POST /advance and start the M2 pipeline, spending
 // model budget through design before anyone read the PRD -- the thing the
 // comment at the top of this file says the CLI deliberately does not do.
-func reportNextAction(c *client, projectID, iniID string, step nextStep, stdout, stderr io.Writer) error {
+func reportNextAction(c *client, projectID, iniID string, step nextStep, note string, stdout, stderr io.Writer) error {
 	switch step.Action {
 	case "advance":
 		return cmdAdvance(cmdArgs{}, stdout, stderr)
 	case "execute":
-		return cmdExecute(cmdArgs{}, stdout, stderr)
+		return cmdExecute(executeArgs(note), stdout, stderr)
 	case "verify":
 		// Not a failure here: an unmet gate is exactly the human judgment
 		// point this loop exists to stop at.
@@ -436,4 +445,12 @@ func failedInitiativeError(reason string) error {
 		return errorf(kindRunFailed, "the initiative failed, and no reason was recorded — %s", recovery)
 	}
 	return errorf(kindRunFailed, "the initiative failed: %s — %s", reason, recovery)
+}
+
+// executeArgs is the argument set cmdExecute reads, carrying note as --note.
+func executeArgs(note string) cmdArgs {
+	if note == "" {
+		return cmdArgs{}
+	}
+	return cmdArgs{flags: parsedFlags{values: map[string]string{"--note": note}}}
 }

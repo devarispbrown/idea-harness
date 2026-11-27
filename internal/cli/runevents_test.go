@@ -180,7 +180,7 @@ func TestSteerARunThatIsNotRunningIsAConflictPointingAtExecuteNote(t *testing.T)
 	f.fail("POST /api/v1/projects/{projectId}/runs/{runId}/steer", http.StatusConflict, "run run-9 is not running")
 	_, _, err := run(t, "steer", "current", "x")
 	r := classify(err)
-	if r.Kind != kindConflict || !strings.Contains(r.Hint, "idea execute --note") {
+	if r.Kind != kindConflict || !strings.Contains(r.Hint, "idea run --note") {
 		t.Fatalf("current, not live: %+v", r)
 	}
 	if f.asked("/steer") {
@@ -188,7 +188,7 @@ func TestSteerARunThatIsNotRunningIsAConflictPointingAtExecuteNote(t *testing.T)
 	}
 	_, _, err = run(t, "steer", "run-9", "x")
 	var ce *cliError
-	if r := classify(err); r.Kind != kindConflict || !errors.As(err, &ce) || !strings.Contains(r.Hint, "idea execute --note") {
+	if r := classify(err); r.Kind != kindConflict || !errors.As(err, &ce) || !strings.Contains(r.Hint, "idea run --note") {
 		t.Fatalf("explicit id, daemon 409: %+v", r)
 	}
 	if _, _, err := run(t, "steer", "run-9"); classify(err).Kind != kindUsage {

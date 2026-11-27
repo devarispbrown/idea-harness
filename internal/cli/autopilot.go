@@ -496,14 +496,14 @@ func cmdWithExit(cmd string, exit *int, fallback string) string {
 
 // Commands ---------------------------------------------------------------------------
 
-// cmdRunCommand is `idea run [--until-done]`; `run events …` is cmdRun's old job.
+// cmdRunCommand is `idea run [--until-done] [--note <text>]`; `run events …` is cmdRun's old job.
 func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 	if a.sub == "events" {
 		return cmdRunEvents(a, stdout, stderr)
 	}
 	if !a.has("--retry") {
-		if a.has("--model") || a.has("--note") {
-			return usageErrorf("--model and --note go with --retry: idea run --retry [--model <provider/model>] [--note <text>]")
+		if a.value("--model") != "" {
+			return usageErrorf("--model goes with --retry: idea run --retry [--model <provider/model>] [--note <text>]")
 		}
 		if len(a.positional) > 0 {
 			return usageErrorf("usage: idea run [--until-done] | idea run --retry [--model <provider/model>] [--note <text>] | idea run events <run-id|current> [<initiative>] [--follow] [--json]")
@@ -534,9 +534,13 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		return nil
 	}
+	if a.value("--note") != "" && st.State != "off" {
+		return usageErrorf("--note steers the next task `idea run` starts, and under autopilot the driver starts them: use `idea steer current \"<note>\"` on a live run, or `idea run --retry --note` after a failure")
+	}
 	if st.State == "off" {
 		// Autopilot off: the same loop `idea next` has, stopping at a person.
-		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), stdout, stderr); err != nil {
+		// --note rides the first task it starts.
+		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), a.value("--note"), stdout, stderr); err != nil {
 			return err
 		}
 		if step, err := nextAction(c, projectID, iniID); err == nil && step.Action == "done" {

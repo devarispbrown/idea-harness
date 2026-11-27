@@ -217,7 +217,7 @@ func baseCommands() []command {
 		}, maxPositional: 1, run: cmdIntegrations, inHelp: true},
 		{usage: "integrations test slack|linear", summary: "post a Slack test message or validate the Linear setup", inHelp: true},
 		{names: []string{"watch"}, usage: "watch [<initiative>] [--json] [--events <run-id|current> [--follow]] [--log [-f] [-n <lines>]]", summary: "follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log", flags: flagSpec{"--json": flagBool, "--events": flagValue, "--follow": flagBool, "--log": flagBool, "-f": flagBool, "-n": flagValue}, maxPositional: 1, run: cmdWatchAny, inHelp: true},
-		{names: []string{"run"}, usage: "run [--until-done] [--retry [--model <provider/model>] [--note <text>]]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)", flags: flagSpec{"--until-done": flagBool, "--retry": flagBool, "--model": flagValue, "--note": flagValue}, subs: map[string]flagSpec{
+		{names: []string{"run"}, usage: "run [--until-done] [--note <text>] [--retry [--model <provider/model>]]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step; --note rides the first task it starts; --retry re-runs a failed initiative)", flags: flagSpec{"--until-done": flagBool, "--retry": flagBool, "--model": flagValue, "--note": flagValue}, subs: map[string]flagSpec{
 			"events": {"--follow": flagBool, "--json": flagBool},
 		}, maxPositional: 2, run: cmdRunCommand, inHelp: true},
 		{usage: "run events <run-id|current> [<initiative>] [--follow] [--json]", summary: "print a coding-agent run's events (--follow tails live, --json one object per line)", inHelp: true},
@@ -723,9 +723,9 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	// to use it. Without this line, finding the UI meant already knowing the
 	// port -- or hitting `idea dev`'s bind error moments later trying to guess.
 	fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(" \"<describe your idea>\""))
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(" \"<your idea>\" --autopilot"))
 	fmt.Fprintln(stdout, muted("agent: ")+bold("idea setup executor")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
-	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel telegram|slack|email")+muted(" to capture/judge from anywhere"))
+	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel slack")+muted(" to be notified from anywhere"))
 	return nil
 }
 
