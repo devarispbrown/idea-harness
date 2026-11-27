@@ -508,15 +508,18 @@ newest few.
 `?initiative=<id>` for `#/i/<id>/inbox`). Each item shows its kind, title, detail and reason
 (a judgment reason or finding code, e.g. `fix_rounds_exhausted`), and one button per action the
 server lists for it, run exactly as described (`method`, `path`, `body`): a decision's resolve, a
-parked task's **Re-run parked tasks** (`POST …/autopilot/resume`), a release's **Merge**. The
-kinds are `release`, `parked_task`, `finding`, `decision`, `question` and `manual_criterion`, and
-a kind this client does not know yet still renders. A release comes first, then parked tasks, then
+parked task's "Give it one more round" (`POST …/autopilot/resume` naming the task — never the
+`start_driver_only` form, which only restarts the driver and which the page refuses to send), a
+manual criterion's "Mark all criteria of REQ-1 verified", a release's **Merge** and **Open a pull
+request** (the inbox offers no Discard; that is on the Release page only). Item ids are
+`<initiative id>:<kind>:<ref>`. The kinds are `release`, `parked_task`, `change_set` (a change set
+awaiting review), `finding`, `decision`, `question` and `manual_criterion`, and a kind this client
+does not know yet still renders. A release comes first, then parked tasks, then change sets, then
 the rest, oldest first. A failed action shows its message on that item, and an item's buttons stay
 disabled until the list has been reread. After an action, focus moves to the item now in its place
 (or the list's heading). Only `POST` to this project's decision resolve, question answer, finding
-disposition, autopilot resume, verify and release approve/discard paths is sent; anything else is
-refused with a message and nothing is posted. **Discard** asks first, in the same dialog as the
-Release page. An action whose body has an `<answer>` placeholder shows a field and sends what was
+disposition, change-set review, autopilot resume, verify and release approve paths is sent;
+anything else, a discard included, is refused with a message and nothing is posted. An action whose body has an `<answer>` placeholder shows a field and sends what was
 typed. When nothing is open the page says "Nothing needs you."; a failed first load shows the error
 with **Retry**, and a daemon with no `/inbox` (404) says so. The shell reads the inbox once and
 refetches it on the project event stream, with a timer no faster than every 15 s as the backstop.
@@ -548,7 +551,7 @@ read-only record with no buttons. While autopilot is still working, or parked, t
 button. With autopilot off the page says so and points at Build. Each data source (tasks, change
 sets, requirements, findings, budget) is read and reported on its own: a failed one shows a
 warning, and **Merge and Open PR stay disabled** until the tasks, change sets and findings have
-loaded — the page never offers a merge on hotspots it could not read. The page does not poll the
+loaded — the page never offers a merge on hotspots it could not read. Merge, Open PR and Discard are also disabled while the status says `driver_running`, because the server answers 409 then; a 409 from `release/approve` (`pr: true` on an already-merged or empty branch included) or `release/discard` is shown as the server sent it. The page does not poll the
 status; it comes from the shell.
 
 **Command palette** — `⌘K` / `Ctrl-K` opens a filter box over every page: inside an initiative its
@@ -926,8 +929,14 @@ intercept those requests: no product data is ever stored on the device.
   `buildLogic.autopilot.components.test.tsx` render `InboxPage`, `ReleasePage`, `BuildPage` and
   `VerifyPage` against `fakeDaemon`. `web/e2e/ui-autopilot.e2e.ts` drives the Inbox, the read-only
   Build and Verify and the Release page in Chromium with the autopilot endpoints answered by
-  `page.route` (the demo daemon runs no autopilot), with an axe check on each page. The client types
-  for those endpoints are hand-written in `web/src/autopilotApi.ts`, to be replaced by generated ones
-  when the endpoints are in `docs/openapi.yaml`.
+  `page.route` (the suite's demo daemon runs no autopilot), with an axe check on each page.
+  `web/e2e/ui-autopilot-live.e2e.ts` is the same pages against a real daemon, no mocks: it starts a
+  second hermetic daemon (`autopilot-daemon.sh`), runs `idea new --autopilot` in a repository with a
+  commit, and asserts the Inbox holds exactly the one manual criterion, Build is read-only with
+  the task applied, Verify shows the machine pass with `test -f hello.txt (exit 0)`, and Release
+  shows the merge. It needs Docker and the `alpine:3` image (the verify command runs in the check
+  sandbox) and is skipped, by name, without them. The client types for the endpoints are
+  hand-written in `web/src/autopilotApi.ts` from `docs/openapi.yaml` (the repo has no TypeScript
+  generator); the live test is what checks them against the daemon.
 - **CLI/UI parity** — [`ui-parity.md`](ui-parity.md) maps every CLI verb to its UI surface or says
   why it is CLI-only; `TestUIParityLedger` fails when a verb is added without a row.

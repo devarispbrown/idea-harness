@@ -58,8 +58,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   when autopilot drives that initiative (`driven`, not the project's `enabled`); a failed status read
   keeps the last status and never turns them manual; the Release page disables Merge until its
   findings and tasks have loaded; and the Inbox only sends allowlisted `POST` actions and confirms a
-  discard. The client types for the new endpoints are hand-written in `web/src/autopilotApi.ts`
-  until `docs/openapi.yaml` carries them.
+  discard; Merge, Open PR and Discard are disabled while a driver runs. The client types for the
+  endpoints are hand-written in `web/src/autopilotApi.ts` from `docs/openapi.yaml`, and a browser
+  test (`web/e2e/ui-autopilot-live.e2e.ts`) loads the Inbox, Build, Verify and Release pages against
+  a real daemon after `idea new --autopilot`.
 - **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
   `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD
   passes its review the daemon starts one driver, which is `idea next --until-human` running in the

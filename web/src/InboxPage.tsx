@@ -2,7 +2,6 @@ import { useRef, useState } from "react";
 import { announce } from "./announce";
 import {
   inboxActionError,
-  isDiscard,
   needsAnswer,
   runInboxAction,
   withAnswer,
@@ -10,7 +9,6 @@ import {
   type InboxItem,
 } from "./autopilotApi";
 import { errMessage } from "./buildLogic";
-import DiscardConfirm from "./DiscardConfirm";
 import PhaseHeader from "./PhaseHeader";
 import { INBOX_EMPTY, itemActions, kindLabel, sortInbox } from "./inbox";
 import { phaseHref } from "./router";
@@ -24,6 +22,8 @@ function itemHref(item: InboxItem): string {
   switch (item.kind) {
     case "release":
       return `#/i/${id}/release`;
+    case "change_set":
+      return phaseHref(id, "build");
     case "parked_task":
       return phaseHref(id, "build");
     case "manual_criterion":
@@ -55,8 +55,6 @@ export default function InboxPage({
 }) {
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
-  // The action waiting on a discard confirmation, by item id.
-  const [confirming, setConfirming] = useState<{ itemId: string; action: InboxAction } | null>(null);
   // Typed answers for an action whose body has an "<answer>" placeholder.
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const rootRef = useRef<HTMLDivElement>(null);
@@ -119,17 +117,8 @@ export default function InboxPage({
       });
     }
     if (ok) {
-      setConfirming(null);
       refocus(index);
     }
-  };
-
-  const click = (item: InboxItem, action: InboxAction, index: number) => {
-    if (isDiscard(action)) {
-      setConfirming({ itemId: item.id, action });
-      return;
-    }
-    void perform(item, action, index);
   };
 
   return (
@@ -208,7 +197,7 @@ export default function InboxPage({
                         type="button"
                         className={i === 0 ? "cs-green" : "cs-secondary"}
                         disabled={!!working}
-                        onClick={() => click(item, a, index)}
+                        onClick={() => void perform(item, a, index)}
                       >
                         {working === a.label ? `${a.label}…` : a.label}
                       </button>
@@ -219,13 +208,6 @@ export default function InboxPage({
                       </a>
                     )}
                   </div>
-                  {confirming?.itemId === item.id && (
-                    <DiscardConfirm
-                      busy={!!working}
-                      onConfirm={() => void perform(item, confirming.action, index)}
-                      onCancel={() => setConfirming(null)}
-                    />
-                  )}
                   {errors[item.id] && (
                     <p className="error" role="alert">
                       {errors[item.id]}

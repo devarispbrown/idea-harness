@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InboxItem } from "./autopilotApi";
-import { inboxActionError, inboxActionPath, isDiscard, needsAnswer, withAnswer } from "./autopilotApi";
+import { inboxActionError, inboxActionPath, needsAnswer, withAnswer } from "./autopilotApi";
 import { INBOX_EMPTY, inboxCountText, itemActions, kindLabel, sortInbox } from "./inbox";
 
 const item = (over: Partial<InboxItem> = {}): InboxItem => ({
@@ -67,11 +67,11 @@ describe("inbox", () => {
       "/initiatives/i1/autopilot/resume",
       "/initiatives/i1/verify",
       "/initiatives/i1/release/approve",
-      "/initiatives/i1/release/discard",
+      "/change-sets/c1/review",
     ]) {
       expect(inboxActionError(act(P + ok), "p1"), ok).toBe("");
     }
-    for (const bad of ["/initiatives/i1", "/initiatives/i1/release", "/decisions/D/reopen", "/settings", "/decisions/../x/resolve"]) {
+    for (const bad of ["/initiatives/i1/release/discard", "/initiatives/i1", "/initiatives/i1/release", "/decisions/D/reopen", "/settings", "/decisions/../x/resolve"]) {
       expect(inboxActionError(act(P + bad), "p1"), bad).toMatch(/Refused/);
     }
     expect(inboxActionError(act(P + "/decisions/D/resolve", "PUT"), "p1")).toMatch(/only POST/);
@@ -79,9 +79,22 @@ describe("inbox", () => {
     expect(inboxActionError(act("https://evil.example/api/v1/projects/p1/decisions/D/resolve"), "p1")).toMatch(/Refused/);
   });
 
-  it("recognises a discard, and fills an answer placeholder without touching other fields", () => {
-    expect(isDiscard({ label: "d", method: "POST", path: "/api/v1/projects/p/initiatives/i/release/discard", body: null })).toBe(true);
-    expect(isDiscard({ label: "d", method: "POST", path: "/api/v1/projects/p/initiatives/i/release/approve", body: null })).toBe(false);
+  it("never sends a resume that only restarts the driver, but allows the explicit unpark form", () => {
+    const resume = (body: Record<string, unknown> | null) => ({
+      label: "r", method: "POST", path: "/api/v1/projects/p1/initiatives/i1/autopilot/resume", body,
+    });
+    expect(inboxActionError(resume({ task: "TASK-2" }), "p1")).toBe("");
+    expect(inboxActionError(resume({ start_driver_only: true }), "p1")).toMatch(/must unpark/);
+    expect(inboxActionError(resume({ task: "TASK-2", start_driver_only: true }), "p1")).toMatch(/must unpark/);
+  });
+
+  it("labels the change_set kind and sorts it after parked tasks", () => {
+    expect(kindLabel("change_set")).toBe("Change set");
+    const sorted = sortInbox([item({ id: "d", kind: "decision" }), item({ id: "c", kind: "change_set" }), item({ id: "p", kind: "parked_task" })]);
+    expect(sorted.map((i) => i.id)).toEqual(["p", "c", "d"]);
+  });
+
+  it("fills an answer placeholder without touching other fields", () => {
     const a = { label: "a", method: "POST", path: "/x", body: { answer: "<answer>", keep: 1 } };
     expect(needsAnswer(a)).toBe(true);
     expect(withAnswer(a, "teal").body).toEqual({ answer: "teal", keep: 1 });

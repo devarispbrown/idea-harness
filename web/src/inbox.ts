@@ -8,6 +8,7 @@ export const INBOX_EMPTY = "Nothing needs you.";
 const KIND_LABEL: Record<InboxKind, string> = {
   release: "Release",
   parked_task: "Parked task",
+  change_set: "Change set",
   finding: "Finding",
   decision: "Decision",
   question: "Question",
@@ -25,7 +26,7 @@ export function kindLabel(kind: string): string {
 
 // What blocks the most work comes first: a release waiting to merge, then a
 // parked task, then the rest. Unknown kinds sort last.
-const KIND_ORDER: string[] = ["release", "parked_task", "finding", "decision", "question", "manual_criterion"];
+const KIND_ORDER: string[] = ["release", "parked_task", "change_set", "finding", "decision", "question", "manual_criterion"];
 
 function rank(kind: string): number {
   const i = KIND_ORDER.indexOf(kind);

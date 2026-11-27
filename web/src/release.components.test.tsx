@@ -122,6 +122,30 @@ describe("ReleasePage", () => {
     await waitFor(() => expect(requests.some((r) => r.path === `${base}/release/discard`)).toBe(true));
   });
 
+  it("disables Merge, Open PR and Discard while the status says a driver is running", async () => {
+    fakeDaemon(routes());
+    render(page(status({ driver_running: true })));
+    await screen.findByText(/A driver is still running/);
+    for (const name of ["Merge into main", "Open PR", "Discard"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
+    }
+  });
+
+  it("shows the server's message for a pr:true refusal (branch already merged or empty)", async () => {
+    fakeDaemon({ ...routes(), [`POST ${base}/release/approve`]: fail(409, "the release branch is already merged") });
+    render(page(status()));
+    fireEvent.click(await screen.findByRole("button", { name: "Open PR" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("the release branch is already merged"));
+  });
+
+  it("shows the server's message when discard is refused with 409", async () => {
+    fakeDaemon({ ...routes(), [`POST ${base}/release/discard`]: fail(409, "a driver is running") });
+    render(page(status()));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard release" }));
+    await waitFor(() => expect(screen.getAllByRole("alert").map((a) => a.textContent).join(" ")).toContain("a driver is running"));
+  });
+
   it("shows a refused merge inline", async () => {
     fakeDaemon({ ...routes(), [`POST ${base}/release/approve`]: fail(409, "start branch moved") });
     render(page(status()));

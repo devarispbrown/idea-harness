@@ -268,6 +268,10 @@ export default function ReleasePage({
   // Merge needs the findings and tasks it is about to ship loaded now, and
   // loaded at least once. Anything else is a page that could be hiding a hotspot.
   const mergeBlocked = !dataReady || !!failed["findings"] || !!failed["tasks"] || !!failed["change sets"];
+  // The server answers 409 to approve and discard while a driver is working,
+  // so they are not offered then (a refusal that does come is shown as sent).
+  const driverRunning = ap.driver_running === true;
+  const actionsOff = !!busy || mergeBlocked || driverRunning;
   const groups = groupByRequirement(tasks, changeSets, reqs);
   const spots = hotspots(findings, ap.report);
   const flagged = flaggedChangeSets(findings);
@@ -321,16 +325,21 @@ export default function ReleasePage({
 
       {mode === "approve" && (
         <div className="rel-actions">
-          <button className="cs-green rel-merge" disabled={!!busy || mergeBlocked} onClick={() => approve(false)}>
+          <button className="cs-green rel-merge" disabled={actionsOff} onClick={() => approve(false)}>
             {busy === "merge" ? "Merging…" : mergeButtonLabel(ap.start_branch)}
           </button>
-          <button className="cs-secondary" disabled={!!busy || mergeBlocked} onClick={() => approve(true)}>
+          <button className="cs-secondary" disabled={actionsOff} onClick={() => approve(true)}>
             {busy === "pr" ? "Opening…" : "Open PR"}
           </button>
-          <button className="cs-secondary" disabled={!!busy} onClick={() => setConfirmDiscard(true)}>
+          <button className="cs-secondary" disabled={!!busy || driverRunning} onClick={() => setConfirmDiscard(true)}>
             Discard
           </button>
         </div>
+      )}
+      {mode === "approve" && driverRunning && (
+        <p className="muted" role="status">
+          A driver is still running, so Merge, Open PR and Discard wait for it to stop.
+        </p>
       )}
       {mode === "approve" && confirmDiscard && (
         <DiscardConfirm busy={busy === "discard"} onConfirm={discard} onCancel={() => setConfirmDiscard(false)} />

@@ -18,7 +18,7 @@ const P = "/api/v1/projects/p1";
 
 const items: InboxItem[] = [
   {
-    id: "decision:DEC-3",
+    id: "i1:decision:DEC-3",
     kind: "decision",
     initiative_id: "i1",
     title: "Which database?",
@@ -28,7 +28,7 @@ const items: InboxItem[] = [
     actions: [{ label: "Use the recommendation", method: "POST", path: `${P}/decisions/DEC-3/resolve`, body: { resolution: "SQLite" } }],
   },
   {
-    id: "parked:TASK-2",
+    id: "i1:parked:TASK-2",
     kind: "parked_task",
     initiative_id: "i1",
     title: "TASK-2 parked",
@@ -38,7 +38,7 @@ const items: InboxItem[] = [
     actions: [{ label: "Re-run parked tasks", method: "POST", path: `${P}/initiatives/i1/autopilot/resume`, body: { task: "TASK-2" } }],
   },
   {
-    id: "manual:REQ-1#0",
+    id: "i2:manual:REQ-1#0",
     kind: "manual_criterion",
     initiative_id: "i2",
     title: "REQ-1: looks right in a browser",
@@ -48,7 +48,7 @@ const items: InboxItem[] = [
     actions: [],
   },
   {
-    id: "release:i1",
+    id: "i1:release",
     kind: "release",
     initiative_id: "i1",
     title: "Release awaiting approval",
@@ -57,7 +57,7 @@ const items: InboxItem[] = [
     created_at: "2026-11-27T11:00:00Z",
     actions: [
       { label: "Merge into the start branch", method: "POST", path: `${P}/initiatives/i1/release/approve`, body: { pr: false } },
-      { label: "Discard the release", method: "POST", path: `${P}/initiatives/i1/release/discard`, body: null },
+      { label: "Open a pull request", method: "POST", path: `${P}/initiatives/i1/release/approve`, body: { pr: true } },
     ],
   },
 ];
@@ -122,21 +122,36 @@ describe("InboxPage", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("initiative is running"));
   });
 
-  it("asks before a Discard, with focus in the dialog, and sends nothing until confirmed", async () => {
-    const { requests } = fakeDaemon({ [`GET ${inboxPath}`]: { items }, [`POST ${P}/initiatives/i1/release/discard`]: {} });
+  it("the release item offers Merge and Open PR but no Discard, and shows a change_set item with its review actions", async () => {
+    const cs: InboxItem = {
+      id: "i1:review:CHG-2", kind: "change_set", initiative_id: "i1", title: "CHG-2 awaits review", detail: "", reason: "",
+      created_at: "2026-11-27T07:00:00Z",
+      actions: [
+        { label: "Approve", method: "POST", path: `${P}/change-sets/c2/review`, body: { verdict: "approve" } },
+        { label: "Reject", method: "POST", path: `${P}/change-sets/c2/review`, body: { verdict: "reject" } },
+      ],
+    };
+    fakeDaemon({ [`GET ${inboxPath}`]: { items: [...items, cs] } });
+    render(<Host />);
+    await screen.findByText("CHG-2 awaits review");
+    const release = screen.getAllByRole("listitem").find((r) => r.getAttribute("data-kind") === "release")!;
+    expect(within(release).getByRole("button", { name: "Merge into the start branch" })).toBeTruthy();
+    expect(within(release).getByRole("button", { name: "Open a pull request" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Discard/ })).toBeNull();
+    const row = screen.getAllByRole("listitem").find((r) => r.getAttribute("data-kind") === "change_set")!;
+    expect(within(row).getByRole("button", { name: "Approve" })).toBeTruthy();
+  });
+
+  it("refuses a discard action even if a server sent one", async () => {
+    const d: InboxItem = {
+      id: "i1:release", kind: "release", initiative_id: "i1", title: "Release", detail: "", reason: "", created_at: "2026-11-27T07:00:00Z",
+      actions: [{ label: "Discard the release", method: "POST", path: `${P}/initiatives/i1/release/discard`, body: null }],
+    };
+    const { requests } = fakeDaemon({ [`GET ${inboxPath}`]: { items: [d] } });
     render(<Host />);
     fireEvent.click(await screen.findByRole("button", { name: "Discard the release" }));
-    const dialog = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/Refused/));
     expect(requests.some((r) => r.method === "POST")).toBe(false);
-    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
-    // Cancel sends nothing.
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(requests.some((r) => r.method === "POST")).toBe(false);
-    // Confirm sends it.
-    fireEvent.click(screen.getByRole("button", { name: "Discard the release" }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard release" }));
-    await waitFor(() => expect(requests.some((r) => r.path === `${P}/initiatives/i1/release/discard`)).toBe(true));
   });
 
   it("does not send an action that is not POST, not for this project, or not on the allowlist", async () => {
@@ -209,7 +224,7 @@ describe("InboxPage", () => {
         <InboxPage
           projectId="p1"
           inbox={{ items: list, error: "", missing: false }}
-          onReload={async () => setList((l) => l.filter((i) => i.id !== "parked:TASK-2"))}
+          onReload={async () => setList((l) => l.filter((i) => i.id !== "i1:parked:TASK-2"))}
         />
       );
     }

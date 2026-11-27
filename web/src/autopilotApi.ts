@@ -130,8 +130,9 @@ export interface AutopilotStatus {
   // The PROJECT's autopilot setting. It does not say that this initiative is
   // run by autopilot: see `driven`, and isDriven() in autopilot.ts.
   enabled: boolean;
-  // True when autopilot is driving THIS initiative. S4 adds it; a daemon that
-  // does not send it yet is read through isDriven()'s fallback.
+  // True when autopilot is driving THIS initiative (it has an idea/* release
+  // branch or any autopilot.* journal event). Every daemon with S4 sends it;
+  // isDriven() keeps a fallback only for an older one.
   driven?: boolean;
   state: AutopilotState;
   why: string;
@@ -149,7 +150,9 @@ export type InboxKind =
   | "finding"
   | "parked_task"
   | "manual_criterion"
-  | "release";
+  | "release"
+  // A change set awaiting a person's review (built by hand, or a gate left on).
+  | "change_set";
 
 export interface InboxAction {
   label: string;
@@ -218,11 +221,13 @@ const ID = "[^/]+";
 const ALLOWED_SUFFIXES: RegExp[] = [
   new RegExp(`^/decisions/${ID}/resolve$`),
   new RegExp(`^/questions/${ID}/answer$`),
+  new RegExp(`^/change-sets/${ID}/review$`),
   new RegExp(`^/findings/${ID}/disposition$`),
   new RegExp(`^/initiatives/${ID}/autopilot/resume$`),
   new RegExp(`^/initiatives/${ID}/verify$`),
   new RegExp(`^/initiatives/${ID}/release/approve$`),
-  new RegExp(`^/initiatives/${ID}/release/discard$`),
+  // release/discard is deliberately absent: the inbox never offers it, and
+  // discarding is a confirmed action on the Release page only.
 ];
 
 // inboxActionError is "" when the action may be sent, else why not.
@@ -233,12 +238,12 @@ export function inboxActionError(action: InboxAction, projectId: string): string
   const rest = action.path.slice(prefix.length);
   if (rest.includes("..") || rest.includes("?") || rest.includes("#")) return "Refused: the action's path is not valid.";
   if (!ALLOWED_SUFFIXES.some((re) => re.test(rest))) return "Refused: the action is not one the inbox is known to send.";
+  // `start_driver_only` restarts the driver and unparks nothing. A resume the
+  // inbox offers is the explicit unpark form (it names a task), never that.
+  if (rest.endsWith("/autopilot/resume") && action.body?.start_driver_only) {
+    return "Refused: an inbox resume must unpark the task, not only restart the driver.";
+  }
   return "";
-}
-
-// isDiscard is an action that removes the release branch, which is confirmed.
-export function isDiscard(action: InboxAction): boolean {
-  return /\/discard$/.test(action.path);
 }
 
 export const ANSWER_PLACEHOLDER = "<answer>";
