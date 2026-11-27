@@ -3087,18 +3087,7 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	} else if reason != "" {
 		return "", "not committed because " + reason, nil
 	}
-	title := ""
-	if cs.TaskID != "" {
-		if tasks, err := e.db.ListTasks(ctx, cs.InitiativeID); err == nil {
-			for _, t := range tasks {
-				if t.ID == cs.TaskID {
-					title = t.Title
-					break
-				}
-			}
-		}
-	}
-	message := fmt.Sprintf("%s: %s", cs.HumanID, sanitizeCommitTitle(title))
+	message := e.commitMessage(ctx, cs)
 	sha, err = git.Commit(ctx, e.workspaceRoot, paths, message)
 	return sha, branchWarning, err
 }

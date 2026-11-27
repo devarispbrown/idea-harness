@@ -102,6 +102,39 @@ func Commit(ctx context.Context, workTree string, paths []string, message string
 	return strings.TrimSpace(out), nil
 }
 
+// CommitMessage builds the one-line subject of an applied change set's commit:
+//
+//	<TASK-n>: <title> [REQ-a, REQ-b] (CHG-n)
+//
+// taskCode, reqCodes and changeSetCode are the human codes, not row ids. The
+// pieces a change set may legitimately lack are dropped rather than rendered
+// empty: no task code leaves "CHG-n: <title>", no title leaves the codes, and
+// no requirements leaves out the brackets. title is used as given; the caller
+// strips newlines and leading dashes (workflow.sanitizeCommitTitle).
+func CommitMessage(taskCode, title string, reqCodes []string, changeSetCode string) string {
+	var b strings.Builder
+	if taskCode != "" {
+		b.WriteString(taskCode)
+	} else {
+		b.WriteString(changeSetCode)
+	}
+	if title != "" {
+		b.WriteString(": ")
+		b.WriteString(title)
+	}
+	if len(reqCodes) > 0 {
+		b.WriteString(" [")
+		b.WriteString(strings.Join(reqCodes, ", "))
+		b.WriteString("]")
+	}
+	if taskCode != "" && changeSetCode != "" {
+		b.WriteString(" (")
+		b.WriteString(changeSetCode)
+		b.WriteString(")")
+	}
+	return b.String()
+}
+
 // isRepo reports whether workTree looks like a git repository: a .git entry
 // (directory for a normal clone, file for a worktree/submodule) is present.
 func isRepo(workTree string) bool {
