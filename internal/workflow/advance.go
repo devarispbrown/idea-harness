@@ -939,6 +939,7 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 
 	deps := map[string][]string{}
 	implemented := map[string]bool{}
+	implementers := map[string][]domain.Task{}
 	for _, t := range tasks {
 		edges, _ := e.db.ListGraphEdgesFrom(ctx, initiativeID, "task", t.ID)
 		hasImplements := false
@@ -949,6 +950,7 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 			case domain.EdgeImplements:
 				hasImplements = true
 				implemented[ed.ToID] = true
+				implementers[ed.ToID] = append(implementers[ed.ToID], t)
 			case domain.EdgeVerifies:
 				hasImplements = true
 			}
@@ -1027,6 +1029,7 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 			})
 		}
 	}
+	out = append(out, verifyTestFindings(e.rootFor(initiativeID), allReqs, implementers)...)
 	return out
 }
 
