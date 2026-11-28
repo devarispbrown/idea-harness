@@ -80,6 +80,10 @@ type cliAPReport struct {
 		ChangeSet string `json:"change_set"`
 		SHA       string `json:"sha"`
 	} `json:"commits"`
+	Satisfied []struct {
+		Task string `json:"task"`
+		Why  string `json:"why"`
+	} `json:"satisfied"`
 	Decided []struct {
 		Kind   string `json:"kind"`
 		Item   string `json:"item"`
@@ -404,6 +408,13 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	}
 	for _, p := range r.Parked {
 		fmt.Fprintf(w, "  %s %s: %s\n", warn(p.Task), p.Reason, p.Why)
+	}
+
+	if len(r.Satisfied) > 0 {
+		fmt.Fprintln(w, bold("\nSatisfied, nothing to change"))
+		for _, s := range r.Satisfied {
+			fmt.Fprintf(w, "  %s %s\n", s.Task, muted(s.Why))
+		}
 	}
 
 	if len(r.Decided) > 0 {
