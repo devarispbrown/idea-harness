@@ -2650,14 +2650,61 @@ func (e *Engine) checkRunOptions(workRoot, runCmd string) executor.RunOptions {
 // see the comment above its use in checkCommand.
 const testsOutputCap = 2 << 20 // 2 MiB
 
-// isGoTestCommand reports whether cmd is a literal `go test ...` invocation
-// (its first two whitespace-separated fields), the case checkCommand
-// appends `-json` for (review C1/C2 fix). A wrapper script or a different
-// test runner that merely contains the substring "go test" elsewhere is
-// deliberately not matched.
+// isGoTestCommand reports whether cmd is a single simple `go test ...`
+// invocation (its first two whitespace-separated fields), the case
+// checkCommand appends `-json` for (review C1/C2 fix). A wrapper script, a
+// different test runner, or a compound command (`go test ./... && grep ...`)
+// is deliberately not matched: appending " -json" to the end of a compound
+// string hands the flag to the last command, not to go test.
 func isGoTestCommand(cmd string) bool {
 	fields := strings.Fields(cmd)
-	return len(fields) >= 2 && fields[0] == "go" && fields[1] == "test"
+	return len(fields) >= 2 && fields[0] == "go" && fields[1] == "test" && isSimpleShellCommand(cmd)
+}
+
+// isSimpleShellCommand reports whether cmd is one simple command: no shell
+// control operator or metacharacter (&& || ; | & $( backtick > < parentheses,
+// newline) outside quotes. Text inside single quotes is literal; inside
+// double quotes only command substitution is live, and it counts as unsafe.
+// An unterminated quote is not simple.
+func isSimpleShellCommand(cmd string) bool {
+	var quote byte
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch quote {
+		case '\'':
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		case '"':
+			switch c {
+			case '\\':
+				i++
+			case '"':
+				quote = 0
+			case '`':
+				return false
+			case '$':
+				if i+1 < len(cmd) && cmd[i+1] == '(' {
+					return false
+				}
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			i++
+		case '\'', '"':
+			quote = c
+		case '&', '|', ';', '<', '>', '`', '\n', '\r', '(', ')':
+			return false
+		case '$':
+			if i+1 < len(cmd) && cmd[i+1] == '(' {
+				return false
+			}
+		}
+	}
+	return quote == 0
 }
 
 // truncateOutput caps command output for findings at the general 2000-byte
