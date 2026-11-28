@@ -51,7 +51,7 @@ func TestVerifyJSONInsertion(t *testing.T) {
 		{"simple, nothing ran", "go test ./... -run X", "go test ./... -run X -json", jsonNothingRan, true, ""},
 		{"quoted pipe is simple", "go test -run 'A|B' ./...", "go test -run 'A|B' ./... -json", jsonNothingRan, true, ""},
 		{"quoted && is simple", `go test -run "A&&B" ./...`, `go test -run "A&&B" ./... -json`, jsonNothingRan, true, ""},
-		{"a pipe's leading segment", "go test ./... | tee out.txt", "go test ./... -json | tee out.txt", jsonPassA, false, ""},
+		{"a pipe cannot confirm a test ran", "go test ./... | tee out.txt", "go test ./... -json | tee out.txt", jsonPassA, true, ""},
 		{"2>&1 stays simple", "go test ./... 2>&1", "go test ./... 2>&1 -json", jsonPassA, false, ""},
 		{"-args takes -json before it", "go test ./... -args -v", "go test ./... -json -args -v", jsonPassA, false, ""},
 	} {

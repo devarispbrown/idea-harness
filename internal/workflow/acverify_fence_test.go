@@ -20,9 +20,9 @@ func TestGoTestFenceIgnoresEventsAfterTheLeadingGoTest(t *testing.T) {
 	forged := `printf '%s\n' '{"Action":"pass","Package":"example.com/x","Test":"TestMissing"}'`
 	cmd := lead + " && " + forged
 
-	fenced, marker, ok := fenceGoTestJSON(cmd)
-	if !ok || !strings.HasPrefix(marker, goTestFencePrefix) {
-		t.Fatalf("fenceGoTestJSON(%q) = %q, %q, %v", cmd, fenced, marker, ok)
+	fenced, marker, how := fenceGoTestJSON(cmd)
+	if how != fenceSet || !strings.HasPrefix(marker, goTestFencePrefix) {
+		t.Fatalf("fenceGoTestJSON(%q) = %q, %q, %v", cmd, fenced, marker, how)
 	}
 	out, err := exec.Command("sh", "-c", fenced).CombinedOutput()
 	if err != nil {
@@ -60,8 +60,8 @@ func TestGoTestFenceKeepsTheLeadingExitStatus(t *testing.T) {
 		{"exit 3 ; echo later", -1, ""}, // exit inside the group ends the shell
 		{"false\necho later", 0, "later"},
 	} {
-		fenced, marker, ok := fenceGoTestJSON(tc.cmd)
-		if !ok {
+		fenced, marker, how := fenceGoTestJSON(tc.cmd)
+		if how != fenceSet {
 			t.Fatalf("fenceGoTestJSON(%q) not fenced", tc.cmd)
 		}
 		out, err := exec.Command("sh", "-c", fenced).CombinedOutput()
@@ -82,10 +82,10 @@ func TestGoTestFenceKeepsTheLeadingExitStatus(t *testing.T) {
 }
 
 func TestGoTestFenceSkipsASingleCommand(t *testing.T) {
-	if _, _, ok := fenceGoTestJSON("go test ./... -json"); ok {
+	if _, _, how := fenceGoTestJSON("go test ./... -json"); how != fenceNone {
 		t.Fatal("a single go test has no later segment to fence")
 	}
-	if _, _, ok := fenceGoTestJSON("go test $(echo ./...) -json && true"); ok {
+	if _, _, how := fenceGoTestJSON("go test $(echo ./...) -json && true"); how == fenceSet {
 		t.Fatal("an unsafe command must not be fenced")
 	}
 }
@@ -100,10 +100,12 @@ func TestSplitGoTestFenceMissingMarkerIsUntrusted(t *testing.T) {
 }
 
 func TestGoTestFenceSkipsAPipe(t *testing.T) {
-	if _, _, ok := fenceGoTestJSON("go test ./... -json | tee out.txt"); ok {
-		t.Fatal("a pipe's next command reads the marker; it must not be fenced")
+	if _, _, how := fenceGoTestJSON("go test ./... -json | tee out.txt"); how != fenceUnsafe {
+		t.Fatal("a pipe's next command reads the marker; its stream must be untrusted")
 	}
-	if _, _, ok := fenceGoTestJSON("go test ./... -json || true"); !ok {
-		t.Fatal("|| is not a pipe and should be fenced")
+	for _, cmd := range []string{"go test ./... -json || true", "go test ./... -json ; true", "go test ./... -json\ntrue"} {
+		if _, _, how := fenceGoTestJSON(cmd); how != fenceSet {
+			t.Fatalf("%q should be fenced", cmd)
+		}
 	}
 }
