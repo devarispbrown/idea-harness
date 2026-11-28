@@ -86,11 +86,23 @@ type Engine struct {
 	live          map[string]*liveAttempt
 	workRoot      string
 	workspaceRoot string
-	dotEnv        map[string]string // the project's .env, for provider keys
+	// release maps each autopilot initiative to its release worktree; see
+	// rootFor in release.go. The zero value is ready to use.
+	release releaseState
+	dotEnv  map[string]string // the project's .env, for provider keys
 	// testExtraFiles is a hook for internal/workflow's own tests only (review
 	// C's blast-radius guard fixtures): see executor.Request.ExtraFiles' doc
 	// comment. Always empty outside a test; no production code path sets it.
 	testExtraFiles []string
+	// testWrapExecutor, also for this package's tests only, wraps the selected
+	// executor (to read the request, and so the brief, it was started with).
+	// The wrapper keeps the wrapped executor's Name, so the trust gate still
+	// judges the real kind. Nil outside tests.
+	testWrapExecutor func(executor.Executor) executor.Executor
+	// testSkipAutopilotGate, also tests only, leaves a clean change set at
+	// review_required under autopilot instead of approving and applying it, so
+	// a test can drive the approve and apply steps itself.
+	testSkipAutopilotGate bool
 
 	// mu serializes the state-mutating operations (execute/apply/revert) so two
 	// concurrent invocations cannot race on the same task or workspace.
@@ -138,6 +150,10 @@ type Engine struct {
 	// real no-network container sandbox and the SSRF-guarded fetcher; tests
 	// substitute both.
 	metricSandbox func(image string) sandboxRunner
+	// checkSandbox runs the build/tests checks in place of the container
+	// sandbox. Nil outside tests: checkCommand then uses
+	// executor.NewContainerSandbox.
+	checkSandbox  func(image string) sandboxRunner
 	metricFetcher jsonFetcher
 }
 
@@ -585,7 +601,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 			// change-set review, that is handled as an explicit, recorded
 			// "review unavailable" state rather than a hard failure (see
 			// ErrReviewUnavailable in execute.go), which is what keeps this
-			// from wedging `idea execute` behind a guard with no way
+			// from wedging `idea run` behind a guard with no way
 			// forward.
 			if attempt < maxAttempts && errors.Is(err, model.ErrTruncated) {
 				e.log.Warn("model output truncated, retrying with a smaller ask", "stage", stageKey, "role", roleName, "model", modelSpec, "attempt", attempt, "err", err)
@@ -807,7 +823,7 @@ func displayModel(spec string) string {
 func (e *Engine) runFraming(ctx context.Context, initiativeID, idea string) error {
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Produce a concise IdeaBrief. When a fact is genuinely unknown and would change the framing, put it in open_questions prefixed [NEEDS CLARIFICATION] rather than inventing a value."},
-		{Selector: "project_scale", Content: proportionateContext(projectScaleOf(ctx, e.workspaceRoot), detectStack(e.workspaceRoot), projectConventions(e.workspaceRoot))},
+		{Selector: "project_scale", Content: proportionateContext(projectScaleOf(ctx, e.rootFor(initiativeID)), detectStack(e.rootFor(initiativeID)), projectConventions(e.rootFor(initiativeID)))},
 		{Selector: "task", Content: idea},
 	}
 	if docs := e.contextDocs(ctx, initiativeID); docs != "" {
@@ -1134,7 +1150,7 @@ func (e *Engine) runProductDefinitionRevising(ctx context.Context, initiativeID 
 	ini, _ := e.db.GetInitiative(ctx, initiativeID)
 	liveObjs, liveMetrics := e.liveOutcomes(ctx, initiativeID)
 
-	scale := projectScaleOf(ctx, e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
 	// Calibrated from the idea's own size and the project's scale (ICP
 	// re-run #1) -- NEVER from a requirement count this very step produces,
 	// which is exactly the circularity that made `auto` unable to select
@@ -1146,7 +1162,7 @@ func (e *Engine) runProductDefinitionRevising(ctx context.Context, initiativeID 
 
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Author a PRD with verifiable requirements and measurable acceptance criteria (metric + target + condition); state each requirement as a testable WHEN/IF … SHALL statement. Raise a decision only for a genuinely open, undecided choice; do not re-list decisions already marked DECIDED, and do not restate an open question as a decision. Do not re-raise a question that already exists (open or answered); only add genuinely new questions. Any review finding dispositioned 'mitigate' must be addressed directly: incorporate the mitigation into the requirements. When a requirement is shaped by one of the decisions you raise, set the requirement's 'decision' field to that decision's exact question text. When revising, if a requirement continues one already listed under Requirements below, set its 'code' field to that requirement's exact existing code (e.g. \"REQ-4\") so it is updated rather than duplicated; leave 'code' empty for a genuinely new requirement. State the product objectives this work exists to move -- outcomes for users or the business, not features -- each with at least one measurable metric (direction, target, a baseline only when known, an optional guardrail and cadence), and list in every requirement's 'objectives' field the objective(s) it serves; every requirement must serve at least one. When revising, keep each continuing objective's and metric's existing code (OBJ-n, MET-n) as its key. When a requirement or a decision rests on a fact, assumption or hypothesis listed under assertions -- one that, if false, would make it wrong -- list its ASM code(s) in that item's based_on; cite only codes listed there. When a requirement or decision depends on an input you do not have, do not guess: raise it in open_questions prefixed [NEEDS CLARIFICATION]."},
-		{Selector: "project_scale", Content: proportionateContext(scale, detectStack(e.workspaceRoot), projectConventions(e.workspaceRoot)) + requirementCountGuidance(rigor)},
+		{Selector: "project_scale", Content: proportionateContext(scale, detectStack(e.rootFor(initiativeID)), projectConventions(e.rootFor(initiativeID))) + requirementCountGuidance(rigor)},
 		{Selector: "task", Content: ini.Description},
 		{Selector: "requirements", Content: renderRequirements(reqs)},
 		{Selector: "objectives", Content: renderObjectives(liveObjs, liveMetrics, reqs)},
@@ -1221,9 +1237,18 @@ func (e *Engine) runProductDefinitionRevising(ctx context.Context, initiativeID 
 	for _, r := range objSlice(obj["requirements"]) {
 		var acs []domain.AcceptanceCriterion
 		for _, ac := range objSlice(r["acceptance_criteria"]) {
-			acs = append(acs, domain.AcceptanceCriterion{
+			crit := domain.AcceptanceCriterion{
 				Metric: e.redact(str(ac["metric"])), Target: e.redact(str(ac["target"])), Condition: e.redact(str(ac["condition"])),
-			})
+				Verify:       strings.TrimSpace(e.redact(str(ac["verify"]))),
+				ManualReason: strings.TrimSpace(e.redact(str(ac["manual_reason"]))),
+			}
+			// An unknown verify_kind is dropped, not stored: the schema's enum
+			// is advisory to a provider that ignores it, and a made-up kind
+			// would read as neither command nor manual.
+			if k := domain.VerifyKind(strings.ToLower(strings.TrimSpace(str(ac["verify_kind"])))); k.Valid() {
+				crit.VerifyKind = k
+			}
+			acs = append(acs, crit)
 		}
 		req := &domain.Requirement{
 			InitiativeID:       initiativeID,
@@ -1421,7 +1446,7 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 		active := activeRequirements(reqs)
 
 		if rigor == "" {
-			scale := projectScaleOf(ctx, e.workspaceRoot)
+			scale := projectScaleOf(ctx, e.rootFor(initiativeID))
 			rigor = calibrateRigor(RigorLevel(snap.cfg.Review.Rigor), scale, changeSize{IdeaWords: ideaWordCount(ini.Description)})
 			if rigor == RigorQuick {
 				maxCycles = 1
@@ -1484,6 +1509,9 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 
 		all := append(detFindings, advFindings...)
 		all = capFindings(all, findingCap(rigor), rigor)
+		// Advisory only, so after the cap: they never gate approval and must
+		// not take a slot from a finding that does.
+		all = append(all, review.VerifyChecks(initiativeID, active)...)
 
 		for i := range all {
 			all[i].InitiativeID = initiativeID
@@ -1557,11 +1585,22 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 					return domain.InitiativeFailed, err
 				}
 			}
-			if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativeApproved, RoleAdversarialReviewer); err != nil {
+			// autopilot.prd_gate brings back the stop at the PRD: a PRD that passed
+			// its review waits for `idea approve` like one that did not.
+			if ap := e.snapshotConfig().cfg.Autopilot; ap.Enabled && ap.PRDGate {
+				if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPRDReview, RoleOrchestrator); err != nil {
+					return domain.InitiativeFailed, err
+				}
+				return domain.InitiativeNeedsHumanJudgment, nil
+			}
+			// With autopilot on, the approval of a PRD that passed its review is
+			// autopilot's (so a run has no transition by a human to count).
+			approver := e.reviewApprovalActor()
+			if err := e.db.SetInitiativeStatus(ctx, initiativeID, domain.InitiativeApproved, approver); err != nil {
 				return domain.InitiativeFailed, err
 			}
 			// The reviewed PRD's requirements are now approved (§17, review B4).
-			if err := e.db.ApproveRequirements(ctx, initiativeID, RoleAdversarialReviewer); err != nil {
+			if err := e.db.ApproveRequirements(ctx, initiativeID, approver); err != nil {
 				return domain.InitiativeFailed, err
 			}
 			return domain.InitiativeApproved, nil
@@ -1850,11 +1889,11 @@ func (e *Engine) Revise(ctx context.Context, initiativeID string) (domain.Initia
 // `approved` is a legal source so a repeated approve is a no-op rather than an
 // error. Every other status is refused: `running` because work is in flight,
 // `plan_approved` and `complete` because approving there walks the state machine
-// backwards, and `failed` because the recovery for that is `idea retry`.
+// backwards, and `failed` because the recovery for that is `idea run --retry`.
 func (e *Engine) Approve(ctx context.Context, initiativeID string) error {
 	// The reason, not just the status. All four JudgmentReasons share
 	// needs_human_judgment, so a status-only gate let `idea approve` -- whose
-	// help says "accept the reviewed PRD" and which `idea next` only ever offers
+	// help says "accept the reviewed PRD" and which `idea run` only ever offers
 	// for a stalled PRD review -- act on an initiative parked for the plan or
 	// for verification. With the disposition below that is not a no-op: it signs
 	// off findings the human was never shown, including the `plan_dependency`
@@ -1887,7 +1926,7 @@ func (e *Engine) Approve(ctx context.Context, initiativeID string) error {
 	// refuses `complete` while any undisposed critical/high exists. So the one
 	// command offered as the way out of a non-converged PRD review handed back
 	// an initiative that could reach a change set and never finish -- the
-	// README's last step, `idea next` printing "✓ initiative complete", was
+	// README's last step, `idea run` printing "✓ initiative complete", was
 	// still unreachable. Nothing in the CLI can disposition a finding, so there
 	// was no way to undo it from the CLI either; the disposition endpoint exists
 	// but has no client outside the web UI.
@@ -1942,8 +1981,8 @@ func (e *Engine) DiscussDecision(ctx context.Context, decisionID, message string
 // (the citation policy and, from cycle 2, the prior cycle's findings); nil in
 // legacy mode, which sends exactly the prompt it always has.
 func (e *Engine) runAdversarialReview(ctx context.Context, initiativeID string, reqs []domain.Requirement, rigor RigorLevel, extra []ccontext.Input) (string, []domain.Finding, error) {
-	scale := projectScaleOf(ctx, e.workspaceRoot)
-	conventions := projectConventions(e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
+	conventions := projectConventions(e.rootFor(initiativeID))
 	inputs := []ccontext.Input{
 		{Selector: "immutable_policy", Content: "Independently challenge the PRD. Emit structured findings. Never set accepted_risk. " + reviewerSeverityGuidance(rigor, scale)},
 		{Selector: "project_scale", Content: scaleAndConventions(scale, changeSize{Requirements: len(reqs)}, rigor, conventions)},

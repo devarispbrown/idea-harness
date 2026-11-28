@@ -191,7 +191,7 @@ func TestNextOnAFailedInitiativeFails(t *testing.T) {
 	if !strings.Contains(err.Error(), reason) {
 		t.Errorf("error %q does not name the failure reason", err)
 	}
-	if !strings.Contains(err.Error(), "idea retry") {
+	if !strings.Contains(err.Error(), "idea run") {
 		t.Errorf("error %q does not name the recovery command", err)
 	}
 }
@@ -231,7 +231,7 @@ func TestFailedWithNoReasonStillNamesTheRecovery(t *testing.T) {
 	if !strings.Contains(err.Error(), "no reason was recorded") {
 		t.Errorf("error %q does not say the reason is missing", err)
 	}
-	if !strings.Contains(err.Error(), "idea retry") {
+	if !strings.Contains(err.Error(), "idea run") {
 		t.Errorf("error %q does not name the recovery command", err)
 	}
 }
@@ -289,22 +289,22 @@ func TestResolveNamesTheCommandThatMovesIt(t *testing.T) {
 		// notWants carries the -plan pair deliberately: "idea approve" is a
 		// substring of "idea approve-plan", so without these the prd arm passes
 		// while printing the plan commands, which are wrong for this state.
-		{"resolve prd", []string{"idea approve", "idea revise", "idea reviews"},
-			[]string{"idea decisions", "idea approve-plan", "idea revise-plan"}},
+		{"resolve prd", []string{"idea approve PRD", "idea reject PRD", "idea inbox --kind reviews"},
+			[]string{"idea inbox --kind decisions", "idea approve PLAN", "idea reject PLAN"}},
 		// Only regenerate. approve-plan is accepted from this state by the API
 		// and would lock in a dependency graph known to be incomplete.
-		{"resolve plan-dependencies", []string{"idea revise-plan"}, []string{"idea approve-plan", "idea decisions"}},
+		{"resolve plan-dependencies", []string{"idea reject PLAN"}, []string{"idea approve PLAN", "idea inbox --kind decisions"}},
 		// revise-plan is the only route out of THIS state that dispositions the
 		// blocking findings -- `idea approve` dispositions but refuses any
 		// judgment reason but prd_review.
 		// `idea execute` works from this state and must not be offered: it
 		// leaves them open and disables the two commands that would clear them,
 		// wedging the completion gate for good.
-		{"resolve plan", []string{"idea revise-plan"}, []string{"idea decisions", "accept the plan as it stands", "idea execute"}},
-		{"resolve verification", []string{"idea verify"}, []string{"idea approve-plan", "idea decisions"}},
+		{"resolve plan", []string{"idea reject PLAN"}, []string{"idea inbox --kind decisions", "accept the plan as it stands", "idea execute"}},
+		{"resolve verification", []string{"idea verify"}, []string{"idea approve PLAN", "idea inbox --kind decisions"}},
 		// A daemon older than the recorded reason. Point at where to look, do
 		// not guess a command.
-		{"resolve", []string{"idea status"}, []string{"idea decisions"}},
+		{"resolve", []string{"idea status"}, []string{"idea inbox --kind decisions"}},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			f := newFakeDaemon(t)

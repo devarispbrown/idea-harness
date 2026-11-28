@@ -261,7 +261,35 @@ const FINDING_CATEGORY_LABEL: Record<string, string> = {
   // C3: the finding a resumed run adds, listing what it carried in from the
   // run that was stopped before it produced a change set.
   carried_over: "carried over",
+  // A skipped, focused or removed test, an edited check command, or (as an
+  // advisory) a type/lint suppression -- docs/security-model.md.
+  suppression: "hidden failure",
 };
+
+// SuppressionFindingLike is the slice of a finding flaggedSuppressionLines reads.
+export interface SuppressionFindingLike {
+  category: string;
+  evidence?: string;
+  disposition?: string;
+  advisory?: boolean;
+}
+
+// flaggedSuppressionLines is what the change-set card lists right above
+// Approve: each flagged line (`path:line: class (marker): line`) of the open,
+// blocking `suppression` finding. Approving with its findings accepted signs
+// these off, so they are shown where that click happens, not only further up
+// the card. Advisory suppression findings (type/lint suppressions) and one a
+// human already dispositioned contribute nothing.
+export function flaggedSuppressionLines(findings: SuppressionFindingLike[]): string[] {
+  const out: string[] = [];
+  for (const f of findings) {
+    if (f.category !== "suppression" || f.advisory || f.disposition || !f.evidence) continue;
+    for (const line of f.evidence.split("\n")) {
+      if (line.trim()) out.push(line);
+    }
+  }
+  return out;
+}
 
 // findingCategoryLabel (H6) is the display label for a change-set finding's
 // category. BuildPage used to hard-code a workspace_copy/agent_output-only
@@ -368,6 +396,15 @@ export function buildHeaderMeta(executorKind: string): string {
   return executorKind === "internal"
     ? `${executorKind} executor · placeholder code`
     : `${executorKind} executor`;
+}
+
+// setupOpensForBudget says Build's collapsed "Setup & details" row must open
+// itself: the initiative is stopped at its spending cap, and the budget card
+// with the "Raise cap" control lives inside that row. Every phase's "Raise
+// the cap" link lands here; with the row shut the control it promised was
+// hidden, so a person (or a test) could not raise the cap at all.
+export function setupOpensForBudget(ini: { status?: string; judgment_reason?: string } | null | undefined): boolean {
+  return ini?.status === "needs_human_judgment" && ini?.judgment_reason === "budget_exceeded";
 }
 
 // sortFindingsForCard puts what explains the card's state first: why it
@@ -578,4 +615,53 @@ export function reviewRequestBody(
   const trimmed = note.trim();
   if (trimmed && (verdict === "changes_requested" || verdict === "rejected")) body.note = trimmed;
   return body;
+}
+
+// ---- autopilot progress (M10 S5, AC-15) ------------------------------------
+//
+// With autopilot on, Build is a read-only progress view: tasks by wave, each
+// with its status, its round counter and its last failure, then the commit
+// list. The buttons come back only for a parked task (autopilot.ts).
+
+export interface WaveTask {
+  code: string;
+  wave: number;
+}
+
+export interface WaveGroup<T extends WaveTask> {
+  wave: number;
+  tasks: T[];
+}
+
+// tasksByWave groups tasks by wave, earliest wave first. Within a wave the
+// server's order is kept (stable). The server numbers waves from 0, so the key
+// is the number as sent (a missing one is 0) and the page labels waves by
+// position, "Wave 1" for the earliest, never by the raw number.
+export function tasksByWave<T extends WaveTask>(tasks: T[]): WaveGroup<T>[] {
+  const groups = new Map<number, T[]>();
+  for (const t of tasks) {
+    const w = Number.isFinite(t.wave) ? t.wave : 0;
+    const list = groups.get(w);
+    if (list) list.push(t);
+    else groups.set(w, [t]);
+  }
+  return [...groups.entries()].sort((a, b) => a[0] - b[0]).map(([wave, list]) => ({ wave, tasks: list }));
+}
+
+// autopilotTaskLabel is the status word for a task row. The known statuses
+// read as themselves; an unknown future one does too, rather than vanishing.
+export function autopilotTaskLabel(status: string): string {
+  return status || "unknown";
+}
+
+// shortSha is the first 7 characters of a commit sha, or "" when none.
+export function shortSha(sha: string | undefined): string {
+  return sha ? sha.slice(0, 7) : "";
+}
+
+// waveProgress is "2 of 5 tasks applied" for the progress header.
+export function waveProgress(tasks: { status: string }[]): string {
+  const live = tasks.filter((t) => t.status !== "cancelled");
+  const done = live.filter((t) => t.status === "applied").length;
+  return `${done} of ${live.length} task${live.length === 1 ? "" : "s"} applied`;
 }

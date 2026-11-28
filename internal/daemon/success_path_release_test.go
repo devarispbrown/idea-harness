@@ -97,7 +97,7 @@ func TestExecuteSuccessReleasesTheInitiative(t *testing.T) {
 
 	if got := statusOf(t, rt, projectID, iniID).Status; got == domain.InitiativeRunning {
 		t.Fatal("the initiative is still running after a SUCCESSFUL execute; " +
-			"`idea next` answers \"workflow running\" forever and every later command " +
+			"`idea run` answers \"workflow running\" forever and every later command " +
 			"answers \"already running\"")
 	}
 }
@@ -122,7 +122,7 @@ func TestApplySuccessReleasesTheInitiative(t *testing.T) {
 // success-path release() then wrote the status captured *before* the claim
 // straight back over it. Reverting from `complete` left the files rolled back,
 // the change set `reverted` and the requirement unverified, while the
-// initiative still read `complete` and `idea next` reported it done.
+// initiative still read `complete` and `idea run` reported it done.
 func TestRevertFromCompleteLandsOnPlanApproved(t *testing.T) {
 	rt, ts, token := newTestServer(t)
 	projectID, iniID, csID := appliedChangeSet(t, rt, ts, token)

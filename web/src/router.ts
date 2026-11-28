@@ -1,6 +1,8 @@
 // Minimal hash-based router (no dependency). Paths mirror the README route
 // table, prefixed with "#": "#/", "#/i/:id/explore", "#/settings", etc.
 
+import type { ExperimentalEnabled, ExperimentalFlag } from "./experimental";
+
 export type PhaseName = "explore" | "define" | "design" | "plan" | "build" | "verify";
 
 export type Route =
@@ -22,6 +24,12 @@ export type Route =
   // D-b: the cross-initiative "Needs you" queue (wave 3). Project-scoped,
   // not initiative-scoped -- there is no initiative id in this route.
   | { name: "queue" }
+  // M10 S5: the Inbox absorbs the queue. `#/inbox` is every open human item in
+  // the project; `#/i/:id/inbox` is the same list for one initiative. The old
+  // `#/queue` still parses (as "queue") and the shell redirects it here.
+  | { name: "inbox"; id?: string }
+  // M10 S5: the release review for one initiative (`#/i/:id/release`).
+  | { name: "release"; id: string }
   // Anything that doesn't match a known shape. Falling back to "home" here
   // used to send a mistyped or stale link silently to the initiative list --
   // indistinguishable from the user having clicked home on purpose (K).
@@ -32,6 +40,29 @@ export type Route =
   | { name: "gaps"; id: string }
   | { name: "outcomes"; id: string }
   | { name: "quality"; id: string };
+
+// routeFlag is the experimental flag a page belongs to, or null for a page that
+// is always listed. The page still opens from a link someone already has; the
+// flag only decides whether the sidebar, the palette and Settings offer it.
+export function routeFlag(route: Route): ExperimentalFlag | null {
+  switch (route.name) {
+    case "outcomes":
+      return "outcomes";
+    case "automations":
+      return "automations";
+    case "runs":
+      return "openhands";
+    default:
+      return null;
+  }
+}
+
+// routeListed reports whether the UI offers a route in its navigation for an
+// experimental state.
+export function routeListed(route: Route, enabled: ExperimentalEnabled): boolean {
+  const flag = routeFlag(route);
+  return flag === null || enabled[flag];
+}
 
 export const PHASES: PhaseName[] = ["explore", "define", "design", "plan", "build", "verify"];
 
@@ -87,6 +118,7 @@ export function parseRoute(hash: string): Route {
   if (segs.length === 0) return { name: "home" };
   if (segs[0] === "settings" && segs.length === 1) return { name: "settings" };
   if (segs[0] === "queue" && segs.length === 1) return { name: "queue" };
+  if (segs[0] === "inbox" && segs.length === 1) return { name: "inbox" };
   if (segs[0] === "automations" && segs.length === 1) return { name: "automations" };
   if (segs[0] === "runs" && segs.length === 1) return { name: "runs" };
   if (segs[0] === "i" && segs.length >= 3) {
@@ -95,6 +127,8 @@ export function parseRoute(hash: string): Route {
     if (rest === "decision" && segs.length === 4) return { name: "decision", id, decisionId: segs[3] };
     if (rest === "health" && segs.length === 3) return { name: "health", id };
     if (rest === "changed" && segs.length === 3) return { name: "changed", id };
+    if (rest === "inbox" && segs.length === 3) return { name: "inbox", id };
+    if (rest === "release" && segs.length === 3) return { name: "release", id };
     if ((rest === "gaps" || rest === "outcomes" || rest === "quality") && segs.length === 3) return { name: rest, id };
     // lineage/<type>/<ref>: the ref is URI-encoded by lineageHref, but a
     // hand-typed REQ-1/AC-1 arrives as two segments, so the tail is rejoined.

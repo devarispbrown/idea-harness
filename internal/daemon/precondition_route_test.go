@@ -58,7 +58,7 @@ func TestPreconditionRefusalsReportingStateNameARoute(t *testing.T) {
 		checked++
 		if !strings.Contains(msg, "`idea ") {
 			t.Errorf("%s:%d: refusal reports the initiative's state but names no route:\n    %q\n"+
-				"    Say what to run instead — `idea next` names the step the initiative is ready for.",
+				"    Say what to run instead — `idea status` names the step the initiative is ready for.",
 				fset.Position(lit.Pos()).Filename, fset.Position(lit.Pos()).Line, msg)
 		}
 		if strings.Contains(msg, "status=%s") {

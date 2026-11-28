@@ -16,7 +16,7 @@ import (
 // reachable and the coding model's provider key is set, internal otherwise.
 // Internal writes a placeholder file, not code, so falling back to it is never
 // silent: Warning is set, and every surface that starts or inspects a run --
-// `idea execute`, the run manifest, `idea doctor`, the Build page's guidance --
+// `idea run`, the run manifest, `idea doctor`, the Build page's guidance --
 // shows it. Before auto existed an unset kind simply meant internal, and a
 // user who never found docs/agents.md got placeholder change sets with nothing
 // saying a real agent had never been tried.
@@ -111,19 +111,19 @@ func ResolveExecutor(ctx context.Context, h config.HarnessConfig, registry *mode
 	spec := ImplementerModelSpec(h, registry)
 	if spec == "" || spec == demoModelSpec {
 		return fallback("no coding model is configured (demo mode)",
-			"run `idea model set <provider>/<model>` and set that provider's API key")
+			"run `idea setup model set <provider>/<model>` and set that provider's API key")
 	}
 	provider, err := ImplementerProvider(h, registry)
 	if err != nil {
 		return fallback(fmt.Sprintf("the coding model %s does not resolve to a provider", spec),
-			"run `idea model set <provider>/<model>` with a built-in provider or one under providers: in harness.yaml")
+			"run `idea setup model set <provider>/<model>` with a built-in provider or one under providers: in harness.yaml")
 	}
 	if provider.KeyEnv == "" {
 		// A keyless provider (Ollama) is not picked automatically: auto would
 		// otherwise pull a multi-gigabyte image to call a local server that may
 		// not be running. Choosing it is one line.
 		return fallback(fmt.Sprintf("the coding model's provider %q needs no key, which auto does not choose a real agent for", provider.Name),
-			"set executor.kind: hermes in .idea-harness/harness.yaml (or run `idea executors setup --model "+spec+" --yes`)")
+			"set executor.kind: hermes in .idea-harness/harness.yaml (or run `idea setup executor --model "+spec+" --yes`)")
 	}
 	if lookupKey == nil || lookupKey(provider.KeyEnv) == "" {
 		return fallback(fmt.Sprintf("%s (the key for %s) is set neither in the daemon's environment nor in the project's .env", provider.KeyEnv, spec),

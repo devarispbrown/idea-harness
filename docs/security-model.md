@@ -19,7 +19,7 @@ conditions. Everything else is ordinary policy that a human may override.
 | `host_exec` | checkCommand | Build/test runs only inside the container sandbox; no `check.image` or an unavailable sandbox fails closed. |
 | `blob_digest_mismatch` | blob.Store.Get / checkPatchApplies | Stored content hash ≠ requested digest. |
 | `trust_deny` | Execute and ExecutePrecondition | The selected executor's engine-assigned trust tier (below) does not allow `write_file`. Refused before any spend with a `workflow.SystemDenyError` carrying the code. Every kind `selectExecutor` can build today maps to a tier that allows it, so no shipped configuration trips this: it is the fail-closed backstop for an executor kind added without a trust-tier mapping, which gets no tier at all (`executor.TrustUnassigned`) and may do nothing. |
-| `review_open_blocking` | ReviewChangeSet (approve) | An undisposed critical/high finding targets the change set; approve is denied. The adversarial review that raises these findings runs exactly once, inside `Execute` right after checks pass (ICP re-run defect A) — not again on `approve` — so a plain `approve` only ever evaluates findings already on the change set plus whatever a human has since dispositioned; it makes no model call. **Conditionally overridable — one of the two conditions above** (with `secret_sweep`'s `not_a_secret` disposition). `idea review <CHG-n> approve --accept-findings` signs off findings that carry no deny code — the adversarial reviewer's own judgment, which a human is entitled to overrule, as they already can on the PRD (`idea approve`) and the plan (`idea approve-plan`). A finding carrying any of the codes above is left untouched and still denies. For every code but `pii` the change set carrying it was already rejected, so no disposition reopens it; a `pii` finding blocks a change set that is still awaiting review, and only that finding's own human `accepted_risk` (or `fixed`) disposition clears it. A finding with NO deny code (a reviewer's own judgment call) resolves the block the same way whether a human disposition it `fixed`, `accepted_risk`, or `rejected` (`Finding.ResolvesBlocking`, ICP re-run defect #2) — `rejected` there means "the human judged this finding wrong," not a system deny, and used to deadlock approval permanently (`--accept-findings` kept failing and recommending itself). It is unaffected for a SYSTEM-set `rejected` — a failing build/test check, or a rejected change set's own findings closed via `rejected` (review M5) — which keeps blocking exactly as before: only fixing the underlying problem clears those. The gate is re-run after the sign-off, so what the accept declined to touch still blocks. |
+| `review_open_blocking` | ReviewChangeSet (approve) | An undisposed critical/high finding targets the change set; approve is denied. The adversarial review that raises these findings runs exactly once, inside `Execute` right after checks pass (ICP re-run defect A) — not again on `approve` — so a plain `approve` only ever evaluates findings already on the change set plus whatever a human has since dispositioned; it makes no model call. **Conditionally overridable — one of the two conditions above** (with `secret_sweep`'s `not_a_secret` disposition). `idea approve <CHG-n> --accept-findings` signs off findings that carry no deny code — the adversarial reviewer's own judgment, which a human is entitled to overrule, as they already can on the PRD (`idea approve`) and the plan (`idea approve PLAN`). A finding carrying any of the codes above is left untouched and still denies. For every code but `pii` the change set carrying it was already rejected, so no disposition reopens it; a `pii` finding blocks a change set that is still awaiting review, and only that finding's own human `accepted_risk` (or `fixed`) disposition clears it. A finding with NO deny code (a reviewer's own judgment call) resolves the block the same way whether a human disposition it `fixed`, `accepted_risk`, or `rejected` (`Finding.ResolvesBlocking`, ICP re-run defect #2) — `rejected` there means "the human judged this finding wrong," not a system deny, and used to deadlock approval permanently (`--accept-findings` kept failing and recommending itself). It is unaffected for a SYSTEM-set `rejected` — a failing build/test check, or a rejected change set's own findings closed via `rejected` (review M5) — which keeps blocking exactly as before: only fixing the underlying problem clears those. The gate is re-run after the sign-off, so what the accept declined to touch still blocks. |
 
 Each deny produces either a persisted `Finding` (with a machine-readable
 `Finding.Code`) or a fail-closed error mapped to the same `DenyCode`. Until the
@@ -44,15 +44,107 @@ workspace root.
 
 The false-positive policy is that this is **not a deny**: an initiative may
 legitimately be about CI. A plain `approve` is refused, and the human signs it
-off explicitly — `idea review <CHG-n> approve --accept-findings` records
+off explicitly — `idea approve <CHG-n> --accept-findings` records
 `accepted_risk` against it under the human actor, or the finding is
 dispositioned on its own. What it removes is the silent path: a workflow edit
 riding along in a change set about something else.
+
+### Suppression markers need an explicit sign-off
+
+A coding agent can make a failing check pass without fixing anything: skip the
+failing test, focus the run on the tests that pass, delete the test, or change
+the check command. At Execute, the harness compares each produced file with its
+**raw** base (read from the workspace and checked against its recorded digest,
+never through the redactor, so a masked span is not read as a changed line)
+and looks at the **added lines only** (`review.DetectSuppression`,
+`internal/review/suppression.go`). Markers are matched per language by file
+extension; files under `testdata/`, `vendor/` and `node_modules/` are not
+checked.
+
+| Class | Markers (added lines only) | Blocks approval |
+|---|---|---|
+| `test_skip` | Go `t.Skip(`/`Skipf(`/`SkipNow()` in a `_test.go` file or any `.go` file that imports `"testing"` (a shared helper), and **any** added or changed `//go:build` / `// +build` line in a `_test.go` file; JS/TS, in test files only (`*.test.*`, `*.spec.*`, `__tests__/`, `e2e/`): `it.skip`/`test.skip`/`describe.skip`, `.skipIf`, `.runIf`, `it.todo`, the bracket forms (`it["skip"]`), `xit(`/`xtest(`/`xdescribe(`; Python `@pytest.mark.skip`/`skipif`/`xfail`, `pytest.skip(`/`pytest.xfail(`, `@unittest.skip…`/`expectedFailure`, `.skipTest(`; Rust `#[ignore]` | yes |
+| `test_focus` | in JS/TS test files only: `it.only`/`test.only`/`describe.only`, `it["only"]`, `fit(`, `fdescribe(`, `ftest(` | yes |
+| `test_removed` | a test present in the base of a changed file and absent from every post-image in the change set: Go `func TestX`/`BenchmarkX`/`FuzzX` (methods too), matched per package directory, and counted as absent when it lands only in a platform- or tag-constrained file it was not already in (`a_windows_test.go`, `_arm64`, a `//go:build` line); JS/TS `it('…')`/`test('…')` titles; Python `def test_…`. A deleted test file whose contents cannot be read is reported as deleted | Go: yes. JS/TS and Python: advisory (best effort) |
+| `check_cmd_edited` | a changed `package.json` script that `build` or `test` can run: the script itself, every script it reaches through `npm`/`pnpm`/`yarn` (`npm run x`, `npm test`, `pnpm x`, `yarn run x`), transitively in the base or the post-image (a cycle is followed once), and each reached script's `pre`/`post` hook. Compared as JSON values (reformatting is not an edit; a new `package.json` has nothing to edit) | yes |
+| `type_suppress` | `@ts-ignore`, `@ts-nocheck`, `@ts-expect-error`, `# type: ignore`, `# pyright: ignore` | advisory |
+| `lint_suppress` | `//nolint`, `eslint-disable` (every form), `# noqa`, `# pylint: disable`, `@SuppressWarnings` | advisory |
+
+Blocking is decided by the marker class (and, for `test_removed`, the
+language), never by which build/test command the project runs. All blocking
+hits make **one** finding, `category: suppression`, severity `high`, no deny
+code, whose evidence lists each hit as `path:line: class (marker): line`
+(redacted, at most 50 lines, then "and N more"). It never rejects the change
+set — removing a test together with the feature it covers is legitimate — but
+a plain `approve` is refused with `review_open_blocking`, and
+`idea approve <CHG-n> --accept-findings` (or a disposition of that
+finding) signs it off as `accepted_risk` under the human actor. A test moved
+from one file to another in the same package and change set, or a renamed
+test file, is not `test_removed`. Each flagged line is redacted whole before
+it is shortened to 200 characters.
+
+Every advisory hit goes into one `suppression` finding of severity `medium`
+with `advisory: true`: shown, never gating. So do files that could not be
+checked because their base or produced content could not be read: those are
+listed as "not checked", never treated as new files whose every marker is
+added. Their skip and focus markers are listed too, labelled "base
+unreadable; may predate this change", and stay advisory: without the base
+nothing tells a new skip from one that was already there, and blocking on all
+of them would block on every pre-existing skip. Past the diff budget (`textdiff.MaxDiffCells`) a file is checked by
+counting markers in the base and the post-image, and the hit carries no line
+number.
+
+The false-positive policy: `type_suppress`, `lint_suppress` and JS/Python
+`test_removed` stay advisory until their false-positive rate is measured,
+because a frequent false positive teaches reviewers to click through the
+one-click sign-off. A marker inside a string literal or a comment still
+matches; that is accepted, and the finding can be signed off. Configuration
+outside `package.json` (jest/vitest/pytest config files, `.golangci.yml`, a
+`Makefile`) is not inspected, and neither are scripts reached only through
+other runners (`npm-run-all`, `run-s`, `concurrently`, a shell script). Residual risk: `--accept-findings` signs off
+every finding with no deny code at once, so a reviewer who uses it by habit
+signs this off unread, exactly as with `protected_path`. The implementer brief
+also tells the agent, up front, to fix the cause of a failing check and not
+to skip, delete, focus or weaken tests ([agents.md](agents.md)).
 
 Deliberately not on the list: `Makefile`, `package.json` (npm lifecycle
 scripts), `setup.py`, `build.gradle`, `Dockerfile` and other build definitions.
 They run code too, but only when someone builds, and a large share of ordinary
 tasks edit them; a finding on every one would teach the reviewer to dismiss it.
+
+### Check output in the next run's brief
+
+When a `build` or `tests` check fails, the next run's implementer brief carries an excerpt of the
+failure ([agents.md](agents.md#what-the-next-run-is-told-when-a-check-failed)). That excerpt goes to a
+coding agent that may have network egress, so it crosses the boundary the checks otherwise sit
+behind. Three rules keep that from becoming a way to move data out:
+
+- **The source is the swept, redacted finding.** The excerpt is cut from the check finding's stored
+  Evidence. The raw output was swept for credentials first and redacted before it was stored
+  (`secret_sweep` above, "in the output of <check>"; the sweep reads the complete output, not the
+  capped evidence, so a credential cut in half by the cap is still seen), and the brief redacts it
+  once more. Only findings the harness wrote for its own check count: a finding from the adversarial
+  reviewer is never reported as a verified check result, whatever category and text it claims. It never
+  carries more than the finding stores, which for a build check is the first 2000 bytes.
+- **A check that ran with the project mounted contributes nothing.** The build and tests checks used
+  to mount the real workspace read-only at `/repo` ("so checks can read the real project"), but they
+  run in `/work`, a copy of the project plus the agent's changes, and nothing the harness runs reads
+  `/repo` (`idea verify` runs the same commands with no `/repo`). What the mount added was a way for
+  the agent's own test code to print files the agent was never given, such as `.env` or anything the
+  work-root copy withholds, possibly encoded in a form the output sweep does not recognize. The checks
+  now run with the work root only. Every check's evidence records the mounts it ran with, written
+  by the harness before the output, and the brief takes output only from evidence that says "no
+  project mount". Evidence without it (a change set from before this rule, or a run that did mount
+  the project) gets "Output withheld: check ran with the project mounted". The metric `command`
+  source still mounts `/repo`; its output goes to a metric reading, never to an agent.
+- **A credential in the output stops it.** If the sweep matched the raw output, advisory or not,
+  the change set is already rejected as `secret_sweep` and the brief says the output is withheld.
+  The sweep recognizes credential shapes and the project's own secret values; it cannot recognize a
+  file's contents in an arbitrary encoding, which is why the mount rule above comes first.
+
+What this does not cover: output the agent's own code produced from files it already had, and
+non-credential content in a test's output, are passed on. The brief marks the output as data, not
+instructions, but a prompt-injection string in test output reaches an agent that reads it.
 
 ### Vocabulary markers are advisory, not a deny code
 
@@ -75,7 +167,7 @@ product copy discussing a billing feature as often as on code that actually hand
 catalog that actually detects credential *values* is `internal/security`'s pattern catalog above,
 not this vocabulary scan. `auth`/`secret`/`token`/`password` are kept because they at least
 correlate with code that plausibly touches credentials or an auth boundary, which is the judgment
-call this scan exists to prompt. This also means the initiative-level risk tier (`idea risk`) can
+call this scan exists to prompt. This also means the initiative-level risk tier (`idea gaps --risk`) can
 no longer be floored to `medium` by a payment/PII word alone, or to `high` by a bare URL — an
 accepted trade-off of the same tuning, not a separate decision.
 
@@ -261,6 +353,54 @@ Several properties hold regardless of how the disposition is invoked:
   finding's disposition away from `not_a_secret` removes the entry it created, so the sweep denies
   that value again.
 
+## Autopilot and the approval model
+
+"A human approves every change set" is the default, and it stops being true when a project turns on
+`autopilot.enabled` (see [configuration.md](configuration.md#the-run-no-human-action-by-default)).
+What does not change is the principle above: **autopilot never approves past a system deny.**
+
+- **The approver is recorded.** Every approval autopilot makes (the PRD and the plan after their
+  review, each change set, its apply, and the fix rounds that send a change set back) is an event
+  whose actor is `autopilot`. A human's is `human`. Counting `human` events counts the human
+  actions of a run.
+- **One decision point.** `Engine.CanAutoApprove` is the only place that decides a change set is
+  clean. A change set with any finding that has not been resolved the way `denyReviewOpenBlocking`
+  resolves it (fixed, accepted by a human, or a reviewer's finding a human judged wrong) is not
+  clean. A finding autopilot closes itself, when it sends a change set back, is closed as
+  `rejected` by `autopilot`, which does not resolve a block for any other reader.
+- **Hard stops are not sent back.** A credential (`secret_sweep`, in the change set or in a check's
+  output), `path_escape`, `host_exec` and `blob_digest_mismatch` park the task on the spot
+  (`hard_stop`). Nothing in autopilot, and no round, signs one off; a `not_a_secret` or
+  `accepted_risk` disposition still needs a human.
+- **Everything else is not overridden either, it is fixed.** A protected path, a suppression or a
+  verify tamper is not approved by autopilot; it goes back to the agent with the finding, and the
+  change set is applied only once a later one is clean. A task that cannot get there is parked, and
+  the release is not merged.
+- **The caps are the brake.** Rounds, agent minutes and measured dollars; a cap parks the run.
+- **Acceptance-criterion `verify` commands are model output, so they run only in the no-network
+  check sandbox** (the table below), never on the host. With no `check.image` they do not run, and
+  the criteria stay `needs_manual` and a finding says nothing was run. A verify command added or
+  changed after the plan was approved is not run either.
+  A change set that deletes, skips or edits what a verify command runs is a verify tamper finding,
+  which goes back to the agent like any other fix.
+- **Nothing is written into your checkout.** The run works in a release worktree on `idea/<slug>`;
+  an operation that writes refuses (`release worktree missing`) when that worktree is gone, rather
+  than falling back to your checkout.
+- **Harness commits are unsigned.** `commit.gpgsign` and `tag.gpgsign` are forced off, and
+  repository hooks are disabled, for every commit and merge the harness makes, so an unattended run
+  never waits on a signing prompt. A run's commits therefore carry no signature, and the run report
+  says so.
+- **Auto-merge only merges.** `MergeRelease` does a `--no-ff` merge of `idea/<slug>` into the branch
+  that was checked out when the run started, and nothing else: it never forces, stashes, resets or
+  checks anything out. When the checkout moved, is mid-merge, rebase or cherry-pick, has staged
+  changes, would have uncommitted work overwritten, or the merge conflicts (the merge is aborted,
+  which restores the checkout), it records why and leaves your checkout as it found it. Auto-merge
+  does not run at all with `autopilot.auto_merge: false`, with `autopilot.release_gate: true`, or
+  while a task is parked; `idea release approve` is then the explicit merge.
+- **Criteria that need a person.** A requirement whose only open criteria are `needs_manual` counts
+  as verified under autopilot, so the run can finish without one; they remain `needs_manual` in the
+  coverage and the run report. That is autopilot's one relaxation of the verification gate.
+
 ## Engine-assigned trust tiers
 
 A *trust tier* rates what an executor may do, and is distinct from the *trust levels* in
@@ -305,7 +445,8 @@ below is the actual `docker run` argv, not a summary of intent.
 | `omp`, `hermes` | `SandboxedAgentExecutor` | **unrestricted** | `/work`, **read-write** | **yes**, via `--env-file` |
 | `acp` | `ACPExecutor` | **unrestricted** | `/work`, **read-write** | **yes**, via `-e NAME` (value from the docker CLI's environment) |
 | `openhands` | `OpenHandsExecutor` | **whatever the Agent Server allows** — no container here | a **copy** of the work root, uploaded to the server | **yes, sent to the server** in the conversation request, unless `withhold_provider_key` |
-| (deterministic checks) | `ContainerSandbox` | `--network none` | `/work` + `/repo:ro` | no |
+| (deterministic checks) | `ContainerSandbox` | `--network none` | `/work` only — **no `/repo`** (see [check output in the next run's brief](#check-output-in-the-next-runs-brief)) | no |
+| (acceptance-criterion `verify` commands) | `ContainerSandbox` | `--network none` | `/work` only — **no `/repo`**; verify commands are model output and run only in the no-network check sandbox, never on the host: with no sandbox image they do not run at all | no |
 | (verify quality dimensions) | `ContainerSandbox` | `--network none`; **bridge only for `verify.setup.prepare` and scanners marked `network: true`** | `/work` (a fresh copy) | no |
 | (outcome metric `command` sources) | `ContainerSandbox` | `--network none` | empty `/work` + `/repo:ro` | no |
 
@@ -316,8 +457,9 @@ documented setup/build/test commands, performance budgets and security scanners
 against a private copy of the workspace's committable files (no `.env`, no
 `.idea-harness/`); and a metric's `command` source in
 `internal/workflow/measure.go` (`idea metric measure`, never automatic). Its
-`--network none` and read-only `/repo` mount are real, and they apply to those
-commands, not to the executors that run model-generated code. A metric command
+`--network none` is real for all three, and its read-only `/repo` mount is real for the
+metric command, which is the only one that gets it; both apply to those commands, not to the
+executors that run model-generated code. A metric command
 never falls back to the host: no Docker, no measurement. A metric's `url` source
 is not a command at all — the daemon fetches it through the research fetcher's
 public-address guard, and only once `outcomes.allow_url_sources` is set.
@@ -347,7 +489,7 @@ daemon (`internal/executor/containeruser.go`):
 - **A non-root daemon** passes its own `uid:gid`, so what a container writes into `/work` is the
   daemon's to read, diff and delete.
 - **A root daemon** passes the `uid:gid` that owns the project root (it `stat`s it), so a
-  container runs as the user whose files these are. A check reads a `0600` file in the read-only
+  container runs as the user whose files these are. A metric command reads a `0600` file in the read-only
   `/repo` mount as that user would, and nothing a container leaves behind is owned by root. When
   the project root is owned by root, cannot be read, or the container has no project (the setup
   probes), it passes a fixed unprivileged `65532:65532` (the `nonroot` user of distroless images)
@@ -406,7 +548,7 @@ So for `omp` and `hermes` specifically:
   killed or crashes mid-run leaves both behind; the next daemon start removes
   them before it starts any run, finding them by the agent home and by
   container label. If Docker cannot be reached at that moment, the record is
-  kept and the removal is retried at the following start. The `idea executors setup --smoke` container
+  kept and the removal is retried at the following start. The `idea setup executor --smoke` container
   is removed on Ctrl-C, but not if the CLI itself is killed.
 - **A loopback provider gets a route to the host.** When the configured base URL
   is a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`), which is Ollama by
@@ -437,7 +579,7 @@ So for `omp` and `hermes` specifically:
   with all of the above.
 
 **The default Hermes image is pinned by digest** (`repo:tag@sha256:…`), and the
-pulled image's `RepoDigests` must contain that digest or `idea executors setup`
+pulled image's `RepoDigests` must contain that digest or `idea setup executor`
 refuses it. That fixes the bytes, not their trustworthiness: there is still no
 signature verification.
 
@@ -721,6 +863,10 @@ page had was an unscoped generalisation, not a typo.
   human must sign off (above). A file outside the list — a `Makefile`, an npm
   `postinstall` script — gets no such finding, and the defence there is the
   ordinary human review gate.
+- **The suppression check reads markers, not intent.** It catches the listed
+  markers on added lines and removed tests (above). A test weakened some other
+  way — an assertion deleted, a tolerance widened, a skip in a config file —
+  is left to the human review gate.
 - **Daemon logs are redacted twice, by pattern and by known value — not by
   anything smarter.** The daemon's `slog` handler is wrapped
   (`security.NewRedactingHandler`, installed in `daemon.NewRuntime`) so the
@@ -735,7 +881,7 @@ page had was an unscoped generalisation, not a typo.
   before this handler existed and anything that reached the file as raw stderr
   rather than through `slog` (a panic trace). A secret that is neither
   pattern-shaped nor configured is not recognised by either pass, the same
-  limit the blob-store redactor has. `idea logs` reads the file directly, as the
+  limit the blob-store redactor has. `idea watch --log` reads the file directly, as the
   user who owns it, and does not re-redact.
 
 ## Defense in depth

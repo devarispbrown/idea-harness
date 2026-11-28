@@ -1,6 +1,6 @@
 # Wire a real coding agent
 
-This guide explains which executor `idea execute` uses by default, how to choose a real coding
+This guide explains which executor `idea run` uses by default, how to choose a real coding
 agent (Hermes, OMP, any Agent Client Protocol agent, or an OpenHands Agent Server), and — critically — the security tradeoff
 you accept when you do.
 
@@ -11,10 +11,10 @@ verify it with a trivial task first (it uses `--model`, or your configured defau
 
 | Agent | One command | Needs |
 |---|---|---|
-| **Hermes** (default) | `idea executors setup --model anthropic/claude-sonnet-5 --yes` | Docker + that provider's key |
-| **Claude Code** (via ACP) | `idea executors setup --kind acp --image ghcr.io/you/claude-acp:1 --acp-command claude-code-acp --model anthropic/claude-sonnet-5 --yes` | Docker + a built image |
-| **OMP** | `idea executors setup --kind omp --image ghcr.io/you/omp:latest --model anthropic/claude-sonnet-5 --yes` | Docker + a built image |
-| **OpenHands** (remote) | `idea executors setup --kind openhands --url https://agents.example.com --model anthropic/claude-sonnet-5 --yes` | A running Agent Server |
+| **Hermes** (default) | `idea setup executor --model anthropic/claude-sonnet-5 --yes` | Docker + that provider's key |
+| **Claude Code** (via ACP) | `idea setup executor --kind acp --image ghcr.io/you/claude-acp:1 --acp-command claude-code-acp --model anthropic/claude-sonnet-5 --yes` | Docker + a built image |
+| **OMP** | `idea setup executor --kind omp --image ghcr.io/you/omp:latest --model anthropic/claude-sonnet-5 --yes` | Docker + a built image |
+| **OpenHands** (remote) | `idea setup executor --kind openhands --url https://agents.example.com --model anthropic/claude-sonnet-5 --yes` | A running Agent Server |
 
 Not sure you're ready? `idea doctor` says what the next run would use and exactly what is missing
 (no model, key unset, Docker down, …). Every agent's security tradeoff is the same shape and is
@@ -32,7 +32,7 @@ Out of the box, `harness.executor.kind` is unset, which means `auto`. Each run r
   daemon's environment and `.env`, Docker not running, or a keyless provider such as Ollama, which
   auto never picks) and how to fix it.
 
-The warning is not silent anywhere: `idea execute` and `idea next` print it in red, `idea doctor`
+The warning is not silent anywhere: `idea run` prints it in red, `idea doctor`
 prints it as `⚠ executor:` (a warning; doctor still exits 0), the Build page's guidance carries it
 as `executor_resolution.warning`, `GET /executors` carries it on the row that will run, the change
 set's agent output starts with it, and the run manifest records `requested: auto, resolved:
@@ -60,16 +60,16 @@ diff.
 
 ```bash
 # Hermes (default) — auto-downloads the pinned official image
-idea executors setup --model anthropic/claude-sonnet-5 --yes
+idea setup executor --model anthropic/claude-sonnet-5 --yes
 
 # Hermes with a custom/self-built image
-idea executors setup --image ghcr.io/your-org/hermes:latest --model anthropic/claude-sonnet-5 --yes
+idea setup executor --image ghcr.io/your-org/hermes:latest --model anthropic/claude-sonnet-5 --yes
 
 # OMP (bring your own image — there is no canonical OMP image)
-idea executors setup --kind omp --image ghcr.io/your-org/omp:latest --model anthropic/claude-sonnet-5 --yes
+idea setup executor --kind omp --image ghcr.io/your-org/omp:latest --model anthropic/claude-sonnet-5 --yes
 ```
 
-`idea executors setup` verifies the agent CLI is present in the image (hardened, no network, no
+`idea setup executor` verifies the agent CLI is present in the image (hardened, no network, no
 pull), prints the security tradeoff, and writes `executor.kind/image/model` to `harness.yaml`.
 For **Hermes** `--image` is optional: when omitted it downloads the pinned official image
 (`nousresearch/hermes-agent:<version>@sha256:<digest>`) and prints the pulled image id. The
@@ -84,11 +84,11 @@ fallback** — pass `--kind omp` explicitly to choose OMP.
 Add `--smoke` to also run a trivial coding task through the agent and assert it
 produces a real file change — this verifies the agent CLI contract end-to-end, not just that the
 binary exists. `--smoke` runs `--model`, or the configured default model when `--model` is omitted
-(so a model already chosen with `idea model set` need not be named twice):
+(so a model already chosen with `idea setup model set` need not be named twice):
 
 ```bash
-idea executors setup --kind hermes --model anthropic/claude-sonnet-5 --smoke --yes
-idea executors setup --smoke --yes          # smokes the configured default model
+idea setup executor --kind hermes --model anthropic/claude-sonnet-5 --smoke --yes
+idea setup executor --smoke --yes          # smokes the configured default model
 ```
 
 ### Choose a provider and model
@@ -107,7 +107,7 @@ the run stops before the agent starts, and the error names the variable.
 | OpenRouter | `openrouter/anthropic/claude-sonnet-5` | `OPENROUTER_API_KEY` | smoke passed, 16 s |
 | Ollama (local) | `ollama/qwen3.8:latest` | none | smoke passed, 46 s to 7 min |
 
-"Verified" means `idea executors setup --kind hermes --model <that> --smoke --yes` produced a
+"Verified" means `idea setup executor --kind hermes --model <that> --smoke --yes` produced a
 real file on 2026-09-17, against the pinned image `nousresearch/hermes-agent:v2026.5.16` (since
 pinned by its index digest, `sha256:b6e41c15…`; the bytes are the same). Times
 are for the whole command, with the image already pulled. Ollama's depends on the machine and on
@@ -145,7 +145,7 @@ A dead model id makes the agent exit without writing anything, and `--smoke` pri
 own error when that happens. Run `--smoke` whenever you change the model. Both ids have since been
 removed from the bundled catalog (`internal/model/catalog.go`) so a new project cannot pick them up
 as a default; a real API call to any model id, dead or otherwise, now names the model in the error
-and says how to change it (`idea model set <provider>/<model>`, or Settings → Providers).
+and says how to change it (`idea setup model set <provider>/<model>`, or Settings → Providers).
 
 ### Hermes declares the model's context window explicitly
 
@@ -181,7 +181,7 @@ guess (`internal/model/catalog.go`'s `ContextWindowFor`, wired into `hermescfg.g
 
 ### Known executor/model compatibility
 
-`idea executors setup`, the Build page's run-readiness check, and `idea execute` itself all run a
+`idea setup executor`, the Build page's run-readiness check, and `idea run` itself all run a
 small, data-driven table (`internal/executor/compat.go`) before spending an image pull or a paid
 call on a model×executor combination already known not to work. As of this fix the table is empty:
 investigating `hermes` + `openai/gpt-4.1-mini` found the fixable root cause above rather than a
@@ -195,11 +195,11 @@ since nobody has actually run it through `--smoke` yet.
 | `acp` | any | Warned | No ACP agent has been smoke-tested against a real model yet; run `--smoke` (with `--image` and `--acp-command`) first. |
 | `openhands` | any | Warned | No Agent Server run has been smoke-tested against a real model yet; run `--smoke` (with `--url`) first. |
 
-A row placed in the table stops `idea executors setup` and `idea execute` before anything runs,
+A row placed in the table stops `idea setup executor` and `idea run` before anything runs,
 naming the model and why — reserved for a combination that turns out to be genuinely, unfixably
 incompatible, not a stand-in for "nobody has tried this yet" (that is what the untested warning is
 for). An untested combination is a warning, not a block, since most models nobody has run through
-`--smoke` yet work fine — `idea executors setup --smoke` and the Build page's **Run smoke test** are
+`--smoke` yet work fine — `idea setup executor --smoke` and the Build page's **Run smoke test** are
 the way to confirm one before a real task depends on it.
 
 ### Manual (equivalent)
@@ -232,7 +232,7 @@ idea daemon stop        # then run any command — the daemon auto-starts and re
 ```
 
 > Editing `harness.yaml` by hand requires a daemon restart so the cached runtime re-reads the
-> config. Configuring the model/providers via `idea model …` or the web UI **Settings** reloads it
+> config. Configuring the model/providers via `idea setup model …` or the web UI **Settings** reloads it
 > for you.
 
 ### Fields
@@ -259,11 +259,11 @@ The `acp` kind drives any agent that speaks the [Agent Client Protocol](https://
 for any of them: build one with the agent installed and pass it with `--image`.
 
 ```bash
-idea executors setup --kind acp --image ghcr.io/your-org/claude-acp:1 \
+idea setup executor --kind acp --image ghcr.io/your-org/claude-acp:1 \
   --acp-command claude-code-acp --model anthropic/claude-sonnet-5 --yes
 
 # argv with arguments: whitespace-separated words, or a JSON array when an argument has a space
-idea executors setup --kind acp --image ghcr.io/your-org/gemini:1 \
+idea setup executor --kind acp --image ghcr.io/your-org/gemini:1 \
   --acp-command "gemini --experimental-acp -m {bare_model}" --acp-key-env GEMINI_API_KEY \
   --model gemini/gemini-3.6-flash --yes
 ```
@@ -382,7 +382,7 @@ run` argv and is never written to state.
 > `979e0d0`, and stale ever since: since that commit, a key that lives only in `.env` is enough,
 > with no separate step for the agent. If a keyed provider's key is set in neither the daemon's
 > environment nor `.env`, the run stops before the container starts, naming the variable. The easy
-> path is `idea key set <provider>` (prompts, writes `.env`, reloads — no restart, no shell
+> path is `idea setup key set <provider>` (prompts, writes `.env`, reloads — no restart, no shell
 > history). If you set or change the environment variable itself (rather than `.env`), the daemon
 > still needs a restart to pick it up:
 >
@@ -405,11 +405,11 @@ on the way back, is in [`security-model.md`](security-model.md#the-remote-execut
 
 ```bash
 export OPENHANDS_API_KEY=...          # the server's session key (or put it in .env)
-idea executors setup --kind openhands --url https://agents.example.com \
+idea setup executor --kind openhands --url https://agents.example.com \
   --model anthropic/claude-sonnet-5 --yes
 
 # an ACP agent the server's image carries (claude-agent-acp, codex-acp, gemini-cli)
-idea executors setup --kind openhands --url https://agents.example.com \
+idea setup executor --kind openhands --url https://agents.example.com \
   --agent acp --acp-command claude-agent-acp --model anthropic/claude-sonnet-5 --yes
 ```
 
@@ -472,7 +472,7 @@ the bash route returns only the last 1 MiB of output, so it cannot carry files b
 
 Every run is a row in `remote_runs` (the project's `state.db`): local id, remote conversation id,
 server URL, status, event cursor, idempotency key, timestamps, and the compact progress log.
-`idea runs remote [<initiative>] [--all] [--json]` lists them (task, status, attempt, server,
+`idea runs remote [<initiative>] [--all] [--json]` (listed in `idea help` once `experimental.openhands` is set; it works either way) lists them (task, status, attempt, server,
 conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs` and the run panel's
 **Remote runs** when the run's executor is `openhands`.
 
@@ -485,7 +485,7 @@ conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs
   **not** stop the remote run: the daemon lets go of it first. The next daemon re-attaches to every
   run not yet over (once per project, in the background), catches up on the events it missed from
   the cursor — each exactly once — and follows it to the end. A finished run waits for the task's
-  next `idea execute`, which collects its files instead of starting again — as long as the freshly
+  next `idea run`, which collects its files instead of starting again — as long as the freshly
   seeded work root still matches what was uploaded; if the workspace changed meanwhile, the stale
   run is retired (and interrupted on the server) and a new attempt starts.
 - **Vanished.** A conversation the server no longer has (deleted, or a server restarted without
@@ -498,7 +498,7 @@ conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs
   answers, not outages, and are never retried.
 - **Timeout.** `timeout_seconds` (default 840 s, under the engine's own 15-minute ceiling) is
   measured from dispatch; past it the run is interrupted on the server and failed.
-- **The engine lock.** `idea execute` holds the engine's lock while it waits on its own run, as it
+- **The engine lock.** `idea run` holds the engine's lock while it waits on its own run, as it
   does for every kind. Reconciliation and the watchers never take it: they write only their own
   `remote_runs` rows.
 
@@ -526,7 +526,7 @@ client. Setup and doctor report a server on another version as a warning, not a 
 **What is verified, and what is not.** The behaviour is tested against a fake Agent Server
 (`internal/executor/ohfake`, which mimics the real archive layout): the file round trip, idempotent
 re-dispatch, a restart with reconciliation, a stale base, a vanished conversation, cancel, 5xx
-retries, auth failure, plain-http refusal, timeout, redaction, archive safety, and an `idea execute`
+retries, auth failure, plain-http refusal, timeout, redaction, archive safety, and an `idea run`
 whose returned files go through the secret sweep. The protocol is also tested against the real
 `ghcr.io/openhands/agent-server:1.54.0-python` image with no LLM key
 (`TestOpenHandsAgainstRealAgentServer`, skipped unless the image is present locally): session-key
@@ -543,7 +543,7 @@ keys (its environment, then the project's `.env`), so it tests what a real run w
 one small real model call. The last result stays on the Settings page. The same test is
 `POST /api/v1/projects/{projectId}/executors/smoke`.
 
-**From the CLI:** `idea executors setup --kind hermes --model <provider/model> --smoke --yes`
+**From the CLI:** `idea setup executor --kind hermes --model <provider/model> --smoke --yes`
 runs it in your terminal's environment, which is not always the daemon's. `--model` is optional
 here too: omit it and the smoke uses the configured default model.
 
@@ -594,16 +594,16 @@ card's Stop button (the operation's cancel), unchanged.
 From a terminal, the same two things:
 
 ```sh
-idea run events current --follow        # the run panel's events, tailed live until the run ends
+idea watch --events current --follow        # the run panel's events, tailed live until the run ends
 idea steer current "also update the README" --interrupt
 ```
 
 `current` is the initiative's running agent run, else its most recent one (the newest initiative,
-or name one after it); a run id works too. `idea run events` pages what is stored, then with
+or name one after it); a run id works too. `idea watch --events` pages what is stored, then with
 `--follow` streams the rest, resuming after its last event when the connection drops; `--json`
 prints one event object per line. `idea steer` prints what became of the note (`delivered`,
 `queued` or `next_run`); a run that is not running is a conflict (exit 4) whose hint is
-`idea execute --note`, which carries a note on the task's next run.
+`idea run --note`, which carries a note on the task's next run.
 
 ### Open in OpenHands
 
@@ -741,6 +741,43 @@ downloaded-toolchain bloat and undermining the "the harness runs checks in its o
 sandbox" split that this section exists to preserve. The primary mitigation stands: the
 implementation brief names the harness's own build/test commands and tells the agent not to install
 a toolchain. Revisit only if a real run shows the agent still installing one despite the brief.
+
+The same brief also tells the agent that when a build or test check fails it must fix the cause,
+and not skip, delete, focus or weaken tests or checks, or add lint/type-check suppressions to make
+one pass. That is the warning; the gate is the `suppression` finding the harness raises when a
+change set does it anyway ([security-model.md](security-model.md#suppression-markers-need-an-explicit-sign-off)).
+
+### What the next run is told when a check failed
+
+When a change set is rejected because its `build` or `tests` check failed, the task's next run gets
+the failure in its brief, so the agent can fix it without you relaying it. The brief gains one
+section, "Result of the previous attempt (CHG-n), verified by the harness", after the plan and
+before any `--note` (`priorCheckFeedback`, `internal/workflow/checkfeedback.go`). It is separate
+from the note: the run's recorded note is still only what a person wrote. The run view shows it as
+one harness message, "Check results from CHG-n". Per failed check it has:
+
+- the verdict, `build: FAIL (exit code 1)`, followed by "Baseline not measured", because the
+  harness does not run the check on the code before the change (an opt-in baseline run is
+  deferred), so it cannot say whether the failure is new;
+- an excerpt that starts at the root cause: for `go test -json`, the failing tests' own output
+  (build failures first); otherwise the first compiler, `tsc`, `FAIL`, `●`, `panic:` or
+  `Traceback` line with the lines around it, then later matches; with no match, the start of the
+  output. At most 3 KiB per check and 6 KiB in all, shown as fenced data the agent is told is not
+  an instruction;
+- "The previous attempt added <kinds>; do not do that again." when that change set also has
+  `suppression` findings.
+
+The excerpt is cut from the finding's stored Evidence, which has already passed the credential
+sweep and the redactor, so the brief never carries more than the finding stores. That evidence is
+capped when it is written: a build check keeps the first 2000 bytes of its output, so a build
+excerpt can be no better than that, and a tests check keeps the first 2 MiB. Only the newest
+change set counts, and a change set rejected for blast radius or a secret in its content ran no
+checks and adds no section.
+
+Output is passed on only if the check ran with no `/repo` mount and the credential sweep found
+nothing in it; otherwise the section says the check failed and why the output is withheld. The
+reasons are in [security-model.md](security-model.md#check-output-in-the-next-runs-brief) and the
+recovery in [failure-modes.md](failure-modes.md#6-a-build-or-tests-check-failed).
 
 ## Security / trust tradeoff — read this before wiring an agent
 

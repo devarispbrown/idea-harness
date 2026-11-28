@@ -47,9 +47,9 @@ func resolveFindingRef(c *client, projectID, iniID, ref string) (*cliFinding, er
 	case 1:
 		return &findings[matches[0]], nil
 	case 0:
-		return nil, fmt.Errorf("no finding matching %q; `idea reviews` lists them", ref)
+		return nil, fmt.Errorf("no finding matching %q; `idea inbox --kind reviews` lists them", ref)
 	default:
-		return nil, fmt.Errorf("%q matches more than one finding; use more of the id shown by `idea reviews`", ref)
+		return nil, fmt.Errorf("%q matches more than one finding; use more of the id shown by `idea inbox --kind reviews`", ref)
 	}
 }
 
@@ -67,7 +67,7 @@ func resolveFindingRef(c *client, projectID, iniID, ref string) (*cliFinding, er
 // after it.
 func cmdDisposition(a cmdArgs, stdout, stderr io.Writer) error {
 	if len(a.positional) < 2 {
-		return fmt.Errorf(`usage: idea disposition <finding> <%s> [--note "<text>"] [<initiative>]`,
+		return fmt.Errorf(`usage: idea resolve <finding> <%s> [--note "<text>"] [<initiative>]`,
 			strings.Join(validDispositions, "|"))
 	}
 	ref, disp := a.positional[0], a.positional[1]

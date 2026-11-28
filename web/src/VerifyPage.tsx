@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, post, resource } from "./api";
 import PhaseHeader from "./PhaseHeader";
+import { CommitList } from "./AutopilotBuild";
+import type { AutopilotStatus } from "./autopilotApi";
+import AutopilotUnavailable from "./AutopilotUnavailable";
+import { autopilotOn, readOnlyFor } from "./autopilot";
 import {
+  criterionView,
+  evidenceLine,
+  requirementActionable,
+  type CriterionEvidence,
   confirmableRequirementCodes,
   type EvidenceTest,
   evidenceSummary,
@@ -15,6 +23,12 @@ interface Criterion {
   metric: string;
   target: string;
   condition: string;
+  // The criterion's deciding command, why it is manual, and its last run
+  // (M10 executable criteria; absent from a daemon that predates them).
+  verify?: string;
+  verify_kind?: string;
+  manual_reason?: string;
+  evidence?: CriterionEvidence | null;
 }
 interface Requirement {
   id: string;
@@ -40,9 +54,13 @@ interface ChangeSetStatus {
 export default function VerifyPage({
   projectId,
   initiativeId,
+  autopilot = null,
+  autopilotUnavailable = false,
 }: {
   projectId: string;
   initiativeId: string;
+  autopilot?: AutopilotStatus | null;
+  autopilotUnavailable?: boolean;
 }) {
   const [reqs, setReqs] = useState<Requirement[]>([]);
   const [changeSets, setChangeSets] = useState<ChangeSetStatus[]>([]);
@@ -52,6 +70,12 @@ export default function VerifyPage({
   // Nothing about "built" is known before the first load; without this the
   // gate note flashed on a page whose change set had long been applied.
   const [loaded, setLoaded] = useState(false);
+  // M10 S5: with autopilot on this page is read-only evidence; Pass, Fail and
+  // Waive stay only on a requirement with a manual criterion still open.
+  // The status comes from the shell, which reads it once; while it cannot be
+  // read and nothing is known of it the page stays read-only too.
+  const driven = autopilotOn(autopilot);
+  const readOnly = readOnlyFor(autopilot, autopilotUnavailable);
 
   const load = useCallback(async () => {
     const [r, c] = await Promise.all([
@@ -159,6 +183,7 @@ export default function VerifyPage({
   return (
     <div className="phase-page">
       <PhaseHeader title="Verify" purpose="Record evidence that each requirement's acceptance criteria hold." />
+      <AutopilotUnavailable show={autopilotUnavailable} />
 
       <div className="verify-meter">
         <div className="verify-track">
@@ -170,7 +195,7 @@ export default function VerifyPage({
         </span>
       </div>
 
-      {loaded && !built && verifiableReqs.length > 0 && (
+      {!readOnly && loaded && !built && verifiableReqs.length > 0 && (
         <p className="muted verify-gate-note">
           Pass and Fail appear once a task has been built and its change set applied — there's
           nothing to check against yet. Waive is available now.
@@ -180,7 +205,7 @@ export default function VerifyPage({
       {/* task 7: the human sign-off, labelled as exactly that -- passing
           tests are evidence, but this button is what records a human
           confirming it, not an automatic verification. */}
-      {canConfirmPassingTests && (
+      {!readOnly && canConfirmPassingTests && (
         <div className="verify-confirm-all">
           <button className="cs-green" disabled={confirmBusy} onClick={confirmPassingTests}>
             {confirmBusy ? "Confirming…" : "Confirm all with passing tests"}
@@ -196,6 +221,10 @@ export default function VerifyPage({
           const verified = r.status === "verified";
           const failed = r.status === "failed";
           const waived = r.status === "waived";
+          const views = r.acceptance_criteria.map((c) => criterionView(c, r.status));
+          // Autopilot on: the manual controls show only for an open manual
+          // criterion. Off: exactly as before.
+          const actionable = requirementActionable(readOnly, views);
           return (
             <section key={r.id} className={`verify-card ${verified || waived ? "" : "current"}`}>
               <div className="verify-head">
@@ -211,14 +240,44 @@ export default function VerifyPage({
                 </span>
               </div>
               <div className="verify-criteria">
-                {r.acceptance_criteria.map((c, i) => (
-                  <div key={i} className="verify-criterion">
-                    <span className="verify-criterion-mark">{verified ? "✓" : "○"}</span>
-                    <span className="verify-criterion-text">
-                      {c.metric} {c.target} ({c.condition})
-                    </span>
-                  </div>
-                ))}
+                {r.acceptance_criteria.map((c, i) => {
+                  const v = views[i];
+                  if (!readOnly) {
+                    return (
+                      <div key={i} className="verify-criterion">
+                        <span className="verify-criterion-mark">{verified ? "✓" : "○"}</span>
+                        <span className="verify-criterion-text">
+                          {c.metric} {c.target} ({c.condition})
+                        </span>
+                      </div>
+                    );
+                  }
+                  // Autopilot on: pass or fail, with the evidence that decided
+                  // it, or why only a person can.
+                  return (
+                    <div key={i} className={`verify-criterion ap-criterion ap-criterion-${v.state}`} data-state={v.state}>
+                      <span className="verify-criterion-mark" aria-hidden="true">
+                        {v.state === "pass" ? "✓" : v.state === "fail" ? "✕" : "○"}
+                      </span>
+                      <span className="verify-criterion-text">
+                        {c.metric} {c.target} ({c.condition}){" "}
+                        <span className={`ap-criterion-state ap-criterion-state-${v.state}`}>{v.label}</span>
+                        {v.state === "manual" ? (
+                          <span className="ap-criterion-reason">
+                            {v.manualReason || "Needs a person to decide."}
+                          </span>
+                        ) : (
+                          evidenceLine(v) && (
+                            <span className="ap-criterion-evidence">
+                              <code>{evidenceLine(v)}</code>
+                              {v.tail && <pre className="cs-finding-evidence">{v.tail}</pre>}
+                            </span>
+                          )
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               {/* task 7: evidence_tests per requirement -- a passing check is
                   evidence, shown before the human decides anything.
@@ -227,7 +286,7 @@ export default function VerifyPage({
               {evidenceSummary(r.evidence_tests) && (
                 <p className="verify-evidence">{evidenceSummary(r.evidence_tests)}</p>
               )}
-              {!verified && !waived && r.acceptance_criteria.length > 0 && (
+              {actionable && !verified && !waived && r.acceptance_criteria.length > 0 && (
                 <div className="verify-pass">
                   <input
                     className="text-input"
@@ -254,7 +313,7 @@ export default function VerifyPage({
                   <button className="verify-task" onClick={() => generateTask(r)}>Add verify task</button>
                 </div>
               )}
-              {waived && (
+              {actionable && waived && (
                 <div className="verify-pass">
                   <button className="cs-secondary" onClick={() => record(r.code, "pass")}>Un-waive (pass)</button>
                 </div>
@@ -264,6 +323,7 @@ export default function VerifyPage({
         })}
       </div>
       {reqs.length === 0 && <p className="muted">No requirements to verify yet.</p>}
+      {driven && <CommitList commits={autopilot?.report?.commits ?? []} />}
       {error && <p className="error" style={{ marginTop: 12 }}>{error}</p>}
     </div>
   );

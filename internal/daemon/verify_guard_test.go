@@ -156,7 +156,7 @@ func TestVerifyRefusesAFailedInitiativeClaimedRunning(t *testing.T) {
 }
 
 // Recording a human's judgment about a requirement is not the gate, and is not
-// refused because a later stage failed. `idea retry` -- the escape the refusal
+// refused because a later stage failed. `idea run --retry` -- the escape the refusal
 // names -- supersedes every requirement before re-running framing, so evidence
 // that could not be recorded here can never be recorded at all.
 func TestVerifyStillRecordsEvidenceOnAFailedInitiative(t *testing.T) {
@@ -190,7 +190,7 @@ func TestVerifyStillRecordsEvidenceOnAFailedInitiative(t *testing.T) {
 	}
 	if len(passed) != len(req.AcceptanceCriteria) {
 		t.Fatalf("the human's pass was discarded because a later stage failed "+
-			"(%d of %d criteria recorded); `idea retry` supersedes every requirement, "+
+			"(%d of %d criteria recorded); `idea run --retry` supersedes every requirement, "+
 			"so it could never be recorded again", len(passed), len(req.AcceptanceCriteria))
 	}
 	ini, err := pr.db.GetInitiative(t.Context(), iniID)

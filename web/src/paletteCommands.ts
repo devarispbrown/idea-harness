@@ -6,6 +6,7 @@
 import { PHASES, phaseHref, type PhaseName } from "./router";
 import { PHASE_LABELS } from "./phases";
 import { lineageHref } from "./lineage";
+import { ALL_ON, type ExperimentalEnabled } from "./experimental";
 
 export interface PaletteCommand {
   id: string;
@@ -63,7 +64,10 @@ export function nodeCodeCommand(initiativeId: string, query: string): PaletteCom
   };
 }
 
-export function paletteCommands(initiativeId: string): PaletteCommand[] {
+// paletteCommands lists the destinations ⌘K offers. `enabled` hides the
+// deferred features (Outcomes, Automations, Remote runs) until their
+// experimental flag is on; omitted, everything is offered.
+export function paletteCommands(initiativeId: string, enabled: ExperimentalEnabled = ALL_ON): PaletteCommand[] {
   const out: PaletteCommand[] = [];
   if (initiativeId) {
     for (const p of PHASES) {
@@ -71,9 +75,11 @@ export function paletteCommands(initiativeId: string): PaletteCommand[] {
       out.push({ id: `phase-${phase}`, label: PHASE_LABELS[phase], hint: "phase", href: phaseHref(initiativeId, phase) });
     }
     const at = (path: string) => `#/i/${initiativeId}/${path}`;
+    out.push({ id: "gaps", label: "Gaps", hint: "product graph", href: at("gaps"), keywords: ["missing", "graph"] });
+    if (enabled.outcomes) {
+      out.push({ id: "outcomes", label: "Outcomes", hint: "product graph", href: at("outcomes"), keywords: ["objectives", "metrics", "drift"] });
+    }
     out.push(
-      { id: "gaps", label: "Gaps", hint: "product graph", href: at("gaps"), keywords: ["missing", "graph"] },
-      { id: "outcomes", label: "Outcomes", hint: "product graph", href: at("outcomes"), keywords: ["objectives", "metrics", "drift"] },
       { id: "quality", label: "Quality", hint: "product graph", href: at("quality"), keywords: ["scorecard", "dimensions"] },
       { id: "activity", label: "Activity", hint: "what changed", href: at("changed"), keywords: ["timeline", "history", "what changed"] },
       { id: "health", label: "Graph health", hint: "health", href: at("health"), keywords: ["risk", "doctor"] },
@@ -81,11 +87,15 @@ export function paletteCommands(initiativeId: string): PaletteCommand[] {
   }
   out.push(
     { id: "home", label: "All initiatives", hint: "home", href: "#/" },
-    { id: "queue", label: "Needs you", hint: "queue", href: "#/queue", keywords: ["queue", "inbox", "attention"] },
-    { id: "automations", label: "Automations", hint: "automations", href: "#/automations", keywords: ["schedule", "jobs", "eval", "measure"] },
-    { id: "remote-runs", label: "Remote runs", hint: "runs", href: "#/runs", keywords: ["openhands", "agent server", "conversation"] },
-    { id: "settings", label: "Settings", hint: "settings", href: "#/settings" },
+    { id: "inbox", label: "Needs you", hint: "inbox", href: "#/inbox", keywords: ["queue", "inbox", "needs you", "attention", "parked", "release"] },
   );
+  if (enabled.automations) {
+    out.push({ id: "automations", label: "Automations", hint: "automations", href: "#/automations", keywords: ["schedule", "jobs", "eval", "measure"] });
+  }
+  if (enabled.openhands) {
+    out.push({ id: "remote-runs", label: "Remote runs", hint: "runs", href: "#/runs", keywords: ["openhands", "agent server", "conversation"] });
+  }
+  out.push({ id: "settings", label: "Settings", hint: "settings", href: "#/settings" });
   for (const s of SETTINGS_SECTIONS) {
     out.push({ id: `settings-${s}`, label: `Settings › ${s}`, hint: "settings", href: "#/settings", section: s });
   }

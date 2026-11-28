@@ -172,7 +172,7 @@ placeholder and needs no Docker and no key. To write real code:
 - **Install Docker** on the box.
 - **Configure a model key** — in the daemon's environment or the project's
   `.env` (see [`agents.md`](agents.md)).
-- **Choose an executor:** `idea executors setup --kind hermes --model <provider/model> --smoke`.
+- **Choose an executor:** `idea setup executor --kind hermes --model <provider/model> --smoke`.
 
 ## 4. Keep it safe
 

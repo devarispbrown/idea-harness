@@ -41,11 +41,19 @@ var IntegrationEventKinds = []string{
 	"outcome.drifted",
 	"initiative.budget_exceeded",
 	"eval.regressed",
+	"autopilot.ready_for_review",
+	"autopilot.escalated",
+	"autopilot.paused",
+	"autopilot.cap_hit",
+	"autopilot.no_progress",
 }
 
-// DefaultSlackEvents is what Slack posts when `events` is unset: every kind a
-// human might act on or want to know about, minus the per-task and
-// "a change set started" chatter that would bury them.
+// DefaultSlackEvents is what Slack and email post when `events` is unset: every
+// kind a human might act on or want to know about, minus the per-task and
+// "a change set started" chatter that would bury them. The autopilot run's five
+// notifications are in it, because an unattended run has to be able to reach
+// the person who started it. With autopilot on, change_set.ready_for_review is
+// not sent (one ping per change set is what autopilot exists to remove).
 var DefaultSlackEvents = []string{
 	"initiative.created",
 	"initiative.needs_judgment",
@@ -62,6 +70,11 @@ var DefaultSlackEvents = []string{
 	"outcome.drifted",
 	"initiative.budget_exceeded",
 	"eval.regressed",
+	"autopilot.ready_for_review",
+	"autopilot.escalated",
+	"autopilot.paused",
+	"autopilot.cap_hit",
+	"autopilot.no_progress",
 }
 
 // SlackConfig is `integrations.slack`.

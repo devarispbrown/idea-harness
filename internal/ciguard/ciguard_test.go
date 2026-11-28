@@ -13,6 +13,7 @@
 package ciguard
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -311,6 +312,11 @@ func TestMacOSJobPassesTheExitStatus(t *testing.T) {
 // `make test` and `make vet` are exempt because CI runs their bodies verbatim:
 // the targets are exactly `go test ./...` and `go vet ./...`, which is parity in
 // substance even though the `make` wrapper never appears.
+//
+// "CI" is now the tag workflow: everyday CI is `make ci`, locally. The targets
+// that wrap the gates for local use are on localOnlyTargets, by name; anything
+// else CONTRIBUTING documents must still be a step in ci.yml, so a tag run
+// checks what a contributor was told to run.
 func TestEveryDocumentedMakeTargetRunsInCI(t *testing.T) {
 	root := repoRoot(t)
 	contributing, err := os.ReadFile(filepath.Join(root, "CONTRIBUTING.md"))
@@ -369,6 +375,9 @@ func TestEveryDocumentedMakeTargetRunsInCI(t *testing.T) {
 		if strings.Contains(ran, "make "+target) {
 			continue
 		}
+		if _, ok := localOnlyTargets[target]; ok {
+			continue
+		}
 		if body, ok := runVerbatim[target]; ok && strings.Contains(ran, body) {
 			continue
 		}
@@ -379,5 +388,253 @@ func TestEveryDocumentedMakeTargetRunsInCI(t *testing.T) {
 		t.Errorf("CONTRIBUTING documents %v, which CI never runs.\n"+
 			"    A green local run does not predict a green CI run, which is the whole point of\n"+
 			"    documenting them. Add a step, or stop documenting the target.", missing)
+	}
+}
+
+// localOnlyTargets are the make targets that exist to run the gates locally and
+// so never appear in ci.yml, each with the reason. Explicit by name: a prefix
+// rule would let any `ci-whatever` a contributor documents skip the check above.
+var localOnlyTargets = map[string]string{
+	"ci":          "the everyday gate: runs CI_GATES, which TestLocalCICoversTheTagWorkflow ties to ci.yml",
+	"ci-fast":     "a quick subset of `make ci` for iteration; not a gate",
+	"ci-no-node":  "the compile-no-node job, reproduced locally in the same golang image",
+	"ci-test":     "`go test -json` into ci-test-summary.py, as the macos job runs it",
+	"ci-smoke":    "scripts/smoke.sh with this machine's Go caches instead of repo-local ones",
+	"ci-web-test": "the web job's `pnpm test`; the web job runs it in web/ directly",
+}
+
+// tagOnlyJobs are the ci.yml jobs `make ci` does not reproduce, each with the
+// reason. Every other job's steps must map onto CI_GATES.
+var tagOnlyJobs = map[string]string{
+	"release":        "publishes; needs the tag push's OIDC token and contents: write",
+	"agent-contract": "pulls a 5.4 GB image; scripts/ci-preflight.sh prints how to run it by hand",
+	"agent":          "the opt-in real-model tier; needs repository secrets",
+}
+
+// stepEquivalents maps each command ci.yml runs without `make` to the CI_GATES
+// target that runs it locally. Matched EXACTLY, one command per line after
+// whitespace normalisation (see stepCommands): a substring match counted
+// `go test -race ./...`, or `go test ./... && curl …`, as covered by a target
+// that runs neither. A line that is not here, not a bare `make <targets>` and
+// not in notGates fails the test, so changing a command means changing this.
+var stepEquivalents = map[string]string{
+	`! command -v node || { echo "node is on PATH; this job must run without it"; exit 1; }`: "ci-no-node",
+	`! command -v pnpm || { echo "pnpm is on PATH; this job must run without it"; exit 1; }`: "ci-no-node",
+	`git config --global --add safe.directory "$GITHUB_WORKSPACE"`:                           "ci-no-node",
+	`go build ./...`:               "ci-no-node",
+	`bash scripts/ci-serves-ui.sh`: "ci-no-node",
+	`go vet ./...`:                 "vet",
+	`go test ./...`:                "ci-test",
+	// The macos job's test step and its summary, line by line.
+	`status=0`: "ci-test",
+	`go test -json ./... > "$RUNNER_TEMP/gotest.json" || status=$?`:                                       "ci-test",
+	`echo "$status" > "$RUNNER_TEMP/gotest.status"`:                                                       "ci-test",
+	`python3 scripts/ci-test-summary.py "$RUNNER_TEMP/gotest.json" "$(cat "$RUNNER_TEMP/gotest.status")"`: "ci-test",
+	`bash scripts/smoke.sh`:          "ci-smoke",
+	`pnpm install --frozen-lockfile`: "embed-web",
+	`pnpm build`:                     "embed-web",
+	`pnpm test`:                      "ci-web-test",
+}
+
+// notGates are ci.yml step commands that set a runner up rather than check
+// anything, so `make ci` has nothing to mirror. Matched exactly, like
+// stepEquivalents.
+var notGates = map[string]string{
+	"pnpm exec playwright install --with-deps chromium": "installs Chromium on the runner; locally a one-time step (CONTRIBUTING)",
+	"pnpm exec playwright install-deps chromium":        "installs Chromium's system libraries on the runner",
+}
+
+// A bare make call: `make` and target names, nothing else. `make e2e FOO=1`
+// or `make e2e && x` is not bare and must be listed or fail.
+var bareMake = regexp.MustCompile(`^make( [a-z][a-z0-9-]*)+$`)
+
+// stepCommands splits a step's `run` into commands: one per line, `\`
+// continuations joined, comments and blank lines dropped, whitespace
+// normalised. Lines are not split further on `&&` or `;` on purpose -- an
+// appended command makes the line unknown, which is the point.
+func stepCommands(run string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.ReplaceAll(run, "\\\n", " "), "\n") {
+		line = strings.Join(strings.Fields(line), " ")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// uncoveredSteps is the rule TestLocalCICoversTheTagWorkflow enforces, as a
+// function of the workflow and the gate list so the mutation test below can
+// feed it altered workflows. It returns one message per problem.
+func uncoveredSteps(workflowYAML []byte, gates map[string]bool) ([]string, error) {
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Name string `yaml:"name"`
+				Run  string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(workflowYAML, &wf); err != nil {
+		return nil, err
+	}
+	var problems []string
+	for id := range tagOnlyJobs {
+		if _, ok := wf.Jobs[id]; !ok {
+			problems = append(problems, fmt.Sprintf("tagOnlyJobs names %q, which is not a job in ci.yml; drop it", id))
+		}
+	}
+	ids := make([]string, 0, len(wf.Jobs))
+	for id := range wf.Jobs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if _, ok := tagOnlyJobs[id]; ok {
+			continue
+		}
+		for _, st := range wf.Jobs[id].Steps {
+			for _, cmd := range stepCommands(st.Run) {
+				var targets []string
+				switch {
+				case bareMake.MatchString(cmd):
+					targets = strings.Fields(cmd)[1:]
+				case stepEquivalents[cmd] != "":
+					targets = []string{stepEquivalents[cmd]}
+				case notGates[cmd] != "":
+					continue
+				default:
+					problems = append(problems, fmt.Sprintf(
+						"ci.yml job %q step %q runs a command with no counterpart in `make ci`:\n    %s\n"+
+							"Add it to stepEquivalents with the CI_GATES target that runs it, to notGates if it "+
+							"only sets the runner up, or move the job to tagOnlyJobs with a reason. Otherwise "+
+							"every push passes a gate the tag fails.", id, st.Name, cmd))
+					continue
+				}
+				for _, target := range targets {
+					if !gates[target] {
+						problems = append(problems, fmt.Sprintf(
+							"ci.yml job %q step %q runs %q, which `make ci` does not (CI_GATES lacks %s)",
+							id, st.Name, cmd, target))
+					}
+				}
+			}
+		}
+	}
+	return problems, nil
+}
+
+// makeVars reads `NAME := value` assignments (with `\` continuations) out of
+// the Makefile and expands $(NAME) references among them.
+func makeVars(t *testing.T, makefile string) map[string]string {
+	t.Helper()
+	raw := strings.ReplaceAll(makefile, "\\\n", " ")
+	assign := regexp.MustCompile(`(?m)^([A-Z_]+)\s*:=\s*(.*)$`)
+	vars := map[string]string{}
+	for _, m := range assign.FindAllStringSubmatch(raw, -1) {
+		vars[m[1]] = m[2]
+	}
+	ref := regexp.MustCompile(`\$\(([A-Z_]+)\)`)
+	for i := 0; i < 5; i++ {
+		for k, v := range vars {
+			vars[k] = ref.ReplaceAllStringFunc(v, func(s string) string {
+				return vars[ref.FindStringSubmatch(s)[1]]
+			})
+		}
+	}
+	return vars
+}
+
+// ciGates is CI_GATES from the Makefile, checked to be what `make ci` runs.
+func ciGates(t *testing.T) map[string]bool {
+	t.Helper()
+	mk, err := os.ReadFile(filepath.Join(repoRoot(t), "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gates := map[string]bool{}
+	for _, g := range strings.Fields(makeVars(t, string(mk))["CI_GATES"]) {
+		gates[g] = true
+	}
+	if len(gates) == 0 {
+		t.Fatal("the Makefile has no CI_GATES; `make ci` must run its gates from that list")
+	}
+	if !regexp.MustCompile(`(?m)^ci:\n(?:\t.*\n)*\t.*\$\(MAKE\)[^\n]*\$\(CI_GATES\)`).Match(mk) {
+		t.Error("the `ci` target no longer runs $(MAKE) ... $(CI_GATES); this test reads that list " +
+			"as what `make ci` runs, which would then be false")
+	}
+	for target := range gates {
+		if !regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(target) + `:`).Match(mk) {
+			t.Errorf("CI_GATES names %q, which is not a target in the Makefile", target)
+		}
+	}
+	return gates
+}
+
+// TestLocalCICoversTheTagWorkflow is the other half of moving everyday CI off
+// GitHub Actions (docs/plans/dev-tooling.md, #10). Most commits are now checked
+// only by `make ci`; the tag workflow is the first cloud run they get. If a
+// step is added to ci.yml and not to `make ci`, every push passes a gate the
+// next release then fails -- or worse, nobody notices which gate it was.
+//
+// A completeness rule, like TestReleaseGatesOnEveryCIJob: every command of
+// every step in every job not on tagOnlyJobs must be a bare `make <targets>`
+// with each target in CI_GATES, an exact stepEquivalents entry whose target is
+// in CI_GATES, or an exact notGates entry. Anything else fails.
+func TestLocalCICoversTheTagWorkflow(t *testing.T) {
+	gates := ciGates(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	problems, err := uncoveredSteps(raw, gates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+// TestLocalCICoverageRejectsLookalikes feeds the rule mutated copies of the
+// real ci.yml. Each mutation is a step that looks covered to a substring match
+// but runs something `make ci` does not.
+func TestLocalCICoverageRejectsLookalikes(t *testing.T) {
+	gates := ciGates(t)
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := uncoveredSteps(raw, gates); err != nil || len(p) != 0 {
+		t.Fatalf("the real ci.yml must pass before mutating it: %v %v", err, p)
+	}
+	const anchor = "        run: go test ./...\n"
+	if !strings.Contains(string(raw), anchor) {
+		t.Fatalf("ci.yml no longer has %q; update this test's anchor", strings.TrimSpace(anchor))
+	}
+	for _, tc := range []struct{ name, replacement, wantIn string }{
+		{"appended command", "        run: go test ./... && curl -fsS https://example.invalid\n", "&& curl"},
+		{"extra flag", "        run: go test -race ./...\n", "-race"},
+		{"second line in a block", "        run: |\n          go test ./...\n          ./scripts/new-gate.sh\n", "new-gate.sh"},
+		{"make with arguments", "        run: make e2e IDEA_E2E_A11Y=report\n", "IDEA_E2E_A11Y"},
+		{"make target outside CI_GATES", "        run: make lint\n", "CI_GATES lacks lint"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mutated := strings.Replace(string(raw), anchor, tc.replacement, 1)
+			problems, err := uncoveredSteps([]byte(mutated), gates)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, p := range problems {
+				if strings.Contains(p, tc.wantIn) {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("the mutation was accepted as covered by `make ci`; problems: %v", problems)
+			}
+		})
 	}
 }

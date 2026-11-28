@@ -30,7 +30,7 @@ func TestModelDefaultIsCuratedAndHintsAtMore(t *testing.T) {
 
 	stdout, _, err := run(t, "model")
 	if err != nil {
-		t.Fatalf("idea model: %v", err)
+		t.Fatalf("idea setup model: %v", err)
 	}
 	if !strings.Contains(stdout, "model-0") || !strings.Contains(stdout, "model-4") {
 		t.Errorf("expected the curated set (first 5) shown:\n%s", stdout)
@@ -41,7 +41,7 @@ func TestModelDefaultIsCuratedAndHintsAtMore(t *testing.T) {
 	if !strings.Contains(stdout, "+15 more") {
 		t.Errorf("expected a count of the hidden models:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "idea model list --all") {
+	if !strings.Contains(stdout, "idea setup model list --all") {
 		t.Errorf("expected a hint pointing at --all:\n%s", stdout)
 	}
 }
@@ -55,7 +55,7 @@ func TestModelAllShowsEveryModel(t *testing.T) {
 	}
 	stdout, _, err := run(t, "model", "list", "--all")
 	if err != nil {
-		t.Fatalf("idea model list --all: %v", err)
+		t.Fatalf("idea setup model list --all: %v", err)
 	}
 	if !strings.Contains(stdout, "model-19") {
 		t.Errorf("expected --all to show the full catalog:\n%s", stdout)
@@ -75,7 +75,7 @@ func TestModelFilterByProviderFlag(t *testing.T) {
 	}
 	stdout, _, err := run(t, "model", "--provider", "openai")
 	if err != nil {
-		t.Fatalf("idea model --provider openai: %v", err)
+		t.Fatalf("idea setup model --provider openai: %v", err)
 	}
 	if strings.Contains(stdout, "Gemini") {
 		t.Errorf("filtered output should not include the other provider:\n%s", stdout)
@@ -95,7 +95,7 @@ func TestModelListFilterByPositional(t *testing.T) {
 	}
 	stdout, _, err := run(t, "model", "list", "gemini")
 	if err != nil {
-		t.Fatalf("idea model list gemini: %v", err)
+		t.Fatalf("idea setup model list gemini: %v", err)
 	}
 	if strings.Contains(stdout, "OpenAI") {
 		t.Errorf("filtered output should not include the other provider:\n%s", stdout)
@@ -128,7 +128,7 @@ func TestModelSmallProviderIsNotTruncated(t *testing.T) {
 	}
 	stdout, _, err := run(t, "model")
 	if err != nil {
-		t.Fatalf("idea model: %v", err)
+		t.Fatalf("idea setup model: %v", err)
 	}
 	if strings.Contains(stdout, "more)") {
 		t.Errorf("a provider with fewer models than the curated count should not be truncated:\n%s", stdout)

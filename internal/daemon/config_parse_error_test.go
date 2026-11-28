@@ -57,7 +57,7 @@ func TestConfigParseErrorIsTypedAndProjectRelative(t *testing.T) {
 
 // The schema half, which is the likelier malformation: a file that is valid
 // YAML and that the schema rejects. `tests_cmd` is not a hypothetical — it is
-// the key this project's own `idea reviews` told users to write.
+// the key this project's own `idea inbox --kind reviews` told users to write.
 //
 // Untyped, this reached every project-scoped route as a 404 carrying raw
 // jsonschema text, and the first version of this fix covered only syntax

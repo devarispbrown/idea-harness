@@ -19,7 +19,11 @@ import DecisionPage from "./DecisionPage";
 import HealthPage from "./HealthPage";
 import ProductHome from "./ProductHome";
 import ChangedPage from "./ChangedPage";
-import QueuePage from "./QueuePage";
+import InboxPage from "./InboxPage";
+import ReleasePage from "./ReleasePage";
+import { useAutopilotData } from "./useAutopilotData";
+import { useExperimental } from "./useExperimental";
+import { experimentalSuggestion } from "./experimental";
 import AutomationsPage from "./AutomationsPage";
 import RemoteRunsPage from "./RemoteRunsPage";
 import BudgetMeter from "./BudgetMeter";
@@ -64,12 +68,17 @@ import LoginPage from "./LoginPage";
 import ProjectSwitcher from "./ProjectSwitcher";
 import { pickProject, rememberProject, rememberedProject } from "./projectSwitch";
 import { daemonDownAfterPoll, daemonLostMessage } from "./daemonStatus";
+import { FRESHNESS_CHECK_MS, freshAt, updatesDelayed, updatesDelayedText } from "./freshness";
 import { verifiedRequirementCount } from "./verify";
 import type { StaleItemRef } from "./staleItems";
 import type { CostsView } from "./cost";
 import type { TimelineEntry } from "./timeline";
 import { setLastVisit } from "./lastVisit";
 import { useProjectChanges } from "./useEventStream";
+
+// The shell's own lists, refetched on every refresh: the data on screen is as
+// fresh as the older of the two (freshness.ts).
+const FRESH_REQUIRED = ["initiatives", "attention"];
 
 interface Project {
   id: string;
@@ -198,6 +207,16 @@ export default function App() {
       daemonDownAfterPoll(Object.values(outcomesRef.current).map((networkError) => ({ networkError }))),
     );
   }, []);
+  // Freshness (freshness.ts): when the shell's own lists were last fetched
+  // successfully. The daemon-lost banner only covers "no response at all";
+  // this is what tells the person that the page is old when the daemon is
+  // answering with errors, or the tab has just woken from sleep.
+  const successesRef = useRef<Record<string, number>>({});
+  const [lastFreshAt, setLastFreshAt] = useState<number | null>(null);
+  const markFresh = useCallback((key: string) => {
+    successesRef.current = { ...successesRef.current, [key]: Date.now() };
+    setLastFreshAt(freshAt(successesRef.current, FRESH_REQUIRED));
+  }, []);
   const forgetOutcome = useCallback((key: string) => {
     const { [key]: _gone, ...rest } = outcomesRef.current;
     outcomesRef.current = rest;
@@ -234,20 +253,22 @@ export default function App() {
       setInitiatives(list);
       setInitiativesLoaded(true);
       reportOutcome("initiatives", false);
+      markFresh("initiatives");
     } catch (e) {
       reportOutcome("initiatives", e instanceof NetworkError);
     }
-  }, [reportOutcome]);
+  }, [reportOutcome, markFresh]);
 
   const loadAttention = useCallback(async (pid: string) => {
     try {
       const res = await get<{ items: InitiativeRollup[] }>(`/projects/${pid}/attention`);
       setAttention(res.items ?? []);
       reportOutcome("attention", false);
+      markFresh("attention");
     } catch (e) {
       reportOutcome("attention", e instanceof NetworkError);
     }
-  }, [reportOutcome]);
+  }, [reportOutcome, markFresh]);
 
   const loadInitiativeData = useCallback(async (pid: string, iniId: string) => {
     const settled = await Promise.allSettled([
@@ -323,6 +344,14 @@ export default function App() {
   useEffect(() => {
     setActiveProject(projectId);
   }, [projectId]);
+  // Which deferred features the sidebar, palette and Settings list. The pages
+  // and their API work either way; this only decides what is offered. Settings
+  // refetches on visit so an edit to harness.yaml shows without a reload.
+  const { enabled: experimental, view: experimentalView } = useExperimental(
+    projectId,
+    route.name === "settings",
+  );
+
   useEffect(() => {
     if (!projectId) return;
     loadInitiatives(projectId);
@@ -375,12 +404,18 @@ export default function App() {
     route.name !== "queue" &&
     route.name !== "automations" &&
     route.name !== "runs"
-      ? route.id
+      ? (route.id ?? "")
       : "";
   const currentInitiative = initiativeId
     ? initiatives.find((i) => i.id === initiativeId) ?? null
     : null;
   const currentInitiativeId = currentInitiative?.id ?? "";
+  // M10 S5: the Inbox and the open initiative's autopilot status, read once
+  // here and handed to every page and widget that shows them.
+  const apData = useAutopilotData(projectId ?? "", currentInitiativeId);
+  const inboxItems = apData.inbox.items;
+  const autopilot = apData.status;
+  const capUsd = apData.capUsd;
   // Every route that names an initiative renders NotFound, and nothing else,
   // when the id resolves to none in this project. Only phase routes used to
   // check: a decision, health, doc, diff or changed link with a stale id
@@ -400,6 +435,14 @@ export default function App() {
       forgetOutcome("wave3-data");
     };
   }, [projectId, currentInitiativeId, loadInitiativeData, loadWave3Data, forgetOutcome]);
+
+  // `#/queue` is the old Needs-you page; the Inbox absorbed it. Replace, not
+  // push, so Back does not land on the redirect again.
+  useEffect(() => {
+    if (route.name !== "queue") return;
+    window.history.replaceState(null, "", withProject("#/inbox", projectIdRef.current));
+    setRoute(currentRoute());
+  }, [route]);
 
   // "Since you were last here" (C1): record this visit's end so, next time
   // Home is viewed, entriesSince() can show what changed after that moment.
@@ -445,6 +488,26 @@ export default function App() {
     const id = setInterval(refresh, projectStreamLive ? 15000 : 2500);
     return () => clearInterval(id);
   }, [projectId, refresh, projectStreamLive]);
+
+  // The Updates delayed check: every 15 s, and at once when the tab comes
+  // back into view, so a laptop that wakes from sleep shows the notice until
+  // its first refresh succeeds rather than up to 15 s later.
+  const [freshNow, setFreshNow] = useState(() => Date.now());
+  const [tabVisible, setTabVisible] = useState(() => typeof document === "undefined" || !document.hidden);
+  useEffect(() => {
+    const tick = () => setFreshNow(Date.now());
+    const id = setInterval(tick, FRESHNESS_CHECK_MS);
+    const onVisibility = () => {
+      setTabVisible(!document.hidden);
+      tick();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+  const delayed = updatesDelayed({ daemonDown, visible: tabVisible, lastFreshAt, now: freshNow });
 
   const phaseSource: PhaseSource = {
     status: currentInitiative?.status ?? "",
@@ -589,15 +652,25 @@ export default function App() {
     : [];
   // Everything waiting on the person across the project: the way into the
   // queue from Home and Settings, and from the top bar on a phone.
-  const needsYou = attention.reduce((n, r) => n + attentionCount(r), 0);
+  // The Inbox, when the daemon has one, is the complete count (it also holds
+  // parked tasks, manual criteria and a release); otherwise the attention sum.
+  const needsYou = inboxItems ? inboxItems.length : attention.reduce((n, r) => n + attentionCount(r), 0);
 
   // P0.1: the current initiative's own open-judgment count, for the strip, and
   // the phase those items live on (where "Needs you" links to).
   const currentRollup = currentInitiativeId ? attention.find((r) => r.id === currentInitiativeId) : undefined;
-  const currentNeedsYou = currentRollup ? attentionCount(currentRollup) : 0;
+  const currentNeedsYou = inboxItems
+    ? inboxItems.filter((i) => i.initiative_id === currentInitiativeId).length
+    : currentRollup
+      ? attentionCount(currentRollup)
+      : 0;
+  // With an Inbox the count links to it; without one, to the phase where the
+  // judgments live (the earlier behaviour).
   const needsYouHref =
     currentInitiativeId && currentNeedsYou > 0
-      ? phaseHref(currentInitiativeId, currentPhase(phaseSource))
+      ? inboxItems
+        ? `#/i/${currentInitiativeId}/inbox`
+        : phaseHref(currentInitiativeId, currentPhase(phaseSource))
       : undefined;
 
   return (
@@ -621,6 +694,14 @@ export default function App() {
         <div className="daemon-down-banner" role="alert">
           {daemonLostMessage(window.location.host)} Nothing will update until it's back — run{" "}
           <code>idea daemon</code> to restart it.
+        </div>
+      )}
+      {delayed && lastFreshAt !== null && (
+        <div className="updates-delayed-banner" role="status">
+          {updatesDelayedText(lastFreshAt)}{" "}
+          <button className="ghost" onClick={refresh}>
+            Refresh
+          </button>
         </div>
       )}
       {demo && (
@@ -654,6 +735,9 @@ export default function App() {
           graphView={route.name === "gaps" || route.name === "outcomes" || route.name === "quality" ? route.name : undefined}
           onNavigate={navigate}
           needsYou={needsYou}
+          autopilot={autopilot}
+          capUsd={capUsd}
+          experimental={experimental}
           switcher={
             <ProjectSwitcher
               projects={projects}
@@ -683,7 +767,12 @@ export default function App() {
               to "where am I, what's waiting on me, what's the one next step",
               on every initiative view (not Home/Settings). */}
           {currentInitiativeId && route.name !== "home" && (
-            <NowNext phaseSource={phaseSource} needsYou={currentNeedsYou} needsYouHref={needsYouHref} />
+            <NowNext
+              phaseSource={phaseSource}
+              needsYou={currentNeedsYou}
+              needsYouHref={needsYouHref}
+              autopilot={autopilot}
+            />
           )}
 
           {currentInitiativeId && (
@@ -714,7 +803,11 @@ export default function App() {
             />
           )}
 
-        {route.name === "settings" && <Settings projectId={projectId} />}
+        {route.name === "settings" && <Settings
+            projectId={projectId}
+            experimental={experimental}
+            experimentalNote={experimentalSuggestion(experimentalView)}
+          />}
 
         {unknownProject && (
           <NotFound
@@ -750,7 +843,12 @@ export default function App() {
           />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "build" && (
-          <BuildPage projectId={projectId} initiativeId={currentInitiative.id} />
+          <BuildPage
+            projectId={projectId}
+            initiativeId={currentInitiative.id}
+            autopilot={autopilot}
+            autopilotUnavailable={apData.unavailable}
+          />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "plan" && (
           <PlanPage
@@ -770,7 +868,12 @@ export default function App() {
           />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "verify" && (
-          <VerifyPage projectId={projectId} initiativeId={currentInitiative.id} />
+          <VerifyPage
+            projectId={projectId}
+            initiativeId={currentInitiative.id}
+            autopilot={autopilot}
+            autopilotUnavailable={apData.unavailable}
+          />
         )}
         {route.name === "phase" && currentInitiative && route.phase !== "define" && route.phase !== "explore" && route.phase !== "build" && route.phase !== "plan" && route.phase !== "design" && route.phase !== "verify" && (
           <PhasePage
@@ -822,7 +925,18 @@ export default function App() {
         {route.name === "changed" && currentInitiative && (
           <ChangedPage projectId={projectId} initiativeId={route.id} />
         )}
-        {route.name === "queue" && <QueuePage projectId={projectId} />}
+        {route.name === "inbox" && !missingInitiative && (
+          <InboxPage projectId={projectId} initiativeId={route.id} inbox={apData.inbox} onReload={apData.reload} />
+        )}
+        {route.name === "release" && currentInitiative && (
+          <ReleasePage
+            projectId={projectId}
+            initiativeId={route.id}
+            autopilot={autopilot}
+            autopilotUnavailable={apData.unavailable}
+            onChanged={apData.reload}
+          />
+        )}
         {route.name === "automations" && <AutomationsPage projectId={projectId} />}
         {route.name === "runs" && <RemoteRunsPage projectId={projectId} initiatives={initiatives} />}
         {/* The Product Graph views (lineage, gaps, outcomes, quality). */}
@@ -834,7 +948,7 @@ export default function App() {
         {route.name === "quality" && currentInitiative && <QualityPage projectId={projectId} initiativeId={route.id} />}
         </main>
 
-        <CommandPalette initiativeId={currentInitiativeId} onNavigate={navigate} />
+        <CommandPalette initiativeId={currentInitiativeId} onNavigate={navigate} experimental={experimental} />
         <ShortcutsDialog />
       </div>
     </div>

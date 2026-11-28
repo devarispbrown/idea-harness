@@ -232,7 +232,7 @@ func (s *Server) handleUnderstanding(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini)
+	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini, pr.blobs)
 	if err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -251,7 +251,7 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini)
+	u, err := projection.BuildUnderstanding(r.Context(), pr.db, ini, pr.blobs)
 	if err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -340,13 +340,13 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		g.StaleItems = refs
-		// review M5: `idea revise-plan` refuses once any change set holds work
+		// review M5: `idea reject PLAN` refuses once any change set holds work
 		// (workflow.changeSetsHoldingWork), so telling the user to run it here
 		// would just send them at a guaranteed refusal. Point at what is
 		// actually available instead: acknowledge the stale items, or re-run
 		// the affected tasks so their change sets are regenerated fresh.
 		//
-		// ICP re-run defect: this used to name `idea revise-plan` unconditionally,
+		// ICP re-run defect: this used to name `idea reject PLAN` unconditionally,
 		// including on an initiative with no execution plan yet at all -- a PRD
 		// decision reopened while still `approved` marks its requirement stale
 		// immediately, before design or planning has even run. revise-plan
@@ -359,11 +359,11 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		if ini.Status != domain.InitiativePlanApproved && ini.Status != domain.InitiativeNeedsHumanJudgment {
 			advice = "Acknowledge the items; they will be incorporated when the execution plan is generated."
 		} else {
-			advice = "Run `idea revise-plan` and review before continuing, or acknowledge the items."
+			advice = "Run `idea reject PLAN` and review before continuing, or acknowledge the items."
 			if cses, err := pr.db.ListChangeSets(r.Context(), ini.ID); err == nil {
 				for _, cs := range cses {
 					if cs.Status.HoldsWork() {
-						advice = "`idea revise-plan` is unavailable once a change set holds work; " +
+						advice = "`idea reject PLAN` is unavailable once a change set holds work; " +
 							"acknowledge the items, or re-run the affected tasks so their change sets are regenerated."
 						break
 					}
@@ -418,7 +418,7 @@ func secretSweepGuidanceDetail(findings []domain.Finding) string {
 		}
 		detail := fmt.Sprintf("The secret sweep denied it: %s.", f.Finding)
 		if f.SecretOverridable {
-			detail += " If this is not really a secret, `idea disposition <finding> not_a_secret` lets you mark it \"not a secret\" to allow it."
+			detail += " If this is not really a secret, `idea resolve <finding> not_a_secret` lets you mark it \"not a secret\" to allow it."
 		}
 		return detail
 	}
@@ -1537,6 +1537,10 @@ func (s *Server) handleListRequirements(w http.ResponseWriter, r *http.Request) 
 	}
 	list, err := pr.db.ListRequirements(r.Context(), ini.ID)
 	if err != nil {
+		s.writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := projection.AttachCriterionEvidence(r.Context(), pr.db, pr.blobs, list); err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
@@ -3554,6 +3558,8 @@ func (s *Server) handleResolveConflict(w http.ResponseWriter, r *http.Request) {
 			s.writeErr(w, http.StatusConflict, err)
 			return
 		}
+		// The rejected change set's task is open again: autopilot carries on.
+		s.rt.startAutopilot(pr, projectID, cs.InitiativeID)
 		writeJSON(w, http.StatusOK, map[string]string{"status": string(domain.ChangeSetRejected)})
 	case "retry":
 		opID, err := s.rt.RetryConflictedApply(r.Context(), projectID, cs.InitiativeID, cs.ID)
@@ -3644,7 +3650,7 @@ func (s *Server) handleReviewChangeSet(w http.ResponseWriter, r *http.Request) {
 	// this handler used to mean the daemon always finished the work while the
 	// CLI's own 60s http.Client timed out waiting for the response -- a
 	// brand-new command that appeared to fail on every use. 202 + operation_id
-	// is the same shape `idea apply`/`idea execute` already answer with, so
+	// is the same shape `idea apply`/`idea run` already answer with, so
 	// the CLI can wait/watch/cancel it instead of racing a fixed timeout.
 	if body.Verdict == "rerun" {
 		if body.AcceptFindings {
@@ -3691,6 +3697,9 @@ func (s *Server) handleReviewChangeSet(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	// A verdict that reopens the task, or approves the change set, releases a
+	// parked autopilot run.
+	s.rt.startAutopilot(pr, r.PathValue("projectId"), cs.InitiativeID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reviewed"})
 }
 
@@ -3730,7 +3739,7 @@ func applyStateMessage(cs *domain.ChangeSet) string {
 	case domain.ChangeSetApplied:
 		return "change set " + cs.HumanID + " is already applied; `idea revert " + cs.HumanID + "` rolls it back"
 	case domain.ChangeSetApplying:
-		return "change set " + cs.HumanID + " is being applied; `idea changes` shows when it lands"
+		return "change set " + cs.HumanID + " is being applied; `idea show change` shows when it lands"
 	case domain.ChangeSetReviewRequired:
 		// ICP re-run defect #1: a change set whose adversarial review never
 		// completed (Execute's own review call errored, most often cancelled
@@ -3740,9 +3749,9 @@ func applyStateMessage(cs *domain.ChangeSet) string {
 		if !cs.ReviewCompleted() {
 			return "change set " + cs.HumanID + " never finished its adversarial review (" + cs.ReviewNeverCompletedCause() + "): `idea review " + cs.HumanID + " rerun`, then approve"
 		}
-		return "change set " + cs.HumanID + " needs approval first: `idea review " + cs.HumanID + " approve`"
+		return "change set " + cs.HumanID + " needs approval first: `idea approve " + cs.HumanID + "`"
 	case domain.ChangeSetRejected, domain.ChangeSetChangesRequested:
-		return "change set " + cs.HumanID + " was " + string(cs.Status) + "; `idea reviews` shows why"
+		return "change set " + cs.HumanID + " was " + string(cs.Status) + "; `idea inbox --kind reviews` shows why"
 	default:
 		return "change set " + cs.HumanID + " cannot be applied from status " + string(cs.Status)
 	}
@@ -3759,11 +3768,11 @@ func applyStateMessage(cs *domain.ChangeSet) string {
 func revertStateMessage(cs *domain.ChangeSet) string {
 	switch cs.Status {
 	case domain.ChangeSetReverted:
-		return "change set " + cs.HumanID + " is already reverted; `idea changes` shows the current state"
+		return "change set " + cs.HumanID + " is already reverted; `idea show change` shows the current state"
 	case domain.ChangeSetApproved, domain.ChangeSetReviewRequired:
 		return "change set " + cs.HumanID + " was never applied, so there is nothing to roll back"
 	case domain.ChangeSetApplying:
-		return "change set " + cs.HumanID + " is still being applied; `idea changes` shows when it lands"
+		return "change set " + cs.HumanID + " is still being applied; `idea show change` shows when it lands"
 	case domain.ChangeSetConflicted:
 		return "change set " + cs.HumanID + " conflicted during apply and was already rolled back"
 	default:
@@ -3961,7 +3970,7 @@ func (s *Server) handleUpdateExecutors(w http.ResponseWriter, r *http.Request) {
 		OpenHandsTimeoutSeconds      *int                      `json:"openhands_timeout_seconds"`
 		MCPServers                   *[]config.MCPServerConfig `json:"mcp_servers"`
 		// MaxParallel sets execute.max_parallel: how many independent ready
-		// tasks `idea execute` runs at once (<=0 means the default 1).
+		// tasks `idea run` runs at once (<=0 means the default 1).
 		MaxParallel *int `json:"max_parallel"`
 	}
 	if err := decodeStrict(r.Body, &body); err != nil {

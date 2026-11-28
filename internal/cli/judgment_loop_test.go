@@ -116,7 +116,7 @@ func TestAnswerRejectsAnUnknownQuestion(t *testing.T) {
 	if err == nil {
 		t.Fatal("want an error for an unknown question, got nil")
 	}
-	if !strings.Contains(err.Error(), "idea questions") {
+	if !strings.Contains(err.Error(), "idea inbox --kind questions") {
 		t.Errorf("error should point at `idea questions`, got: %v", err)
 	}
 }

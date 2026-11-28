@@ -318,14 +318,14 @@ export function nextAction(src: PhaseSource): { action: string; command?: string
     case "complete":
       return { action: "Done — review what shipped." };
     case "failed":
-      return { action: "Re-run the failed step.", command: "idea retry" };
+      return { action: "Re-run the failed step.", command: "idea run --retry" };
     case "running":
       return { action: "Building — watch it live.", command: "idea watch" };
     case "needs_human_judgment":
       switch (src.judgmentReason) {
         case "plan_review":
         case "plan_dependencies":
-          return { action: "Approve or revise the plan.", command: "idea approve-plan" };
+          return { action: "Approve or revise the plan.", command: "idea approve PLAN" };
         case "verification":
           return { action: "Record verification evidence.", command: "idea verify" };
         case "budget_exceeded":
@@ -334,10 +334,10 @@ export function nextAction(src: PhaseSource): { action: string; command?: string
           return { action: "Approve or revise the PRD.", command: "idea approve" };
       }
     case "plan_approved":
-      return { action: "Run the next task to build.", command: "idea execute" };
+      return { action: "Run the next task to build.", command: "idea run" };
     case "approved":
-      return { action: "Advance to the execution plan.", command: "idea advance" };
+      return { action: "Advance to the execution plan.", command: "idea run" };
     default:
-      return { action: "Keep shaping the idea.", command: "idea next" };
+      return { action: "Keep shaping the idea.", command: "idea run" };
   }
 }

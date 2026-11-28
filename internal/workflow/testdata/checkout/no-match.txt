@@ -1,0 +1,5 @@
+running shop-checks
+step 1 of 3: warming caches
+step 2 of 3: probing the ledger
+step 3 of 3: the ledger total differs from the order total by 5
+done

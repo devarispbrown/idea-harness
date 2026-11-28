@@ -403,7 +403,7 @@ func TestStartInitiativeWithDocsRejectsOversizedAtomically(t *testing.T) {
 
 // TestStartInitiativeWithDocsFailsRatherThanStranding covers the window
 // ordering cannot: a failure after CreateInitiative. The row must not be left
-// in `running`, because `idea retry` requires `failed` and nothing else can
+// in `running`, because `idea run --retry` requires `failed` and nothing else can
 // reach it.
 //
 // Sabotage is at the SQL level because projectRuntime.db is a concrete

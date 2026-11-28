@@ -16,6 +16,12 @@ import (
 // ActorOrchestrator is the default event actor for deterministic workflow steps.
 const ActorOrchestrator = "orchestrator"
 
+// ActorAutopilot is the actor of every transition autopilot makes in place of
+// a human: approving a PRD, a plan or a change set, applying it, or sending it
+// back to the agent. Counting HumanActor transitions therefore counts the
+// human actions of a run, and autopilot's own are never among them.
+const ActorAutopilot = "autopilot"
+
 // HumanActor is the actor identity for human actions (§11, §15).
 const HumanActor = "human"
 
@@ -647,7 +653,7 @@ func (db *DB) CreateRequirement(ctx context.Context, r *domain.Requirement) erro
 			INSERT INTO requirements
 				(id, initiative_id, code, statement, acceptance_criteria_json, priority, status, source_assertion_id, provenance_json, produced_by_run_id, superseded_by, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			r.ID, r.InitiativeID, r.Code, r.Statement, mustJSON(r.AcceptanceCriteria), r.Priority, r.Status,
+			r.ID, r.InitiativeID, r.Code, r.Statement, mustJSON(storedCriteria(r.AcceptanceCriteria)), r.Priority, r.Status,
 			r.SourceAssertionID, mustJSON(r.Provenance), r.ProducedByRun, r.SupersededBy, r.CreatedAt.UnixMilli())
 		if err != nil {
 			return err
@@ -837,7 +843,7 @@ func (db *DB) UpdateRequirement(ctx context.Context, r *domain.Requirement) erro
 			Scan(&curStatement, &curCriteriaJSON, &curStatus); err != nil {
 			return err
 		}
-		newCriteriaJSON := mustJSON(r.AcceptanceCriteria)
+		newCriteriaJSON := mustJSON(storedCriteria(r.AcceptanceCriteria))
 		subjectChanged := curStatement != r.Statement || curCriteriaJSON != newCriteriaJSON
 		reopenVerification := subjectChanged && curStatus != domain.RequirementDraft && curStatus != domain.RequirementRemoved
 		var revisedAt *int64

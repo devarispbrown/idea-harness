@@ -56,11 +56,11 @@ func (e *Engine) measureDimension(ctx context.Context, initiativeID string, d do
 // qualityImage is the toolchain image sandboxed quality commands run in:
 // check.image, or the one detected from the project's toolchain markers --
 // the same resolution the build/test checks use.
-func (e *Engine) qualityImage() (image, note string) {
+func (e *Engine) qualityImage(root string) (image, note string) {
 	if img := e.snapshotConfig().cfg.Check.Image; img != "" {
 		return img, ""
 	}
-	return detectToolchainImage(e.workspaceRoot)
+	return detectToolchainImage(root)
 }
 
 // verifyCacheEnv moves the package caches into the fresh copy, so what a
@@ -120,7 +120,7 @@ func (e *Engine) sandboxReady(ctx context.Context, snap *qualitySnapshot) (Quali
 	if !sb.Available(ctx) {
 		return nil, "", "Docker is not available, so nothing could run in the sandbox"
 	}
-	image, note := e.qualityImage()
+	image, note := e.qualityImage(snap.root)
 	if image == "" {
 		return nil, "", "no sandbox image: set check.image (" + note + ")"
 	}
@@ -168,7 +168,7 @@ func (e *Engine) measureSetup(ctx context.Context, snap *qualitySnapshot) []doma
 		}
 		if runnable(cmds) == 0 {
 			documented = false
-			b, t := detectCheckCommands(e.workspaceRoot)
+			b, t := detectCheckCommands(snap.root)
 			for _, dc := range []detectedCommand{b, t} {
 				if dc.Cmd != "" {
 					cmds = append(cmds, quality.SetupCommand{Cmd: dc.Cmd, Path: dc.Source})

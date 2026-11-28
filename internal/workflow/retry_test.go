@@ -21,7 +21,7 @@ func countCalls(fp *model.FakeProvider, schemaName string) int {
 }
 
 // TestRetryResumesAfterTheLastCompletedPhase pins the ICP walkthrough finding:
-// a provider failure mid-PRD-authoring, followed by `idea retry`, used to
+// a provider failure mid-PRD-authoring, followed by `idea run --retry`, used to
 // restart the whole framing→research→PRD slice from scratch -- re-asking
 // framing's clarifying questions and re-running research that had already
 // succeeded, which from the outside looked like the human's prior answers had

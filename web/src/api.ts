@@ -93,11 +93,23 @@ async function callFetch(input: string, init?: RequestInit): Promise<Response> {
   }
 }
 
+// HttpError is an error response that arrived: it is an ordinary Error (its
+// message is the daemon's own), plus the status, so a caller can tell "this
+// daemon has no such endpoint" (404) from "it failed this time" (anything else).
+export class HttpError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "HttpError";
+    this.status = status;
+  }
+}
+
 async function throwOnError(res: Response): Promise<void> {
   if (!res.ok) {
     noteUnauthorized(res);
     const text = await res.text();
-    throw new Error(unwrapError(text, res.status, res.statusText));
+    throw new HttpError(unwrapError(text, res.status, res.statusText), res.status);
   }
 }
 

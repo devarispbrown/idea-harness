@@ -55,9 +55,9 @@ const blastRadiusExampleLimit = 10
 // Snapshots taken BEFORE the agent runs use fsdiff.Snapshot with no options:
 // that content came from seedWorkRoot, which already applied the workspace's
 // ignore rules once when it copied the files in.
-func (e *Engine) afterRunSnapshotOptions() []fsdiff.SnapshotOption {
+func (e *Engine) afterRunSnapshotOptions(root string) []fsdiff.SnapshotOption {
 	return []fsdiff.SnapshotOption{
-		fsdiff.WithWorkspaceIgnore(e.workspaceRoot),
+		fsdiff.WithWorkspaceIgnore(root),
 		fsdiff.WithSanityCap(snapshotSanityMaxFiles, snapshotSanityMaxBytes),
 	}
 }
@@ -112,6 +112,9 @@ func (e *Engine) selectExecutor() (executor.Executor, error) {
 func (e *Engine) selectExecutorResolved(ctx context.Context) (executor.Executor, ExecutorResolution, error) {
 	res := e.ResolveExecutor(ctx)
 	ex, err := e.executorFor(config.ExecutorKind(res.Resolved), res.Image)
+	if err == nil && e.testWrapExecutor != nil {
+		ex = e.testWrapExecutor(ex)
+	}
 	return ex, res, err
 }
 
@@ -132,14 +135,14 @@ func (e *Engine) executorFor(kind config.ExecutorKind, image string) (executor.E
 		// planner's model call had already been paid for.
 		if image == "" && executor.DefaultAgentImage(string(kind)) == "" {
 			if kind == config.ExecutorACP {
-				return nil, fmt.Errorf("executor: acp has no default image; set one with idea executors setup --kind acp --image <image> --acp-command <argv> --model %s --yes", model)
+				return nil, fmt.Errorf("executor: acp has no default image; set one with idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --yes", model)
 			}
-			return nil, fmt.Errorf("executor: %s has no default image; set one with idea executors setup --kind %s --image <image> --model %s --yes",
+			return nil, fmt.Errorf("executor: %s has no default image; set one with idea setup executor --kind %s --image <image> --model %s --yes",
 				kind, kind, model)
 		}
 		if kind == config.ExecutorACP && len(e.cfg.Executor.ACP.Command) == 0 {
 			return nil, fmt.Errorf("executor: acp needs executor.acp.command, the agent's argv inside %s (e.g. [claude-code-acp]); "+
-				"set it with idea executors setup --kind acp --image %s --acp-command <argv> --yes", image, image)
+				"set it with idea setup executor --kind acp --image %s --acp-command <argv> --yes", image, image)
 		}
 		// A key variable that resolves to nothing is refused here, not left to
 		// the agent. Hermes exits 0 after a 401, so a keyless start of a keyed
@@ -221,7 +224,7 @@ func (e *Engine) executorFor(kind config.ExecutorKind, image string) (executor.E
 
 // errOpenHandsURL is the refusal for kind openhands with no server.
 var errOpenHandsURL = errors.New("executor: openhands needs executor.openhands.url, the Agent Server to run on; " +
-	"set it with idea executors setup --kind openhands --url <agent-server-url> --yes")
+	"set it with idea setup executor --kind openhands --url <agent-server-url> --yes")
 
 // ErrNoReadyTask is what nextReadyTask returns when the initiative has nothing
 // runnable. A sentinel rather than a bare error so callers can tell it from the
@@ -324,9 +327,9 @@ func (e *Engine) taskHasAppliedChangeSet(ctx context.Context, taskID string) (bo
 // stack it was working in at all, or even that it was joining an existing
 // project rather than starting from nothing).
 func (e *Engine) runPlanner(ctx context.Context, initiativeID string, task domain.Task) (string, error) {
-	stack := detectStack(e.workspaceRoot)
-	scale := projectScaleOf(ctx, e.workspaceRoot)
-	projectContext := proportionateContext(scale, stack, projectConventions(e.workspaceRoot))
+	stack := detectStack(e.rootFor(initiativeID))
+	scale := projectScaleOf(ctx, e.rootFor(initiativeID))
+	projectContext := proportionateContext(scale, stack, projectConventions(e.rootFor(initiativeID)))
 
 	// ICP re-run defect H: a founder-journey run answered "keys in an env
 	// var" and the implementer built a JSON config file instead, because
@@ -392,8 +395,22 @@ func (e *Engine) runPlanner(ctx context.Context, initiativeID string, task domai
 	// run -- naming the actual commands here removes any reason to install
 	// one. This is deliberately the only addition this defect makes to the
 	// brief; it does not touch the rest of runPlanner's assembly above.
-	b.WriteString(checkCommandsBriefNote(e.cfg, e.workspaceRoot))
+	b.WriteString(checkCommandsBriefNote(e.cfg, e.rootFor(initiativeID)))
+	// Deterministic like its neighbour: the rule the suppression finding
+	// (deny.go, recordSuppressionFindings) enforces after the run.
+	b.WriteString(testIntegrityBriefNote())
 	return b.String(), nil
+}
+
+// testIntegrityBriefNote tells the implementer to fix a failing check's cause
+// rather than hide it. The harness detects the hiding (a skipped, focused or
+// removed test, an edited check command) and holds the change set for a
+// human, so this is the warning before the gate, not the gate.
+func testIntegrityBriefNote() string {
+	return "If a build or test check fails, fix the cause. Do not skip, delete, focus, or weaken tests or checks, " +
+		"and do not add lint/type-check suppressions to make a check pass. The harness detects these and holds the " +
+		"change set for a human. If a test is wrong or obsolete because of this task, say so in your final message, " +
+		"and change it only as part of the task.\n"
 }
 
 // checkCommandsBriefNote tells the implementer which build/test commands the
@@ -505,6 +522,12 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// below), the same lifetime as SetModelOverride/clearModelOverride for retry.
 	defer e.clearNoteOverride(initiativeID)
 
+	// An autopilot initiative works in its own release worktree, never in the
+	// user's checkout; create it before anything reads the workspace.
+	if _, err := e.EnsureAutopilotWorkspace(ctx, initiativeID); err != nil {
+		return domain.ChangeSet{}, err
+	}
+
 	// In a wave, independent peers run concurrently from the same base, so a
 	// peer's open change set is expected, not a refusal; overlapping edits are
 	// caught at apply by fsdiff.StaleBase. Serial Execute keeps the guard.
@@ -597,7 +620,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
-	// D-a: an optional human note on `idea execute`/`POST .../execute`, steering
+	// D-a: an optional human note on `idea run`/`POST .../execute`, steering
 	// this one retry of the task (ICP finding "Retries. There was no way to
 	// steer a retry."). Appended to the implementer's brief, exactly as the
 	// wave 3 contract specifies, and cleared once Execute returns so it never
@@ -619,6 +642,13 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if held := e.takePendingNotes(ctx, initiativeID, task.ID); len(held) > 0 {
 		note = strings.TrimSpace(note + "\n\n" + strings.Join(held, "\n\n"))
 	}
+	// What the harness verified about the check that rejected the task's
+	// previous change set (checkfeedback.go). A section of its own, not part of
+	// the note: the run's recorded note stays what a human wrote.
+	checkFeedback := e.priorCheckFeedback(ctx, prior)
+	if checkFeedback.Text != "" {
+		brief += "\n\n" + checkFeedback.Text
+	}
 	if note != "" {
 		brief += "\n\nNote from the human, for this run only:\n" + note
 	}
@@ -635,7 +665,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		Brief:         brief,
 		WorkRoot:      filepath.Join(root, "work", initiativeID, task.ID),
 		ExtraFiles:    e.testExtraFiles,
-		ProjectRoot:   e.workspaceRoot,
+		ProjectRoot:   e.rootFor(initiativeID),
 	}
 
 	// Record a durable run for the implementer step (review B7). The run is
@@ -657,7 +687,19 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	agentSucceeded := false
 	defer func() {
 		if !agentSucceeded {
-			_ = e.db.SetRunStatus(context.Background(), agentRunID, domain.RunFailed, "implementer")
+			bg := context.Background()
+			// A run that failed, timed out or was cancelled still took wall time,
+			// and autopilot's minute cap counts it: record the duration (the success
+			// path writes its own manifest first, so one is never written twice).
+			if _, err := e.db.GetRunManifest(bg, agentRunID); err != nil {
+				spec := e.implementerModel()
+				_ = e.db.CreateRunManifest(bg, &domain.RunManifest{
+					RunID: agentRunID, RequestedModel: spec, ActualModel: spec,
+					Usage:     domain.RunUsage{DurationMS: time.Since(agentStart).Milliseconds()},
+					StartedAt: agentStart, FinishedAt: time.Now().UTC(),
+				})
+			}
+			_ = e.db.SetRunStatus(bg, agentRunID, domain.RunFailed, "implementer")
 		}
 	}()
 
@@ -674,12 +716,16 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		rec.Emit(domain.RunEvent{Kind: domain.RunEventMessage, Source: domain.RunEventSourceUser, Status: domain.SteeringQueued,
 			Title: "Note for this run", Detail: note})
 	}
+	if checkFeedback.Text != "" {
+		rec.Emit(domain.RunEvent{Kind: domain.RunEventMessage, Source: domain.RunEventSourceHarness,
+			Title: "Check results from " + checkFeedback.HumanID, Detail: checkFeedback.Text})
+	}
 
 	// Snapshot the isolated work root BEFORE the executor runs, so the
 	// orchestrator computes the real diff itself — never trusting the executor's
 	// self-declaration (review B3).
 	// The agent works on a fresh copy of the workspace (see seed.go).
-	seedSkipped, err := seedWorkRoot(ctx, e.workspaceRoot, req.WorkRoot, e.detectCredential)
+	seedSkipped, err := seedWorkRoot(ctx, e.rootFor(initiativeID), req.WorkRoot, e.detectCredential)
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
@@ -817,7 +863,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// afterRunSnapshotOptions applies the workspace's own .gitignore and a
 	// sanity cap on top of fsdiff's always-on default exclusions (review
 	// defect #2).
-	after, err := fsdiff.Snapshot(req.WorkRoot, e.afterRunSnapshotOptions()...)
+	after, err := fsdiff.Snapshot(req.WorkRoot, e.afterRunSnapshotOptions(e.rootFor(initiativeID))...)
 	if err != nil {
 		return domain.ChangeSet{}, fmt.Errorf("workflow: execute: snapshot after: %w", err)
 	}
@@ -930,8 +976,9 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	checksBlocked := false
 	if !sweepBlocked && !tooManyFiles {
 		e.setStage(ctx, initiativeID, "Running checks")
-		checks, blocked := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
+		checks, blocked, fullOutput, verifyResults := e.runDeterministicChecks(ctx, cs, req.WorkRoot, files)
 		checksBlocked = blocked
+		verifyOutputSwept := false
 		for _, f := range checks {
 			f := f
 			// The build/test command output is attacker-influenced (agent-produced
@@ -947,10 +994,19 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			// false, kept for the same mutation-check reason as its other call
 			// sites.
 			checkOutputPath := "output of " + f.Category
-			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, f.Evidence), allowlist)
+			// The whole output, not the capped evidence (runDeterministicChecks);
+			// a check that stored nothing of its own (patch_applies) has none.
+			swept := f.Evidence
+			if full, ok := fullOutput[checkRawKey(f)]; ok && full != "" {
+				swept = full
+			}
+			rawMatches := filterAllowlisted(e.scanTextForCredentials(checkOutputPath, swept), allowlist)
 			rawBlocking, rawAdvisory := splitCredentialMatches(rawMatches)
 			rawCred := len(rawBlocking) > 0
-			rawSignals := risk.RiskSignals(ctx, "", f.Evidence)
+			if f.Category == "acceptance" && (rawCred || len(rawAdvisory) > 0) {
+				verifyOutputSwept = true
+			}
+			rawSignals := risk.RiskSignals(ctx, "", swept)
 			if rawCred || hasBlockingRiskSignal(rawSignals) {
 				f.Code = sweepDenyCode(rawCred)
 				f.Severity = domain.SeverityHigh
@@ -997,6 +1053,11 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 					return domain.ChangeSet{}, err
 				}
 			}
+		}
+		// After the sweep has read every check's complete output: nothing is
+		// recorded from output that matched a credential pattern.
+		if !verifyOutputSwept {
+			e.recordVerifyResults(ctx, cs, verifyResults)
 		}
 	}
 
@@ -1068,17 +1129,30 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		return domain.ChangeSet{}, err
 	}
 
-	// A protected (auto-executing) path and personal data in the produced
-	// content: neither rejects the change set, both block its approval until
-	// a human has looked (deny.go). Read from the work root, like the
-	// credential sweep above, so a change set the sweep denied is covered too.
-	if err := e.recordProducedContentFindings(ctx, cs, files, func(fc domain.FileChange) (string, bool) {
+	// A protected (auto-executing) path, personal data, and a suppressed or
+	// removed test in the produced content: none rejects the change set; each
+	// blocks its approval until a human has looked (deny.go). Read from the
+	// work root, like the credential sweep above, so a change set the sweep
+	// denied is covered too. The base is read raw (rawBaseContent), never
+	// through the redactor.
+	readPost := func(fc domain.FileChange) (string, bool) {
 		content, err := os.ReadFile(filepath.Join(req.WorkRoot, filepath.FromSlash(fc.Path)))
 		if err != nil {
 			return "", false
 		}
 		return string(content), true
-	}); err != nil {
+	}
+	readBase := func(fc domain.FileChange) (string, bool) {
+		data, ok := e.rawBaseContent(fc)
+		return string(data), ok
+	}
+	if err := e.recordProducedContentFindings(ctx, cs, files, readPost, readBase); err != nil {
+		return domain.ChangeSet{}, err
+	}
+	// The same detector, narrowed to what the acceptance criteria's verify
+	// commands run: a blocking finding when the change set deletes, skips or
+	// edits it. Like the checks above, it needs no review to be seen.
+	if err := e.recordVerifyTamperFindings(ctx, cs, files, readPost, readBase); err != nil {
 		return domain.ChangeSet{}, err
 	}
 
@@ -1103,7 +1177,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		// ways forward -- never a bare "diff too large". A system-deny code
 		// (DenyCodeBlastRadius) like the secret sweep's, not something a
 		// human disposition can accept past: the way through is splitting
-		// the task or raising the configured limit, so `idea reviews` /
+		// the task or raising the configured limit, so `idea inbox --kind reviews` /
 		// `idea status` show this exactly like a secret-sweep denial.
 		if tooManyFiles {
 			if err := e.db.CreateFinding(ctx, &domain.Finding{
@@ -1157,7 +1231,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			return domain.ChangeSet{}, err
 		}
 		// ICP re-run defect A: the adversarial reviewer used to run again on
-		// every `idea review <CHG-n> approve` call -- a fresh model call (15s
+		// every `idea approve <CHG-n>` call -- a fresh model call (15s
 		// - 2.5min, real spend: 64% of model spend on the run that found
 		// this) that persisted a fresh set of findings every time, with no
 		// memory of what a human had already dispositioned. A finding a
@@ -1189,7 +1263,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			// task (marked done below, same as a completed review) instead
 			// of returning early and leaving the task re-pickable forever
 			// with a change set stuck in review_required and no recorded
-			// reason. The human's way forward is `idea review <id> approve
+			// reason. The human's way forward is `idea approve <id>
 			// --accept-findings` (domain.ChangeSet.ReviewUnavailable) or
 			// `idea review <id> rerun` to try again.
 			if err := e.db.SetChangeSetReviewUnavailable(ctx, cs.ID, unavailable.Error(), store.ActorOrchestrator); err != nil {
@@ -1218,6 +1292,20 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 				return domain.ChangeSet{}, err
 			}
 		}
+	}
+
+	// Autopilot's gate (autopilot.go): the one decision point for approving a
+	// change set without a human. It runs right after the adversarial review,
+	// while the change set is still review_required, and only moves it to
+	// approved; the apply follows below, once the task and the run are
+	// recorded. With autopilot off this is skipped and nothing here changes.
+	autoApproved := false
+	if !rejected && !e.testSkipAutopilotGate && e.snapshotConfig().cfg.Autopilot.Enabled {
+		approved, err := e.autopilotGate(ctx, cs.ID)
+		if err != nil {
+			return domain.ChangeSet{}, err
+		}
+		autoApproved = approved
 	}
 
 	switch {
@@ -1296,6 +1384,18 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		return domain.ChangeSet{}, err
 	}
 	agentSucceeded = true
+
+	// The apply half of the gate. A failure is not an error of this run: the
+	// change set is left approved or conflicted and the autopilot driver
+	// settles it (apSettleOne), exactly as it does after a restart.
+	if autoApproved {
+		if err := e.ApplyChangeSet(ctx, initiativeID, cs.ID); err != nil {
+			if ctx.Err() != nil {
+				return domain.ChangeSet{}, err
+			}
+			e.recordAutopilot(ctx, initiativeID, "apply of "+cs.HumanID+" failed: "+err.Error())
+		}
+	}
 
 	got, err := e.db.GetChangeSet(ctx, cs.ID)
 	if err != nil {
@@ -1600,7 +1700,7 @@ func secretSweepRecommendation(m security.CredentialFinding) string {
 
 // blastRadiusFinding is the Finding headline for a blast-radius refusal
 // (review C): names the change set, the actual count, and the limit it
-// exceeded -- `idea reviews`/`idea status` render this field as the
+// exceeded -- `idea inbox --kind reviews`/`idea status` render this field as the
 // finding's own headline, so it is the one sentence a human reads first.
 func blastRadiusFinding(humanID string, count, limit int) string {
 	return fmt.Sprintf("%s touches %d files, over execute.max_files (%d)", humanID, count, limit)
@@ -1611,7 +1711,7 @@ func blastRadiusFinding(humanID string, count, limit int) string {
 // split the task, or raise the configured limit -- never a bare "diff too
 // large" with no path out. The split endpoint is named because there is no
 // CLI verb for it yet in this tree (item D, landing separately); `idea
-// status`/`idea reviews` show this finding either way.
+// status`/`idea inbox --kind reviews` show this finding either way.
 func blastRadiusRecommendation(taskCode string, limit int) string {
 	return fmt.Sprintf(
 		"split %s into smaller tasks (`POST .../tasks/{id}/split`) and execute each piece, "+
@@ -1840,21 +1940,8 @@ type StructuredFile struct {
 // otherwise be diffed as the base, and the user's own edits would appear,
 // reversed, as the agent's.
 func (e *Engine) baseContent(fc domain.FileChange) (string, bool) {
-	if fc.BaseDigest == "" {
-		return "", true
-	}
-	var data []byte
-	if e.contentBlobs() != nil {
-		if d, err := e.contentBlobs().Get(fc.BaseDigest); err == nil {
-			data = d
-		}
-	}
-	if data == nil && e.workspaceRoot != "" {
-		if d, err := os.ReadFile(filepath.Join(e.workspaceRoot, filepath.FromSlash(fc.Path))); err == nil && blob.Digest(d) == fc.BaseDigest {
-			data = d
-		}
-	}
-	if data == nil {
+	data, ok := e.rawBaseContent(fc)
+	if !ok {
 		return "", false
 	}
 	raw := string(data)
@@ -1862,6 +1949,30 @@ func (e *Engine) baseContent(fc domain.FileChange) (string, bool) {
 		return e.redactor.RedactString(raw), true
 	}
 	return security.Redact(raw), true
+}
+
+// rawBaseContent returns fc's pre-change bytes UNREDACTED, from the same two
+// sources as baseContent and under the same digest check; nil and true for
+// a file with no base (an added file). It exists for comparisons against a
+// raw post-image -- the suppression check -- where a masked span in a
+// redacted base would read as a changed line. Never show or store what it
+// returns without redacting it first.
+func (e *Engine) rawBaseContent(fc domain.FileChange) ([]byte, bool) {
+	if fc.BaseDigest == "" {
+		return nil, true
+	}
+	if e.contentBlobs() != nil {
+		// The blob store is content-addressed by this digest.
+		if d, err := e.contentBlobs().Get(fc.BaseDigest); err == nil {
+			return d, true
+		}
+	}
+	if e.workspaceRoot != "" {
+		if d, err := os.ReadFile(filepath.Join(e.workspaceRoot, filepath.FromSlash(fc.Path))); err == nil && blob.Digest(d) == fc.BaseDigest {
+			return d, true
+		}
+	}
+	return nil, false
 }
 
 // patchFor renders fc's diff against its base as hunks, or explains why it
@@ -2051,15 +2162,19 @@ func (e *Engine) RestoreWorkspace(ctx context.Context, changeSetID, manifestDige
 	if e.workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
+	root := e.workspaceRoot
 	if cs, err := e.db.GetChangeSet(ctx, changeSetID); err == nil {
+		if root, err = e.releaseRoot(cs.InitiativeID); err != nil {
+			return fmt.Errorf("workflow: refusing to restore %s: %w", cs.HumanID, err)
+		}
 		if patch, err := e.loadPatch(cs); err == nil {
-			if stale := fsdiff.StalePost(e.workspaceRoot, patch.Files); len(stale) > 0 {
+			if stale := fsdiff.StalePost(root, patch.Files); len(stale) > 0 {
 				return fmt.Errorf("workflow: refusing to restore %s: the workspace changed since the interrupted apply: %s",
 					cs.HumanID, strings.Join(stale, "; "))
 			}
 		}
 	}
-	return fsdiff.Restore(e.workspaceRoot, pre, e.contentBlobs().Get)
+	return fsdiff.Restore(root, pre, e.contentBlobs().Get)
 }
 
 // waitForCompletion polls the executor until the attempt reaches a terminal
@@ -2233,7 +2348,7 @@ func (e *Engine) agentOutputLines(ctx context.Context, exec executor.Executor, a
 }
 
 // withAgentOutput appends the agent's own output to a failed attempt's error.
-// "attempt failed" was all `idea execute` reported; `--smoke` already showed the
+// "attempt failed" was all `idea run` reported; `--smoke` already showed the
 // output, and a real run is where it matters more.
 func (e *Engine) withAgentOutput(ctx context.Context, exec executor.Executor, attemptID string, err error) error {
 	// A cancelled run's context cannot read anything, and a timeout says why
@@ -2252,8 +2367,14 @@ func (e *Engine) withAgentOutput(ctx context.Context, exec executor.Executor, at
 // command is configured). Each produces a Finding; a fail is a blocking
 // (critical/high) finding that flips `blocked`. Commands are config-supplied,
 // never model/agent output.
-func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool) {
+//
+// The third result is each command check's complete output, by category, before
+// the evidence cap cut it. The credential sweep reads that, not the stored
+// evidence: a credential that straddles the cap would otherwise be cut into a
+// prefix no pattern matches and go unseen.
+func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSet, workRoot string, files []domain.FileChange) ([]domain.Finding, bool, map[string]string, []verifyResult) {
 	out := make([]domain.Finding, 0, 3)
+	raw := map[string]string{}
 	blocked := false
 	appendFinding := func(f domain.Finding) {
 		out = append(out, f)
@@ -2267,11 +2388,53 @@ func (e *Engine) runDeterministicChecks(ctx context.Context, cs *domain.ChangeSe
 	// toolchain markers live in the real checkout, and workRoot is a fresh
 	// copy per run that may not even exist yet the first time this runs
 	// (review #5, ICP re-run).
-	detectedBuild, detectedTest := detectCheckCommands(e.workspaceRoot)
+	detectedBuild, detectedTest := detectCheckCommands(e.rootFor(cs.InitiativeID))
 	appendFinding(e.checkPatchApplies(cs, files))
-	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", "build/type-check passes", e.cfg.BuildCmd, detectedBuild))
-	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", "tests pass", e.cfg.TestCmd, detectedTest))
-	return out, blocked
+	var fullBuild, fullTests checkRaw
+	appendFinding(e.checkCommand(ctx, cs, workRoot, "build", "build_cmd", checkDescriptions["build"], e.cfg.BuildCmd, detectedBuild, &fullBuild))
+	appendFinding(e.checkCommand(ctx, cs, workRoot, "tests", "test_cmd", checkDescriptions["tests"], e.cfg.TestCmd, detectedTest, &fullTests))
+	raw["build"], raw["tests"] = fullBuild.Output, fullTests.Output
+
+	// The acceptance criteria's own verify commands, after build and tests, in
+	// the same sandbox. Skipped once either of those has blocked: the change
+	// set is rejected regardless, and a verify run against code that does not
+	// build would only add noise to the output the agent reads next.
+	var vres []verifyResult
+	if !blocked {
+		var vf []domain.Finding
+		var vblocked bool
+		var vraw map[string]string
+		vf, vblocked, vraw, vres = e.runVerifyChecks(ctx, cs, workRoot)
+		for _, f := range vf {
+			appendFinding(f)
+		}
+		for k, v := range vraw {
+			raw[k] = v
+		}
+		blocked = blocked || vblocked
+	}
+	return out, blocked, raw, vres
+}
+
+// checkRaw is what checkCommand saw of one run, before the evidence cap and
+// the redactor: the complete output (the credential sweep reads it, not the
+// stored evidence), the exit code, and the header lines (image, mounts) the
+// evidence starts with. Ran is false when the command never ran: no sandbox
+// image, or a sandbox that would not start.
+type checkRaw struct {
+	Output   string
+	ExitCode int
+	Ran      bool
+	Prefix   string
+}
+
+// checkDescriptions is the description checkCommand writes into each
+// command check's finding ("<description> — FAIL"). failedCheck matches on it
+// to tell the harness's own check findings from any other finding that merely
+// uses the same category.
+var checkDescriptions = map[string]string{
+	"build": "build/type-check passes",
+	"tests": "tests pass",
 }
 
 // checkPatchApplies verifies every collected file blob is retrievable and
@@ -2326,7 +2489,7 @@ func (e *Engine) checkPatchApplies(cs *domain.ChangeSet, files []domain.FileChan
 // from the other printed `set tests_cmd in harness.yaml`, and following that
 // advice literally makes `idea config validate` exit 1 with
 // `additional properties 'tests_cmd' not allowed`.
-func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand) domain.Finding {
+func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoot, category, configKey, description, cmd string, detected detectedCommand, raw *checkRaw) domain.Finding {
 	base := domain.Finding{
 		InitiativeID: cs.InitiativeID,
 		TargetType:   "change_set",
@@ -2359,7 +2522,7 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	image := e.cfg.Check.Image
 	imageNote := ""
 	if image == "" {
-		derived, evidence := detectToolchainImage(e.workspaceRoot)
+		derived, evidence := detectToolchainImage(e.rootFor(cs.InitiativeID))
 		if derived != "" {
 			image = derived
 			imageNote = "check.image not configured; derived " + evidence
@@ -2395,12 +2558,12 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 
 	// Run inside an isolated container (no network, read-only root, dropped
 	// capabilities) with only the work root mounted.
-	sandbox := executor.NewContainerSandbox(image)
-	stdout, stderr, exitCode, runErr := sandbox.Run(checkCtx, executor.RunOptions{
-		WorkRoot: workRoot,
-		RepoRoot: e.workspaceRoot, // read-only /repo mount so checks can read the real project
-		Cmd:      []string{"sh", "-c", runCmd},
-	})
+	opts := e.checkRunOptions(workRoot, runCmd)
+	var sandbox sandboxRunner = executor.NewContainerSandbox(image)
+	if e.checkSandbox != nil {
+		sandbox = e.checkSandbox(image)
+	}
+	stdout, stderr, exitCode, runErr := sandbox.Run(checkCtx, opts)
 	// imagePrefix shows the image every non-skipped finding below carries
 	// (review C5: "show the derived image in the check finding"), and notes
 	// when it was derived rather than configured. cmdNote does the same for a
@@ -2410,7 +2573,7 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	if imageNote != "" {
 		imagePrefix += " (" + imageNote + ")"
 	}
-	imagePrefix += "\n"
+	imagePrefix += "\n" + checkMountsLine(opts) + "\n"
 	if cmdNote != "" {
 		imagePrefix += cmdNote + "\n"
 	}
@@ -2426,6 +2589,10 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 		return base
 	}
 	out := stdout + stderr
+	if raw != nil {
+		// Before the evidence cap below cuts it: the sweep reads this.
+		*raw = checkRaw{Output: out, ExitCode: exitCode, Ran: true, Prefix: imagePrefix}
+	}
 	// cap is the byte cap applied to this check's stored evidence. "tests"
 	// gets a far larger cap than the general 2000 bytes (review C1 fix:
 	// "parse before truncating output" -- truncating a real suite's output
@@ -2457,6 +2624,28 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	return base
 }
 
+// checkRunOptions is how a build or tests check runs: the work root at /work
+// and nothing else. The real workspace is deliberately NOT mounted at /repo.
+//
+// It was (e27a4c6, "so checks can read the real project"), but the command runs
+// in /work, which is a copy of the project plus the agent's changes, so nothing
+// the harness runs reads /repo (`idea verify` runs the same commands with no
+// /repo, quality_dims.go). What the mount did add was a way for the agent's own
+// test code to print files the agent was never given -- `.env`, anything the
+// work-root copy withheld (seed.go) -- possibly encoded past the output sweep.
+// Check output now goes to the next run's brief (checkfeedback.go), so that
+// would be a path to an agent that may have network egress. ProjectRoot, not
+// RepoRoot, says whose files these are for the container's user under a root
+// daemon (executor.RunOptions.ProjectRoot). The mounts the check really ran
+// with are recorded on its evidence (checkMountsLine), from these options.
+func (e *Engine) checkRunOptions(workRoot, runCmd string) executor.RunOptions {
+	return executor.RunOptions{
+		WorkRoot:    workRoot,
+		ProjectRoot: e.workspaceRoot,
+		Cmd:         []string{"sh", "-c", runCmd},
+	}
+}
+
 // testsOutputCap is the byte cap for a "tests" check's stored evidence --
 // see the comment above its use in checkCommand.
 const testsOutputCap = 2 << 20 // 2 MiB
@@ -2478,9 +2667,21 @@ func truncateOutput(s string) string {
 }
 
 // truncateOutputN is truncateOutput with an explicit cap.
+//
+// A cut that lands inside a word backs up to the start of that word, when it is
+// within 128 bytes: the stored text then does not end in the first half of a
+// token, which the redactor could not recognize as a credential. (The sweep
+// does not depend on this: it reads the whole output, see runDeterministicChecks.)
 func truncateOutputN(s string, n int) string {
 	if len(s) > n {
-		return s[:n] + "…"
+		cut := n
+		for cut > 0 && n-cut < 128 && !isOutputSpace(s[cut-1]) && !isOutputSpace(s[cut]) {
+			cut--
+		}
+		if n-cut >= 128 || cut == 0 {
+			cut = n
+		}
+		return s[:cut] + "…"
 	}
 	return s
 }
@@ -2591,7 +2792,10 @@ func (e *Engine) ApplyChangeSet(ctx context.Context, initiativeID, changeSetID s
 	if fromStatus != domain.ChangeSetApproved && fromStatus != domain.ChangeSetReverted {
 		return fmt.Errorf("workflow: change set %q is not approved (status=%s)", cs.HumanID, cs.Status)
 	}
-	workspaceRoot := e.workspaceRoot
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return fmt.Errorf("workflow: cannot apply %s: %w", cs.HumanID, rootErr)
+	}
 	if workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
@@ -2772,7 +2976,7 @@ func (e *Engine) ApplyChangeSet(ctx context.Context, initiativeID, changeSetID s
 	// having been created. Rather than fix the error message to describe two
 	// flags, the semantics are made to match the one flag's own promise.
 	var commitSHA, commitWarning string
-	if e.cfg.GitCommit || e.cfg.Git.BranchPerInitiative {
+	if e.cfg.GitCommit || e.cfg.Git.BranchPerInitiative || e.cfg.Autopilot.Enabled || e.hasReleaseWorktree(initiativeID) {
 		sha, warning, err := e.commitChangeSet(ctx, cs, patch)
 		if err != nil {
 			_ = fsdiff.Restore(workspaceRoot, preImage, e.contentBlobs().Get)
@@ -2868,11 +3072,15 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// refusal or warning returns err == nil below, so the defer never fires
 	// for those -- staying on the initiative's branch there is the
 	// intended, working outcome, not a failure to recover from.
-	originalBranch := git.CurrentBranch(ctx, e.workspaceRoot)
+	root, inRelease, rootErr := e.commitRoot(cs.InitiativeID)
+	if rootErr != nil {
+		return "", "", rootErr
+	}
+	originalBranch := git.CurrentBranch(ctx, root)
 	var switchedBranch bool
 	defer func() {
 		if err != nil && switchedBranch {
-			if restoreErr := git.CheckoutBranch(context.Background(), e.workspaceRoot, originalBranch); restoreErr != nil && e.log != nil {
+			if restoreErr := git.CheckoutBranch(context.Background(), root, originalBranch); restoreErr != nil && e.log != nil {
 				e.log.Warn("commitChangeSet: could not restore the original branch after a commit failure",
 					"change_set", cs.HumanID, "branch", originalBranch, "err", restoreErr)
 			}
@@ -2883,14 +3091,15 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// (review H2): switching branches (below) while one of those is in
 	// progress is exactly the hazard the guard exists to prevent, so it must
 	// run first, not after branch-per-initiative has already moved HEAD.
-	if reason, guardErr := git.PreCommitGuardReason(ctx, e.workspaceRoot); guardErr != nil {
+	if reason, guardErr := git.PreCommitGuardReason(ctx, root); guardErr != nil {
 		return "", "", guardErr
 	} else if reason != "" {
 		return "", "not committed because " + reason, nil
 	}
 
 	var branchWarning string
-	if e.cfg.Git.BranchPerInitiative {
+	// A release worktree is already on the initiative's own branch.
+	if e.cfg.Git.BranchPerInitiative && !inRelease {
 		ini, iniErr := e.db.GetInitiative(ctx, cs.InitiativeID)
 		if iniErr != nil {
 			return "", "not committed: could not look up the initiative's branch: " + iniErr.Error(), nil
@@ -2906,7 +3115,7 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 		if catchUpErr != nil {
 			return "", "not committed: could not look up earlier applied change sets: " + catchUpErr.Error(), nil
 		}
-		branch, reason, warning, brErr := git.EnsureInitiativeBranch(ctx, e.workspaceRoot, ini.GitBranch, ini.Title, paths, catchUpFiles)
+		branch, reason, warning, brErr := git.EnsureInitiativeBranch(ctx, root, ini.GitBranch, ini.Title, paths, catchUpFiles)
 		if brErr != nil {
 			return "", "not committed: could not switch to the initiative's branch: " + brErr.Error(), nil
 		}
@@ -2929,24 +3138,13 @@ func (e *Engine) commitChangeSet(ctx context.Context, cs *domain.ChangeSet, patc
 	// The default-branch check runs AFTER the branch switch above (review
 	// H2): it must judge the initiative's own branch, once
 	// branch-per-initiative has switched to it, not whatever HEAD was before.
-	if reason, guardErr := git.DefaultBranchGuardReason(ctx, e.workspaceRoot, e.cfg.Git.AllowDefaultBranch); guardErr != nil {
+	if reason, guardErr := git.DefaultBranchGuardReason(ctx, root, e.cfg.Git.AllowDefaultBranch); guardErr != nil {
 		return "", "", guardErr
 	} else if reason != "" {
 		return "", "not committed because " + reason, nil
 	}
-	title := ""
-	if cs.TaskID != "" {
-		if tasks, err := e.db.ListTasks(ctx, cs.InitiativeID); err == nil {
-			for _, t := range tasks {
-				if t.ID == cs.TaskID {
-					title = t.Title
-					break
-				}
-			}
-		}
-	}
-	message := fmt.Sprintf("%s: %s", cs.HumanID, sanitizeCommitTitle(title))
-	sha, err = git.Commit(ctx, e.workspaceRoot, paths, message)
+	message := e.commitMessage(ctx, cs)
+	sha, err = git.Commit(ctx, root, paths, message)
 	return sha, branchWarning, err
 }
 
@@ -3024,7 +3222,10 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 	if cs.Status != domain.ChangeSetApplied {
 		return fmt.Errorf("workflow: cannot revert change set in status %q", cs.Status)
 	}
-	workspaceRoot := e.workspaceRoot
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return fmt.Errorf("workflow: cannot revert %s: %w", cs.HumanID, rootErr)
+	}
 	if workspaceRoot == "" {
 		return fmt.Errorf("workflow: no canonical workspace root configured")
 	}
@@ -3084,6 +3285,7 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 	if err := e.db.MarkChangeSetReverted(ctx, changeSetID, store.ActorOrchestrator); err != nil {
 		return err
 	}
+	e.commitRevert(ctx, cs, patch, workspaceRoot)
 	// Review M2: rolling back the implementation must also roll back the
 	// verification verdict — the requirement returns to approved and the
 	// initiative leaves complete.
@@ -3092,15 +3294,35 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 		if err != nil {
 			return err
 		}
+		// What the reverted code earned goes with it: the machine evidence its
+		// verify results produced, whatever status the requirement reached. Not
+		// swallowed -- a pass that outlives its code lets VerifyInitiative verify a
+		// requirement nothing implements any more.
+		_, resultsDigest, err := e.verifyResultsFor(ctx, cs.ID)
+		if err != nil {
+			return err
+		}
 		for _, edge := range edges {
-			if edge.EdgeType == domain.EdgeImplements && edge.ToType == "requirement" {
-				_ = e.db.UnverifyRequirement(ctx, edge.ToID, store.ActorOrchestrator)
+			if edge.EdgeType != domain.EdgeImplements || edge.ToType != "requirement" {
+				continue
+			}
+			req, err := e.db.GetRequirementByRef(ctx, initiativeID, edge.ToID)
+			if err != nil {
+				return err
+			}
+			if req.Status == domain.RequirementVerified {
+				if err := e.db.UnverifyRequirement(ctx, req.ID, store.ActorOrchestrator); err != nil {
+					return err
+				}
+			}
+			if err := e.db.DeleteEvidenceByDigest(ctx, req.ID, resultsDigest, verifiedByAutopilot, store.ActorOrchestrator); err != nil {
+				return err
 			}
 		}
 		// ICP re-run defect E: reverting a change set used to leave its task
 		// `done` forever. Guidance says "re-run the affected tasks", but a
 		// `done` task is never picked by nextReadyTask (it only considers
-		// ready/proposed) -- so `idea execute` printed "started" and then
+		// ready/proposed) -- so `idea run` printed "started" and then
 		// failed "no ready tasks", with no way back short of editing the
 		// database directly. Reverting is the reopen: put the task back in a
 		// runnable state, but only when no OTHER applied change set still
@@ -3258,7 +3480,10 @@ func (e *Engine) RevertBlockedReason(ctx context.Context, initiativeID, changeSe
 	if cs.Status != domain.ChangeSetApplied {
 		return "", nil
 	}
-	workspaceRoot := e.workspaceRoot
+	workspaceRoot, rootErr := e.releaseRoot(initiativeID)
+	if rootErr != nil {
+		return rootErr.Error(), nil
+	}
 	if workspaceRoot == "" {
 		return "", nil
 	}
@@ -3338,6 +3563,12 @@ func (e *Engine) mostRecentGitCommitWarning(ctx context.Context, initiativeID st
 // Idempotent: a repeat call returns the already-recorded PR URL rather than
 // opening a second PR for the same branch.
 func (e *Engine) CreatePR(ctx context.Context, initiativeID string) (string, error) {
+	return e.createPR(ctx, initiativeID, "")
+}
+
+// createPR is CreatePR with a base branch for the pull request; empty lets
+// `gh` use the repository's default branch.
+func (e *Engine) createPR(ctx context.Context, initiativeID, base string) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -3375,15 +3606,16 @@ func (e *Engine) CreatePR(ctx context.Context, initiativeID string) (string, err
 		}
 		return "", ErrNoInitiativeBranch
 	}
-	if e.workspaceRoot == "" {
+	if e.rootFor(initiativeID) == "" {
 		return "", fmt.Errorf("workflow: no canonical workspace root configured")
 	}
 	body, err := e.prBody(ctx, ini)
 	if err != nil {
 		return "", err
 	}
-	url, err := git.CreatePR(ctx, e.workspaceRoot, git.PRRequest{
+	url, err := git.CreatePR(ctx, e.rootFor(initiativeID), git.PRRequest{
 		Branch: ini.GitBranch,
+		Base:   base,
 		Title:  ini.Title,
 		Body:   body,
 	})
@@ -3451,7 +3683,7 @@ func (e *Engine) PRChecks(ctx context.Context, changeSetID string) (git.PRChecks
 	if ini.PRURL == "" {
 		return git.PRChecksResult{}, ErrNoPR
 	}
-	return git.PRChecks(ctx, e.workspaceRoot, ini.GitBranch)
+	return git.PRChecks(ctx, e.rootFor(cs.InitiativeID), ini.GitBranch)
 }
 
 // ReviewChangeSet applies a human review verdict. "approved" runs the
@@ -3478,10 +3710,10 @@ func (e *Engine) denyReviewOpenBlocking(ctx context.Context, changeSetID string)
 		if !f.ResolvesBlocking() && f.Severity.Blocking() {
 			if f.Code == "" {
 				// A reviewer's judgment. A human may accept it, and until this
-				// message said so the only command `idea next` names was refused
+				// message said so the only command `idea run` names was refused
 				// and named nothing that works.
 				return fmt.Errorf("workflow: approval blocked: system deny %s (open %s finding); "+
-					"`idea reviews` lists them, and `idea review <CHG-n> approve --accept-findings` "+
+					"`idea inbox --kind reviews` lists them, and `idea approve <CHG-n> --accept-findings` "+
 					"accepts the change set findings and all", domain.DenyCodeReviewOpenBlocking, f.Severity)
 			}
 			if f.Code == domain.DenyCodePII {
@@ -3489,13 +3721,13 @@ func (e *Engine) denyReviewOpenBlocking(ctx context.Context, changeSetID string)
 				// is checksum-based, not proof, so a human may sign off
 				// synthetic data -- one finding at a time, never in bulk.
 				return fmt.Errorf("workflow: approval blocked: system deny %s (open %s finding, %s); "+
-					"`idea reviews` shows where -- remove real personal data and run the task again, or, if it is synthetic, "+
+					"`idea inbox --kind reviews` shows where -- remove real personal data and run the task again, or, if it is synthetic, "+
 					"disposition that finding accepted_risk (POST /api/v1/projects/{projectId}/findings/{id}/disposition, or the web UI); "+
 					"--accept-findings does not cover it",
 					domain.DenyCodeReviewOpenBlocking, f.Severity, f.Code)
 			}
 			return fmt.Errorf("workflow: approval blocked: system deny %s (open %s finding, %s); "+
-				"a system deny is not something a human can accept — `idea reviews` shows it",
+				"a system deny is not something a human can accept — `idea inbox --kind reviews` shows it",
 				domain.DenyCodeReviewOpenBlocking, f.Severity, f.Code)
 		}
 	}
@@ -3583,7 +3815,7 @@ func (e *Engine) reviewChangeSet(ctx context.Context, initiativeID, changeSetID,
 				// The review WAS attempted (and explicitly could not
 				// finish), so there is a second reachable option beyond
 				// rerun: proceed without one, explicitly.
-				wayForward = fmt.Sprintf("run `idea review %s rerun` to try again, or `idea review %s approve --accept-findings` to proceed without a completed review",
+				wayForward = fmt.Sprintf("run `idea review %s rerun` to try again, or `idea approve %s --accept-findings` to proceed without a completed review",
 					cs.HumanID, cs.HumanID)
 			}
 			return fmt.Errorf("workflow: cannot approve %s: its adversarial review never completed (%s), "+
@@ -3670,7 +3902,7 @@ func (e *Engine) reviewChangeSet(ctx context.Context, initiativeID, changeSetID,
 // errored -- most often the operation was cancelled mid-review -- after the
 // change set had already left checks_running for review_required, so it sits
 // there carrying only mechanical-check observations, with the task never
-// marked done and `idea execute` free to re-pick it and duplicate the work.
+// marked done and `idea run` free to re-pick it and duplicate the work.
 //
 // This is an explicit, paid, user-initiated action (a real model call), never
 // triggered implicitly by approve: the round-3 fix that made a plain approve
@@ -3694,7 +3926,7 @@ func (e *Engine) RerunChangeSetReview(ctx context.Context, initiativeID, changeS
 		return fmt.Errorf("workflow: cannot rerun review for change set in status %q", cs.Status)
 	}
 	if cs.ReviewCompleted() {
-		return fmt.Errorf("workflow: %s already has a completed review; nothing to rerun -- `idea review %s approve` or `reject` instead", cs.HumanID, cs.HumanID)
+		return fmt.Errorf("workflow: %s already has a completed review; nothing to rerun -- `idea approve %s` or `reject` instead", cs.HumanID, cs.HumanID)
 	}
 
 	e.setStage(ctx, initiativeID, "Running adversarial review")
@@ -3853,10 +4085,10 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	}
 	changeFiles := changeSetFilePaths(patch)
 
-	scale := projectScaleOf(ctx, e.workspaceRoot)
+	scale := projectScaleOf(ctx, e.rootFor(cs.InitiativeID))
 	chg := changeSize{Files: len(changeFiles), Lines: e.changeSetLines(patch)}
 	rigor := calibrateRigor(RigorLevel(e.cfg.Review.Rigor), scale, chg)
-	conventions := projectConventions(e.workspaceRoot)
+	conventions := projectConventions(e.rootFor(cs.InitiativeID))
 
 	// "change_set_review", not "review". The name is a demo/test discriminator
 	// only -- JSONSchemaName is read by nothing but the fake provider, and real
@@ -3867,7 +4099,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	// was no way to make THIS review block on demand, which is why five smoke
 	// passes and every audit missed the live-lock behind it.
 	runID, obj, err := e.runModel(ctx, cs.InitiativeID, StageReview, RoleAdversarialReviewer, ChangeSetReviewSchemaName, schema.Review,
-		[]ccontext.Input{
+		append([]ccontext.Input{
 			{Selector: "immutable_policy", Content: "Independently challenge the change set. Emit structured findings. Never set accepted_risk. " +
 				"For each finding, set `path` to the file it is about when it names one, and `in_diff` to whether it is about code this change set actually touches. " +
 				"Every finding must cite the specific line or path in the change set and a CONCRETE failure input or scenario that would trigger it -- not a generic category of risk. " +
@@ -3877,7 +4109,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 				"Do not raise a finding about the syntax, validity, or type of a `[REDACTED]` span, and do not treat one as evidence the file fails to build or parse; a genuine build/test failure is reported separately as its own deterministic-check finding, never inferred from a masked span."},
 			{Selector: "project_scale", Content: scaleAndConventions(scale, chg, rigor, conventions)},
 			{Selector: "change_set", Content: renderChangeSet(cs, e.RenderPatch(cs))},
-		},
+		}, e.verifyHollowInputs(ctx, cs)...),
 		"Adversarial review of change set "+cs.HumanID+".",
 	)
 	if err != nil {
@@ -3891,7 +4123,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 		return "", nil, "", err
 	}
 	for i := range findings {
-		classifyDiffEvidence(&findings[i], changeFiles, e.workspaceRoot)
+		classifyDiffEvidence(&findings[i], changeFiles, e.rootFor(cs.InitiativeID))
 	}
 	findings = capFindings(findings, findingCap(rigor), rigor)
 	return runID, findings, rigor, nil
@@ -4057,14 +4289,9 @@ func renderChangeSet(cs *domain.ChangeSet, patch string) string {
 // prior is read before Execute supersedes a changes_requested change set, but
 // superseded is accepted too so a caller holding a fresher list still finds it.
 func priorReviewNote(prior []domain.ChangeSet) string {
-	if len(prior) == 0 {
+	latest, ok := newestChangeSet(prior)
+	if !ok {
 		return ""
-	}
-	latest := prior[0]
-	for _, p := range prior[1:] {
-		if p.CreatedAt.After(latest.CreatedAt) {
-			latest = p
-		}
 	}
 	switch latest.Status {
 	case domain.ChangeSetChangesRequested, domain.ChangeSetSuperseded, domain.ChangeSetRejected:
@@ -4077,3 +4304,5 @@ func priorReviewNote(prior []domain.ChangeSet) string {
 	}
 	return "Changes requested on " + latest.HumanID + ": " + n
 }
+
+func isOutputSpace(b byte) bool { return b == ' ' || b == '\n' || b == '\t' || b == '\r' }

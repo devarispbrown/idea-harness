@@ -110,7 +110,7 @@ func cmdPlan(a cmdArgs, stdout, stderr io.Writer) error {
 	// plan declares --json in its spec so dispatch accepts it and this message
 	// is what the user gets, rather than the parser's generic "unknown flag".
 	if a.has("--json") {
-		return usageErrorf("--json is not supported for plan (the execution plan is a markdown artifact); use `idea tasks --json`")
+		return usageErrorf("--json is not supported for plan (the execution plan is a markdown artifact); use `idea show tasks --json`")
 	}
 	return cmdExport(cmdArgs{positional: append([]string{"execution_plan"}, a.positional...)}, stdout, stderr)
 }
@@ -134,7 +134,7 @@ func cmdTasks(a cmdArgs, stdout, stderr io.Writer) error {
 		return dumpJSON(stdout, tasks)
 	}
 	if len(tasks) == 0 {
-		fmt.Fprintln(stdout, muted("No tasks yet — run `idea advance`."))
+		fmt.Fprintln(stdout, muted("No tasks yet — run `idea run`."))
 		return nil
 	}
 	// Map each task to the change set it produced (if any), so the list shows a
@@ -212,7 +212,7 @@ func resolveObjectID(c *client, projectID, iniID, typ, ref string) (string, erro
 		for _, d := range sc.Dimensions {
 			if d.Dimension == ref {
 				if d.Result == nil {
-					return "", errorf(kindNotFound, "%s has never been measured (`idea verify` measures it)", ref)
+					return "", errorf(kindNotFound, "%s has never been measured (`idea run` measures it)", ref)
 				}
 				return d.Result.ID, nil
 			}

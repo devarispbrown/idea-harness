@@ -19,6 +19,15 @@ Two things to know before reading the rest:
   still re-fetch on a **2.5-second timer** (`setInterval(load, 2500)`), so a change made elsewhere
   shows up there within a few seconds, not instantly.
 
+  **Updates delayed.** When the shell's own lists (initiatives and the attention queue) have not
+  been fetched successfully for **2 minutes**, a notice above the page reads "Updates delayed —
+  showing data from 14:02." with a **Refresh** button. That covers what the daemon-lost banner does
+  not: a daemon that answers with errors (a `500` from one list), or a tab that has just woken from
+  sleep. It is checked every 15 s and at once when the tab comes back into view, is never shown in
+  a hidden tab, and never together with the daemon-lost banner. One successful refresh clears it
+  (`web/src/freshness.ts`). Freshness is measured from the last successful fetch, not from the
+  last stream message: a message only says something changed.
+
   **The other screens do not poll** and go stale until you reload: Health, What changed, Decision,
   the doc reader, the artifact diff, and the Product Graph pages (lineage, Gaps, Outcomes,
   Quality). Each loads once on mount. Settings loads once too, and polls only while a smoke test it
@@ -39,19 +48,21 @@ nothing in it.
 | Hash | Screen |
 |---|---|
 | `#/` | Home — all initiatives |
-| `#/queue` | **Needs you** — open decisions, questions and findings across every initiative, highest impact first (`GET …/queue`); reached from the sidebar's "Needs you elsewhere" row |
+| `#/inbox` | **Inbox** — every open human item across the project (`GET …/inbox`): decisions, questions, blocking findings, parked tasks with their reason, manual criteria and a release awaiting approval, each with the buttons that resolve it; reached from the sidebar's "Needs you" rows. `#/i/<initiativeId>/inbox` is the same list for one initiative |
+| `#/queue` | The old **Needs you** address. It redirects to `#/inbox` (the Inbox absorbed `QueuePage`) |
+| `#/i/<initiativeId>/release` | **Release** — the review of what autopilot built (see [Release](#release)) |
 | `#/i/<initiativeId>/<phase>` | A phase page. `<phase>` is one of `explore`, `define`, `design`, `plan`, `build`, `verify` |
-| `#/i/<initiativeId>/changed` | **What changed** — the initiative's timeline, grouped by day (`GET …/timeline`, the same narration as `idea changed`); the sidebar's **Activity ↗** and the shell's "See full history" both land here |
+| `#/i/<initiativeId>/changed` | **What changed** — the initiative's timeline, grouped by day (`GET …/timeline`, the same narration as `idea status --changed`); the sidebar's **Activity ↗** and the shell's "See full history" both land here |
 | `#/i/<initiativeId>/decision/<decisionId>` | Decision discussion (by id or `DEC-n` code; an unknown one renders **Decision not found**) |
 | `#/i/<initiativeId>/health` | Graph health |
 | `#/i/<initiativeId>/lineage/<type>/<ref>` | One Product Graph node's lineage. `<type>` is a graph node type (`requirement`, `task`, `decision`, `assertion`, `artifact`, `context_doc`, `objective`, `metric`, `change_set`, `quality_result`, `question`, `run`); `<ref>` is its code (`REQ-3`, `CHG-1`), an artifact kind, a quality dimension, or an id |
 | `#/i/<initiativeId>/gaps` | Every Product Graph gap |
-| `#/i/<initiativeId>/outcomes` | Outcomes dashboard |
+| `#/i/<initiativeId>/outcomes` | Outcomes dashboard (experimental, see [below](#experimental-features)) |
 | `#/i/<initiativeId>/quality` | Quality scorecard and history |
 | `#/i/<initiativeId>/doc/<artifactId>[/<version>]` | Document reader |
 | `#/i/<initiativeId>/diff/<fromArtifactId>/<toArtifactId>` | Artifact version diff |
-| `#/automations` | **Automations** — every scheduled background job (Linear inbound polling, metric measurement, eval), each off until enabled, with its schedule, last and next run, history and Run now; reached from the sidebar's **Automations** button and the command palette |
-| `#/runs` | **Remote runs** — every OpenHands remote run in the project, across initiatives, newest first (`GET …/remote-runs`, at most 200; `idea runs remote --all`), each linking to its initiative's Build; **Only runs not yet over** adds `?active=true`. Reached from the sidebar's **Remote runs** button and the command palette |
+| `#/automations` | (experimental) **Automations** — every scheduled background job (Linear inbound polling, metric measurement, eval), each off until enabled, with its schedule, last and next run, history and Run now; reached from the sidebar's **Automations** button and the command palette |
+| `#/runs` | (experimental) **Remote runs** — every OpenHands remote run in the project, across initiatives, newest first (`GET …/remote-runs`, at most 200; `idea runs remote --all`), each linking to its initiative's Build; **Only runs not yet over** adds `?active=true`. Reached from the sidebar's **Remote runs** button and the command palette |
 | `#/settings` | Settings |
 
 Every route may carry a **project prefix**, `#/p/<projectId>/…` — `#/p/<projectId>/i/<id>/build`
@@ -64,6 +75,33 @@ The daemon additionally serves the API reference at
 [`/api-reference`](http://127.0.0.1:8787/api-reference) and the spec at `/openapi.yaml` and
 `/openapi.json`. Those are separate pages, not part of this app.
 
+## Experimental features
+
+The deferred features stay out of the way until `experimental.<name>: true` is set in
+`.idea-harness/harness.yaml` ([configuration → experimental](configuration.md#experimental)). With a
+flag off, the sidebar has no **Outcomes** link (under Product graph), no **Automations** and no
+**Remote runs** button; the ⌘K palette does not offer them; Settings → Integrations lists Slack and
+Linear but not the Telegram and email channels; and Settings has no **Remote access** section (the
+signed-in browsers). The pages themselves still open from a link someone already has, and the API
+behind them keeps answering. A project that already uses a feature (an objective exists, a Telegram
+channel is configured, a browser is paired, an eval automation is scheduled, the executor is
+OpenHands) keeps it listed without the flag; Settings then shows one line suggesting the flag.
+
+The shell reads `GET /projects/{projectId}/experimental` once per project (and again when Settings
+is opened). Until it answers nothing experimental is listed; if it cannot be read (an older daemon),
+everything is, so a failed request never hides a user's data (`web/src/experimental.ts`).
+
+| Flag | Sidebar, palette and Settings |
+|---|---|
+| `outcomes` | Outcomes under Product graph; the ⌘K "Outcomes" entry |
+| `channels` | Telegram and email in Settings → Integrations |
+| `automations` | Automations in the sidebar and the palette |
+| `openhands` | Remote runs in the sidebar and the palette |
+| `remote`, `pairing` | Settings → Remote access (either one lists it; a paired browser always sees it) |
+| `capture` | no UI of its own; `idea capture` only |
+
+Web push and Slack are never gated.
+
 ## Layout
 
 A left sidebar (`PhaseNav`) plus a main region.
@@ -75,11 +113,19 @@ The sidebar shows:
   more than one. The choice is remembered in this browser (`localStorage`) and a link naming a
   project wins over it; switching goes to that project's home;
 - **Needs you** with a count of everything waiting across the project, when no initiative is open
-  (Home, Settings, the queue) — on a phone, that is the top bar's way into the queue;
+  (Home, Settings, the Inbox) — on a phone, that is the top bar's way into the Inbox;
 - the **initiative button** — its title over `<project name> · #<n> of <total>` — which also returns
   to home (there is no dropdown behind the `▾`);
 - **Needs you elsewhere** with a count, shown only while you are inside one initiative and *other*
   initiatives have open decisions, questions or findings (from `GET …/attention`);
+- the **autopilot status card**, under the cost line, only when autopilot drives the open
+  initiative: one of **Autopilot running**, **Parked (n)**, **Ready for review** or **Merged**
+  (`Autopilot paused` and `Autopilot failed` say what they are), the run's one-line reason, and two
+  cap meters — agent **minutes** against the minute cap, and **measured dollars** against the
+  initiative's dollar cap (`GET …/budget`). Dollars the executor never reported are not in that
+  figure; the card says so. **Review release** and **Open Inbox** links appear when they apply. It
+  is fed by `GET …/autopilot`, read once by the shell (`useAutopilotData`, the same read as the Inbox; the project event stream
+  refetches it, and a timer no faster than every 15 s is the backstop);
 - the **Phases** rail (below);
 - a footer with the **model chip** — the last segment of `default_model`, or `demo` when none is
   set — which opens Settings; inside an initiative, **Activity ↗** (its What changed timeline) and
@@ -95,7 +141,7 @@ The main region renders, above the routed page:
 
 - a **Run failed** banner when the initiative's status is `failed`, showing the failure reason, a
   `provider/model` input, an optional **Note for the retry** and **Retry** (`POST …/retry` with
-  `model` and `note` — the note joins the framing prompt, as `idea retry --note` does);
+  `model` and `note` — the note joins the framing prompt, as `idea run --retry --note` does);
 - a **running card** whenever an operation for this initiative is `running` or `pending` — the
   operation's name, a live elapsed timer, "you can leave this page", and **Stop**
   (`POST /operations/<id>/cancel`).
@@ -141,13 +187,24 @@ questions a user has at any moment:
 
 - **Now** — the current stage (Shape / Decide / Build / Ship) with a live pill
   (`working…` / `waiting on you` / `failed`) and the stage's one-line purpose.
-- **Needs you** — the initiative's open judgment count (decisions + questions + findings), linked to
-  the phase where those items live. Zero when nothing is waiting.
+- **Needs you** — the initiative's open item count, linked to `#/i/<id>/inbox`. The count is the
+  Inbox's (decisions, questions, findings, parked tasks, manual criteria and a release); against a
+  daemon with no Inbox endpoint it falls back to the attention rollup's decisions + questions +
+  findings, linked to the phase where those live. Zero when nothing is waiting.
 - **Next** — the single next action as an imperative, with the CLI command that performs it
   (`nextAction` in `phases.ts`), e.g. "Approve or revise the plan · idea approve-plan".
 
-It is an `aria-live` region fed by the existing attention rollup, so it updates with the page's own
-poll without a separate request.
+With autopilot on, **Now** also carries the autopilot status (Autopilot running, Parked (n), Ready
+for review, Merged) in place of the manual "working…" pill, and **Next** says what autopilot is
+doing (`autopilotNext` in `autopilot.ts`) instead of a command to run by hand.
+
+`GET …/next` can answer `gate CHG-n` (autopilot's own review step, taken by the daemon) and
+`parked` (nothing automatic is left). Neither is a command: Build renders them as "Autopilot is
+reviewing CHG-n" and "Autopilot parked work it could not finish. Resolve it in the Inbox"
+(`describeNextToken`), with no command attached.
+
+It is an `aria-live` region fed by the existing attention rollup and, with autopilot, the same
+`GET …/autopilot` the sidebar card reads, so it updates with the page's own poll.
 
 Completion is derived client-side from the initiative's status plus its artifacts, tasks and change
 sets:
@@ -162,9 +219,10 @@ sets:
 | **Verify** | status is `complete` |
 
 Done summaries read: `brief + research`, `PRD v<n> approved`, `architecture + spec`,
-`<n> tasks approved`, `<n> change sets applied`, `<n> requirements verified`. (The last one always
-reads `0 requirements verified` in the sidebar — `App.tsx` passes `verifiedRequirements: 0` with a
-"wired in the Verify page" note. The home screen's bars use the real count from `…/attention`.)
+`<n> tasks approved`, `<n> change sets applied`, `<n> requirements verified`. (The last one counts
+the initiative's `verified` requirements: `App.tsx` loads the requirements list and passes
+`verifiedRequirementCount` — the same function the Verify page uses — as `verifiedRequirements`.
+The home screen's bars use the count from `…/attention`.)
 
 The current phase carries a pill taken from the initiative's status:
 
@@ -290,7 +348,7 @@ The bottom bar follows the plan's state:
 | Approved, Build started | "This plan is approved and Build has started. Revising is closed once a change set exists." → **Go to Build →** |
 
 **Ask for a revision…** opens a note — "What should the revised plan change?" — that joins the
-planner's inputs (`POST …/revise-plan {"note"}`, `idea revise-plan --note`). When the revision
+planner's inputs (`POST …/revise-plan {"note"}`, `idea reject PLAN --note`). When the revision
 settles the page says what it changed: "Plan revised: v1 → v2 (added TASK-3)", or "The revision
 produced the same plan: still v1, tasks unchanged." An identical plan keeps its version, and a task
 that kept its title keeps its code. The pill reads **approved** for an approved plan whatever the
@@ -300,8 +358,14 @@ viewport and whether or not Build has started.
 
 The header reads `<executor> executor`, with `· placeholder code` appended only for `internal`.
 Above the cards, the next task's **Run TASK-n: <title>** button, and under it a labelled **Note to
-the agent for TASK-n** field — appended to the implementer's brief, as `idea execute --note` does. A
-failed run's banner has its own note field for its **Retry**. A **Spending cap** card shows the initiative's meter — spent against its cap, model
+the agent for TASK-n** field — appended to the implementer's brief, as `idea run --note` does. A
+failed run's banner has its own note field for its **Retry**. The run button and the change-set cards
+are what the page leads with; everything about setup sits behind one collapsed **Setup & details**
+row, whose summary counts the environment variables still required (`· 2 env variables required`).
+It holds the **Spending cap** card, **Required environment variables** and, when
+`git.branch_per_initiative` made one, the branch and pull-request card, and it opens by itself while
+the initiative is stopped at its cap, because the cap is raised there; a person's own toggle is kept.
+The **Spending cap** card shows the initiative's meter — spent against its cap, model
 calls and the coding agent split out, and a plain statement when the agent's spend is not counted
 (hermes and omp report none) — with a field to set this initiative's own cap (**Set cap**, or
 **Raise cap** when it is stopped at one) and **Use project default**; raising a cap past the spend
@@ -327,18 +391,50 @@ Buttons follow the status:
 | `applied` | **Revert** — which opens a confirmation card explaining that this restores the exact pre-apply bytes and leaves git history untouched |
 | `conflicted` | **Retry apply**, **Reject** |
 
-These are the same gates as `idea review`, `idea apply` and `idea revert` — including the refusal:
+These are the same gates as `idea approve CHG-n`, `idea approve CHG-n --apply` and `idea revert` — including the refusal:
 an adversarial reviewer's blocking finding stops **Approve**, and **Approve, accepting *n*
-findings** is `idea review <CHG-n> approve --accept-findings`. A finding from the credential sweep
+findings** is `idea approve <CHG-n> --accept-findings`. A finding from the credential sweep
 carries a deny code and is not acceptable either way.
 
+When the change set skips, focuses or removes a test, or edits its check command (the blocking
+`suppression` finding, [security-model.md](security-model.md#suppression-markers-need-an-explicit-sign-off)),
+the flagged lines are listed directly above the buttons, under "Flagged lines — approving accepts
+these", as `path:line: class (marker): line`, so they are read where the sign-off is clicked. The
+finding itself, in the list above, shows its text and recommendation without repeating them. Type
+and lint suppressions are advisory and stay in the collapsed backlog.
+
 **Request changes…** opens "What should change in CHG-n?"; **Send back with this note** records the
-verdict with the note (`POST …/review {"verdict":"changes_requested","note"}`, `idea review <CHG-n>
-changes_requested --note`). The card then shows "You asked: …", and the task's next run gets the
+verdict with the note (`POST …/review {"verdict":"changes_requested","note"}`, `idea reject <CHG-n>
+--changes --note`). The card then shows "You asked: …", and the task's next run gets the
 note in its brief, labelled with the change set it came from.
 
 A change set rejected by a deterministic boundary renders instead as a **SYSTEM DENY** card carrying
 the deny code: it cannot be approved, overridden or applied, and the task is re-planned.
+
+### With autopilot on (read-only)
+
+"Autopilot on" for these pages means `GET …/autopilot` says autopilot **drives this initiative**
+(`driven: true`; `enabled` is the project's setting and is not enough). Until a daemon sends
+`driven`, an enabled status counts only when it shows a run: tasks, a report or an `idea/` branch
+(`isDriven` in `autopilot.ts`). The shell reads the status once and hands it to Build, Verify and
+Release (`useAutopilotData`); only a `404` means off. Any other failed read keeps the last status,
+shows "Autopilot status unavailable, retrying…", and never turns the page back into a manual one —
+if nothing was ever read, the manual buttons stay hidden until it is.
+
+When autopilot drives the initiative, Build is a progress view and nothing asks for a click
+(`AutopilotBuild.tsx`). It shows the run's status and one-line reason, "*n* of *m* tasks applied",
+the release branch, and **tasks by wave** — each with its status (`waiting`, `running`, `applied`,
+`parked`, `cancelled`), "round *N* of *M*", the change set it produced and **Last failure** — then the
+**Commits** list (short sha, task, change set). Waves are labelled by position (the server numbers them from 0). A parked task also says why and links to the Inbox.
+The `GET …/next` answer is shown as copy: `gate CHG-n` and `parked` read as autopilot's own step and
+as "resolve it in the Inbox" (see the Now · Needs you · Next strip).
+
+The **Run next task** row and its note field are hidden, and a change set's buttons (Approve,
+Request changes, Reject, Apply, Revert, Re-apply, Run again) show **only when its task is parked** —
+the one case where autopilot has stopped and a person has to decide (`changeSetActionable` in
+`autopilot.ts`). The change-set cards, diffs and findings are still there to read. A secret-sweep
+deny keeps its own override. With autopilot off, or against a daemon that has no autopilot endpoint,
+the page is exactly as described above.
 
 ### Run panel
 
@@ -394,6 +490,15 @@ are not shown at all. A waived requirement offers **Un-waive (pass)**.
 **Pass** is the equivalent of `idea verify REQ-1 --pass --note "<how you checked>"`, and the note is
 recorded as evidence in the Product Graph.
 
+**With autopilot on (read-only).** Each criterion shows **Passed**, **Failed**, **Needs you** or
+**Not run yet** (`criterionView` in `verify.ts`), with the evidence that decided it: the command, its
+exit code (`go test ./export (exit 1)`) and the tail of its output, falling back to the criterion's
+own `verify` command until it has run. A manual criterion shows its `manual_reason` instead. Evidence
+is read from an optional `evidence` object on each criterion (`command`, `exit_code`, `passed`,
+`tail`); the page works without it. The commit list sits under the cards. **Pass**, **Fail**,
+**Waive**, **Add verify task** and **Confirm all with passing tests** are hidden, except on a
+requirement with a manual criterion still open. With autopilot off the page is as above.
+
 ## Other surfaces
 
 **Graph health** (`#/i/<id>/health`) — the deterministic risk profile with its tier and detected
@@ -432,8 +537,55 @@ applied, rejected, denied or reverted, decisions changed, stale marks, failed or
 completed phases, each linking to where it happened. The compact panel above every page shows the
 newest few.
 
-**Needs you** (`#/queue`) — every open decision, question and blocking finding across the project's
-initiatives, ranked, each linking to where it is resolved.
+**Inbox** (`#/inbox`) — the one page with every open human item (`GET /projects/{id}/inbox`, or
+`?initiative=<id>` for `#/i/<id>/inbox`). Each item shows its kind, title, detail and reason
+(a judgment reason or finding code, e.g. `fix_rounds_exhausted`), and one button per action the
+server lists for it, run exactly as described (`method`, `path`, `body`): a decision's resolve, a
+parked task's "Give it one more round" (`POST …/autopilot/resume` naming the task — never the
+`start_driver_only` form, which only restarts the driver and which the page refuses to send), a
+manual criterion's "Mark all criteria of REQ-1 verified", a release's **Merge** and **Open a pull
+request** (the inbox offers no Discard; that is on the Release page only). Item ids are
+`<initiative id>:<kind>:<ref>`. The kinds are `release`, `parked_task`, `change_set` (a change set
+awaiting review), `finding`, `decision`, `question` and `manual_criterion`, and a kind this client
+does not know yet still renders. A release comes first, then parked tasks, then change sets, then
+the rest, oldest first. A failed action shows its message on that item, and an item's buttons stay
+disabled until the list has been reread. After an action, focus moves to the item now in its place
+(or the list's heading). Only `POST` to this project's decision resolve, question answer, finding
+disposition, change-set review, autopilot resume, verify and release approve paths is sent;
+anything else, a discard included, is refused with a message and nothing is posted. An action whose body has an `<answer>` placeholder shows a field and sends what was
+typed. When nothing is open the page says "Nothing needs you."; a failed first load shows the error
+with **Retry**, and a daemon with no `/inbox` (404) says so. The shell reads the inbox once and
+refetches it on the project event stream, with a timer no faster than every 15 s as the backstop.
+`#/queue` redirects here.
+
+### Release
+
+`#/i/<id>/release` (`ReleasePage.tsx`) is the review of what autopilot built on the release
+branch, in this order:
+
+1. **Merge outcome** — `idea/<slug> → <start branch>` and what happened to the merge: merged (with
+   the short sha), or why it was skipped (for example `autopilot.release_gate` is on).
+2. **Hotspots** — what to read first, ranked: open suppression and verify-tamper findings, the
+   test-count delta when the server sends one (`report.hotspots.test_count_delta`), protected-path findings, then manual criteria still
+   open. A change set carrying a hotspot is flagged in the diff below. A resolved finding is not a
+   hotspot.
+3. **Spend** — measured dollars (against the dollar cap), the agent minutes *not* in that figure,
+   minutes against the minute cap, and rounds against the round cap.
+4. **Changes by requirement** — the applied change sets grouped under the requirements their task
+   implements (`requirement_ids` on the task), each with a lazily loaded diff from the same
+   `GET …/change-sets/{id}/diff` Build uses. A change whose task implements nothing is listed under
+   **Other changes**, so no change is hidden. Then the commit list.
+
+When the run finished and nothing has merged (a merge was skipped, or `release_gate` held it), the
+page has **one primary button, "Merge into `<start branch>`"** (`POST …/release/approve` with
+`{"pr": false}`), **Open PR** (`{"pr": true}`; the returned URL is shown as a link) and
+**Discard** (`POST …/release/discard`, after a confirmation). Once merged, the same page is a
+read-only record with no buttons. While autopilot is still working, or parked, there is no merge
+button. With autopilot off the page says so and points at Build. Each data source (tasks, change
+sets, requirements, findings, budget) is read and reported on its own: a failed one shows a
+warning, and **Merge and Open PR stay disabled** until the tasks, change sets and findings have
+loaded — the page never offers a merge on hotspots it could not read. Merge, Open PR and Discard are also disabled while the status says `driver_running`, because the server answers 409 then; a 409 from `release/approve` (`pr: true` on an already-merged or empty branch included) or `release/discard` is shown as the server sent it. The page does not poll the
+status; it comes from the shell.
 
 **Command palette** — `⌘K` / `Ctrl-K` opens a filter box over every page: inside an initiative its
 six phases, **Gaps**, **Outcomes**, **Quality**, **Activity** (What changed) and **Graph health**;
@@ -450,8 +602,7 @@ The sidebar's **Product graph** group (below the phases; a second row under them
 screen) opens the three initiative-wide views. Every node in them, and in the panels below, is
 written code-first (`REQ-3`, `TASK-2`, `CHG-1`) and links to its own lineage page.
 
-**Lineage** (`#/i/<id>/lineage/<type>/<ref>`) — the answers `idea why`, `idea impact` and
-`idea trace` give, from the same `GET …/trace`. **Why** is the provenance tree: what the node points
+**Lineage** (`#/i/<id>/lineage/<type>/<ref>`) — the answers `idea trace` gives, from the same `GET …/trace`. **Why** is the provenance tree: what the node points
 at (derived from, implements, serves, produced by), followed up to its sources. **Impact** is the
 dependents tree — everything that points at it, through to the change sets built from its tasks
 and the metrics attributed to those change sets — with a count per staleness class (`stale`,
@@ -610,7 +761,7 @@ The form cannot register a **custom** endpoint: its provider name is always one 
 daemon refuses a preset whose `base_url` has been changed — that combination would send the preset's
 well-known key to an operator-supplied host (the one exception is Ollama moving between loopback
 ports). A custom OpenAI-compatible endpoint needs a new provider *name*, so it goes in from the
-terminal: `idea model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env
+terminal: `idea setup model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env
 GROQ_API_KEY`.
 
 ### Executor
@@ -620,7 +771,7 @@ trade-off stated under the kind (nothing leaves the machine, local with network 
 another machine), the executor/model compatibility advisory as you type ("Known not to work" /
 "Untested"), the block's configuration problems, and which referenced variables are set. The
 **Parallel execution** field at the bottom sets `execute.max_parallel` — how many independent ready
-tasks `idea execute` runs at once.
+tasks `idea run` starts at once.
 
 - **Kind** — `auto` (what an unset kind means), `internal` (the placeholder), `container`, `omp`,
   `hermes`, `acp` or `openhands`. The selection is what `harness.yaml` asks for; under `auto` the card also says what
@@ -651,8 +802,8 @@ by its MCP servers; `openhands` uploads the work root — and the provider key u
 another machine whose sandbox the harness does not enforce (see
 [`security-model.md`](security-model.md#what-this-does-not-protect-against)).
 
-That is the same tradeoff `idea executors setup` prints. Read [`docs/agents.md`](agents.md) before
-switching; the one-liner is `idea executors setup --kind hermes|omp --image <img> --model
+That is the same tradeoff `idea setup executor` prints. Read [`docs/agents.md`](agents.md) before
+switching; the one-liner is `idea setup executor --kind hermes|omp --image <img> --model
 <provider/model> --yes`.
 
 ### Apply
@@ -771,6 +922,15 @@ intercept those requests: no product data is ever stored on the device.
   Accepted exceptions, each with its reason, live in `web/e2e/a11y.ts` (none today).
   `IDEA_E2E_A11Y=report` logs violations instead of failing, and `IDEA_E2E_SHOTS=<dir>` keeps a
   screenshot of each checked page in each scheme.
+- **Bundle size budget** — `make web-size-check` (`web/scripts/check-build-size.mjs`, run by
+  `make ci` and by the tag workflow's `web` job after a build) walks each page's chunk graph and
+  fails when the app's or the API reference's initial JS, deferred JS or CSS passes its raw or
+  gzip -9 budget, or the whole embedded `dist/` passes its raw budget. It also fails when the app
+  shares any chunk with the API reference but Vite's modulepreload polyfill, so Scalar's Vue code
+  can never enter the app, and when Scalar's AgentScalar chunk becomes initial on either page. The
+  budgets and the measurement they rest on are in the script's header: raise a budget only with a
+  fresh measurement in the commit. `web/scripts/check-build-size.test.mjs` tests the graph walker
+  on small fixture dists, under `pnpm test`.
 - **Keyboard tests** — `web/src/keyboard.test.tsx` (jsdom) covers ⌘/Ctrl+Enter, Escape and focus
   return, the `?` and ⌘K dialogs, the live region, and the objective/metric edits and unlink.
 - **Remote use** — `web/e2e/remote.e2e.ts` adds a second project and checks the switcher (canonical
@@ -794,5 +954,21 @@ intercept those requests: no product data is ever stored on the device.
   overflow in either colour scheme — `scrollWidth <= innerWidth`, and, because `html` and `body`
   clip sideways overflow rather than scroll it, no visible element (collapsed `<details>` opened
   for the check) past the right edge unless a box of its own scrolls or clips it; and axe.
+- **Autopilot views** — `web/src/autopilot.test.ts`, `inbox.test.ts`, `release.test.ts`,
+  `buildLogic.autopilot.test.ts` and `verify.autopilot.test.ts` cover the pure logic (status labels,
+  cap meters, the read-only rule, `/next` tokens, wave grouping, criterion evidence, hotspot ranking,
+  grouping by requirement). `inbox.components.test.tsx`, `release.components.test.tsx` and
+  `buildLogic.autopilot.components.test.tsx` render `InboxPage`, `ReleasePage`, `BuildPage` and
+  `VerifyPage` against `fakeDaemon`. `web/e2e/ui-autopilot.e2e.ts` drives the Inbox, the read-only
+  Build and Verify and the Release page in Chromium with the autopilot endpoints answered by
+  `page.route` (the suite's demo daemon runs no autopilot), with an axe check on each page.
+  `web/e2e/ui-autopilot-live.e2e.ts` is the same pages against a real daemon, no mocks: it starts a
+  second hermetic daemon (`autopilot-daemon.sh`), runs `idea new --autopilot` in a repository with a
+  commit, and asserts the Inbox holds exactly the one manual criterion, Build is read-only with
+  the task applied, Verify shows the machine pass with `test -f hello.txt (exit 0)`, and Release
+  shows the merge. It needs Docker and the `alpine:3` image (the verify command runs in the check
+  sandbox) and is skipped, by name, without them. The client types for the endpoints are
+  hand-written in `web/src/autopilotApi.ts` from `docs/openapi.yaml` (the repo has no TypeScript
+  generator); the live test is what checks them against the daemon.
 - **CLI/UI parity** — [`ui-parity.md`](ui-parity.md) maps every CLI verb to its UI surface or says
   why it is CLI-only; `TestUIParityLedger` fails when a verb is added without a row.

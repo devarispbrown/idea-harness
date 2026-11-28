@@ -235,7 +235,7 @@ func (e *Engine) capturePartial(ctx context.Context, initiativeID, taskID, workR
 	// Same untrusted-content treatment as the normal after-snapshot (review
 	// defect #2): a stopped run's work root can carry the same downloaded
 	// toolchain a completed one can.
-	after, err := fsdiff.Snapshot(workRoot, e.afterRunSnapshotOptions()...)
+	after, err := fsdiff.Snapshot(workRoot, e.afterRunSnapshotOptions(e.rootFor(initiativeID))...)
 	if err != nil {
 		e.log.Warn("could not keep the stopped run's files", "initiative", initiativeID, "err", err)
 		return

@@ -46,7 +46,6 @@ var (
 // deliberately NOT made to drive on its own — that would spend model budget
 // through design and implementation before anyone has read the PRD.
 func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
-	flags := a.flags
 	c, projectID, err := connect()
 	if err != nil {
 		return err
@@ -55,6 +54,15 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), "", nil, stdout, stderr)
+}
+
+// nextLoop is cmdNext on a resolved initiative; `idea run` shares it.
+// note, when set, rides the first `execute` step the loop takes (the note path
+// `idea run --note` reaches); it is spent once, so a later task starts clean.
+// noteUsed, when not nil, is set once the note went out with an execute.
+func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, noteUsed *bool, stdout, stderr io.Writer) error {
+	flags := parsedFlags{bools: map[string]bool{"--until-human": untilHuman}}
 
 	previous := ""
 	for step := 0; ; step++ {
@@ -66,7 +74,10 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 
 		automatable := action == "advance" || action == "execute" || action == "verify"
 		if !flags.has("--until-human") || !automatable {
-			return reportNextAction(c, projectID, iniID, next, stdout, stderr)
+			if action == "execute" && note != "" && noteUsed != nil {
+				*noteUsed = true
+			}
+			return reportNextAction(c, projectID, iniID, next, note, stdout, stderr)
 		}
 
 		// The same action twice in a row means the step ran and changed
@@ -84,8 +95,14 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 			return fmt.Errorf("stopped after %d automatic steps; the initiative is still asking to %q — run `idea status` to see why", maxAutomaticSteps, action)
 		}
 
-		if err := runAutomaticStep(c, projectID, iniID, action, stdout, stderr); err != nil {
+		if err := runAutomaticStep(c, projectID, iniID, action, note, stdout, stderr); err != nil {
 			return err
+		}
+		if action == "execute" {
+			if note != "" && noteUsed != nil {
+				*noteUsed = true
+			}
+			note = ""
 		}
 	}
 }
@@ -110,7 +127,7 @@ func nextAction(c *client, projectID, iniID string) (nextStep, error) {
 
 // runAutomaticStep performs one automatable step and, for the asynchronous ones,
 // waits for it to finish so the caller can ask what is next.
-func runAutomaticStep(c *client, projectID, iniID, action string, stdout, stderr io.Writer) error {
+func runAutomaticStep(c *client, projectID, iniID, action, note string, stdout, stderr io.Writer) error {
 	switch action {
 	case "verify":
 		// Synchronous: the response is the result.
@@ -120,7 +137,11 @@ func runAutomaticStep(c *client, projectID, iniID, action string, stdout, stderr
 	case "advance", "execute":
 		fmt.Fprintln(stdout, muted("→ ")+action+muted(" …"))
 		var out map[string]string
-		if err := c.do("POST", initiativeResource(projectID, iniID, action), nil, &out); err != nil {
+		var body any
+		if action == "execute" && note != "" {
+			body = map[string]any{"note": note}
+		}
+		if err := c.do("POST", initiativeResource(projectID, iniID, action), body, &out); err != nil {
 			return err
 		}
 		if action == "execute" {
@@ -198,7 +219,7 @@ func waitForOperation(c *client, projectID, iniID, opID string, stdout io.Writer
 			if step, nerr := nextAction(c, projectID, iniID); nerr == nil && step.Action == "failed" {
 				return failedInitiativeError(step.FailureReason)
 			}
-			return errorf(kindRunFailed, "%s failed — run `idea logs` for details", op.Type)
+			return errorf(kindRunFailed, "%s failed — run `idea watch --log` for details", op.Type)
 		case "cancelled":
 			return errorf(kindRunFailed, "%s was cancelled", op.Type)
 		}
@@ -252,7 +273,7 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 		}
 	}
 	if len(pending) == 0 {
-		fmt.Fprintln(stdout, bold("Next:")+" verify — "+muted("`idea verify` shows what the gate is waiting on"))
+		fmt.Fprintln(stdout, bold("Next:")+" verify — "+muted("`idea run` shows what the gate is waiting on"))
 		return nil
 	}
 	fmt.Fprintln(stdout, bold("Next:")+" record verification evidence for "+code(strings.Join(pending, ", ")))
@@ -269,12 +290,12 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 // a successful `idea new` POST /advance and start the M2 pipeline, spending
 // model budget through design before anyone read the PRD -- the thing the
 // comment at the top of this file says the CLI deliberately does not do.
-func reportNextAction(c *client, projectID, iniID string, step nextStep, stdout, stderr io.Writer) error {
+func reportNextAction(c *client, projectID, iniID string, step nextStep, note string, stdout, stderr io.Writer) error {
 	switch step.Action {
 	case "advance":
 		return cmdAdvance(cmdArgs{}, stdout, stderr)
 	case "execute":
-		return cmdExecute(cmdArgs{}, stdout, stderr)
+		return cmdExecute(executeArgs(note), stdout, stderr)
 	case "verify":
 		// Not a failure here: an unmet gate is exactly the human judgment
 		// point this loop exists to stop at.
@@ -307,17 +328,22 @@ func renderNextAction(step nextStep, stdout io.Writer) error {
 		line := func(cmd, what string) {
 			fmt.Fprintln(stdout, "  "+bold(cmd)+"  "+muted(what))
 		}
-		line("idea review "+id+" approve", "review it, and approve if it passes")
-		line("idea review "+id+" approve --accept-findings", "accept it, findings and all")
+		line("idea approve "+id, "review it, and approve if it passes")
+		line("idea approve "+id+" --accept-findings", "accept it, findings and all")
 	case strings.HasPrefix(action, "apply "):
 		id := strings.TrimPrefix(action, "apply ")
-		fmt.Fprintln(stdout, bold("Next:")+" apply "+code(id)+" — "+muted("idea apply "+id))
+		fmt.Fprintln(stdout, bold("Next:")+" apply "+code(id)+" — "+muted("idea approve "+id+" --apply"))
 	case strings.HasPrefix(action, "resolve"):
 		// Prefix, not equality. The token gained an argument naming *why* the
 		// initiative is parked, and an exact-match arm would have gone dead and
 		// dropped every one of these states into the default branch -- which
 		// says the workflow is running. That is worse than the bug being fixed.
 		reportJudgment(strings.TrimSpace(strings.TrimPrefix(action, "resolve")), stdout)
+	case strings.HasPrefix(action, "gate "):
+		// Autopilot decides this one; nothing to type.
+		fmt.Fprintln(stdout, bold("Next:")+" autopilot is gating "+code(strings.TrimPrefix(action, "gate "))+muted(" — idea watch follows it"))
+	case action == "parked":
+		fmt.Fprintln(stdout, warn("autopilot parked work it could not finish")+muted(" — idea status says which task and why"))
 	case action == "done":
 		fmt.Fprintln(stdout, ok("✓ initiative complete"))
 	case action == "failed":
@@ -352,22 +378,22 @@ func reportJudgment(reason string, stdout io.Writer) {
 	}
 	switch reason {
 	case "prd":
-		fmt.Fprintln(stdout, bold("Next:")+" the PRD review did not converge — "+muted("idea reviews")+muted(" lists the findings"))
+		fmt.Fprintln(stdout, bold("Next:")+" the PRD review did not converge — "+muted("idea inbox --kind reviews")+muted(" lists the findings"))
 		// "accept ... and move to design" promised more than approve does:
 		// cmdApprove posts and prints `next: idea next --until-human`, so the
 		// command's own output contradicted this line one step earlier.
-		line("idea approve", "accept the PRD as it stands; `idea next` then moves to design")
-		line("idea revise ", "regenerate it from the findings (may not converge either)")
+		line("idea approve PRD", "accept the PRD as it stands; `idea run` then moves to design")
+		line("idea reject PRD", "regenerate it from the findings (may not converge either)")
 	case "plan-dependencies":
-		fmt.Fprintln(stdout, bold("Next:")+" the execution plan has unresolved task dependencies — "+muted("idea tasks")+muted(" shows the order"))
+		fmt.Fprintln(stdout, bold("Next:")+" the execution plan has unresolved task dependencies — "+muted("idea show tasks")+muted(" shows the order"))
 		// Deliberately only one option. The API refuses approve-plan on this
 		// reason -- the undisposed plan_dependency finding is the guard keeping
 		// an incomplete graph out of `complete` -- so offering it would name a
 		// command that 409s.
-		line("idea revise-plan", "regenerate the plan")
+		line("idea reject PLAN", "regenerate the plan")
 	case "plan":
-		fmt.Fprintln(stdout, bold("Next:")+" the plan review raised blocking findings — "+muted("idea reviews")+muted(" lists them"))
-		line("idea revise-plan ", "regenerate the plan from the findings")
+		fmt.Fprintln(stdout, bold("Next:")+" the plan review raised blocking findings — "+muted("idea inbox --kind reviews")+muted(" lists them"))
+		line("idea reject PLAN ", "regenerate the plan from the findings")
 		// This used to read "re-run the plan review (it can block again)", and
 		// that was honest about a defect rather than a feature: ApprovePlan
 		// re-ran the adversarial review, so whether it escaped depended on the
@@ -392,7 +418,7 @@ func reportJudgment(reason string, stdout io.Writer) {
 		// revise-plan and reopen-phase -- all refuse once a change set exists.
 		// One execute here therefore wedges the completion gate, which requires
 		// no open blocking findings.
-		line("idea approve-plan", "accept the plan, findings and all, and move to Build")
+		line("idea approve PLAN", "accept the plan, findings and all, and move to Build")
 	case "verification":
 		fmt.Fprintln(stdout, bold("Next:")+" a requirement was failed after this initiative completed")
 		line("idea verify <REQ-n> --pass|--fail --note \"<how you checked>\"", "record the evidence")
@@ -404,7 +430,7 @@ func reportJudgment(reason string, stdout io.Writer) {
 	default:
 		// A daemon older than the recorded reason, or an initiative parked
 		// before it existed. Name where to look rather than a wrong command.
-		fmt.Fprintln(stdout, bold("Next:")+" this initiative is waiting on your judgment — "+muted("idea status")+muted(" says why, ")+muted("idea reviews")+muted(" lists any findings"))
+		fmt.Fprintln(stdout, bold("Next:")+" this initiative is waiting on your judgment — "+muted("idea status")+muted(" says why, ")+muted("idea inbox --kind reviews")+muted(" lists any findings"))
 	}
 }
 
@@ -421,9 +447,17 @@ func failedInitiativeError(reason string) error {
 	// `idea status` leads, because retry is not always the right move: an
 	// initiative can be `failed` while a change set still waits on review, and
 	// re-running the pipeline is not what that needs.
-	const recovery = "`idea status` shows where it is; `idea retry` re-runs it, `idea logs` has the full text"
+	const recovery = "`idea status` shows where it is; `idea run --retry` re-runs it, `idea watch --log` has the full text"
 	if strings.TrimSpace(reason) == "" {
 		return errorf(kindRunFailed, "the initiative failed, and no reason was recorded — %s", recovery)
 	}
 	return errorf(kindRunFailed, "the initiative failed: %s — %s", reason, recovery)
+}
+
+// executeArgs is the argument set cmdExecute reads, carrying note as --note.
+func executeArgs(note string) cmdArgs {
+	if note == "" {
+		return cmdArgs{}
+	}
+	return cmdArgs{flags: parsedFlags{values: map[string]string{"--note": note}}}
 }

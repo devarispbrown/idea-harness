@@ -1,3 +1,4 @@
+import { ALL_ON, integrationListed, type ExperimentalEnabled } from "./experimental";
 import { useCallback, useEffect, useState } from "react";
 import { get, post } from "./api";
 import {
@@ -20,7 +21,13 @@ interface TestResult {
 // one's harness.yaml section (settings/IntegrationEditor). Tokens never pass
 // through the browser: the editor names the environment variables that hold
 // them, and this panel reports whether each is set (docs/integrations.md).
-export default function IntegrationsPanel({ projectId }: { projectId: string }) {
+export default function IntegrationsPanel({
+  projectId,
+  experimental = ALL_ON,
+}: {
+  projectId: string;
+  experimental?: ExperimentalEnabled;
+}) {
   const [view, setView] = useState<IntegrationsView | null>(null);
   const [error, setError] = useState("");
   const [testing, setTesting] = useState("");
@@ -63,14 +70,14 @@ export default function IntegrationsPanel({ projectId }: { projectId: string }) 
     <section className="card" aria-labelledby="integrations-title">
       <h2 id="integrations-title">Integrations</h2>
       <p className="muted">
-        Slack, Linear, email and Telegram. Saved to <code>integrations</code> in harness.yaml; tokens
+        {experimental.channels ? "Slack, Linear, email and Telegram" : "Slack and Linear"}. Saved to <code>integrations</code> in harness.yaml; tokens
         stay in the environment or <code>.env</code> and are never shown here. See docs/integrations.md.
       </p>
       {error && <p className="error">{error}</p>}
       {saved && <p className="ok-text">{saved}</p>}
       {view && (
         <ul className="list">
-          {view.integrations.map((s) => {
+          {view.integrations.filter((s) => integrationListed(s.name, experimental)).map((s) => {
             const state = integrationState(s);
             const result = results[s.name];
             const editable = s.name === "slack" || s.name === "linear" || s.name === "email" || s.name === "telegram";

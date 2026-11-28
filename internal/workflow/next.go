@@ -27,9 +27,16 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 		if err != nil {
 			return "", err
 		}
-		// Human judgment points first: review → apply → verify.
+		autopilot := e.snapshotConfig().cfg.Autopilot.Enabled
+		// Human judgment points first: review → apply → verify. Under autopilot
+		// they are not judgment points: the gate decides, and the driver takes
+		// each as a step of its own ("gate" for a change set that is waiting on
+		// the decision, "apply" for one that is approved).
 		for _, cs := range changes {
-			if cs.Status == domain.ChangeSetReviewRequired {
+			if cs.Status == domain.ChangeSetReviewRequired || (autopilot && cs.Status == domain.ChangeSetConflicted) {
+				if autopilot {
+					return "gate " + e.changeSetRef(ctx, cs), nil
+				}
 				return "review " + e.changeSetRef(ctx, cs), nil
 			}
 		}
@@ -37,6 +44,31 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 			if cs.Status == domain.ChangeSetApproved {
 				return "apply " + e.changeSetRef(ctx, cs), nil
 			}
+		}
+		if autopilot {
+			// With the gates automated, every task that can run is run before
+			// the initiative is verified, and a task autopilot parked is not
+			// run again. What is left when nothing can run is either nothing
+			// (verify) or parked work.
+			st, err := e.apState(ctx, initiativeID)
+			if err != nil {
+				return "", err
+			}
+			if t, err := e.apNextTask(ctx, initiativeID, st); err != nil {
+				return "", err
+			} else if t != nil {
+				return "execute", nil
+			}
+			tasks, err := e.db.ListTasks(ctx, initiativeID)
+			if err != nil {
+				return "", err
+			}
+			for _, t := range tasks {
+				if apTaskIsPending(t) {
+					return "parked", nil
+				}
+			}
+			return "verify", nil
 		}
 		for _, cs := range changes {
 			// A NoOp applied change set touched nothing (ICP re-run defect
@@ -49,7 +81,7 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 		// return "execute" unconditionally, so an initiative whose tasks were
 		// all done -- or whose remaining tasks were blocked on unsatisfied
 		// dependencies -- was told to execute and then failed in the background.
-		// `idea next --until-human` drives itself from this string, so once the
+		// `idea run --until-human` drives itself from this string, so once the
 		// execute handler gained a precondition (audit finding b) an
 		// unconditional "execute" would have turned that background failure into
 		// a hard error out of the loop.
@@ -86,6 +118,10 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 			// Raising the cap is the only way on; it returns the initiative
 			// to where it was, and the step is then run again from there.
 			return "resolve budget", nil
+		case domain.JudgmentFixRoundsExhausted, domain.JudgmentCapHit, domain.JudgmentHardStop:
+			// Autopilot's own parks. Nothing automatic is left to do: the run
+			// report names the task and why.
+			return "parked", nil
 		}
 		// Recorded before this was introduced, so the reason is empty. The bare
 		// token is what the CLI rendered for every case until now; keep it
@@ -95,9 +131,9 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 		return "done", nil
 	case domain.InitiativeFailed:
 		// Split from `wait`. Collapsing the two told a failed initiative the
-		// workflow was still running: `idea next` printed "workflow running --
-		// try `idea watch`" and exited 0, forever, while `idea execute`
-		// correctly pointed back at `idea next` and `idea watch` needed a TTY.
+		// workflow was still running: `idea run` printed "workflow running --
+		// try `idea watch`" and exited 0, forever, while `idea run`
+		// correctly pointed back at `idea run` and `idea watch` needed a TTY.
 		// A closed recovery loop, reported as success. Found by audit 5, shipped
 		// unfixed, found again by audit 6.
 		return "failed", nil
@@ -203,7 +239,7 @@ func (e *Engine) RunBlockedReason(ctx context.Context, initiativeID string) (str
 	return "", nil
 }
 
-// changeSetRef is the reference `idea next` should print for a change set.
+// changeSetRef is the reference `idea run` should print for a change set.
 //
 // The human id is the readable one and is right almost always. But human ids
 // are assigned per initiative while apply/review/change resolve project-wide,

@@ -62,7 +62,7 @@ func eventsOfType(t *testing.T, db *store.DB, eventType string) []store.EventRow
 // announced on the integration bus as initiative.budget_exceeded (and not a
 // second time as needs_judgment); raising the cap only part of the way leaves
 // it parked, and raising it enough returns it -- here to `failed`, because a
-// brand-new initiative has nowhere earlier to go, with `idea retry` named.
+// brand-new initiative has nowhere earlier to go, with `idea run --retry` named.
 func TestBudgetCapParksADesignRunAndRaisingItResumes(t *testing.T) {
 	rt, ts, token := newTestServer(t)
 	projectID := newTestProject(t, ts.URL, token)
@@ -142,8 +142,8 @@ func TestBudgetCapParksADesignRunAndRaisingItResumes(t *testing.T) {
 		t.Fatalf("raising the cap past the spend should resume: %+v", raised)
 	}
 	ini, _ = pr.db.GetInitiative(t.Context(), ini.ID)
-	if ini.Status != domain.InitiativeFailed || !strings.Contains(ini.FailureReason, "idea retry") {
-		t.Fatalf("resumed to %s (%q), want failed naming idea retry", ini.Status, ini.FailureReason)
+	if ini.Status != domain.InitiativeFailed || !strings.Contains(ini.FailureReason, "idea run --retry") {
+		t.Fatalf("resumed to %s (%q), want failed naming idea run --retry", ini.Status, ini.FailureReason)
 	}
 	// And retry now runs to the end under the raised cap.
 	var retried struct {

@@ -11,6 +11,7 @@ import {
   errMessage,
   executeRequestBody,
   findingCategoryLabel,
+  flaggedSuppressionLines,
   gitPrErrorMessage,
   hasNoFilesChanged,
   isOperationInFlight,
@@ -27,11 +28,35 @@ import {
   revertRefusalMessage,
   runButtonState,
   runningTitle,
+  setupOpensForBudget,
   shouldResetRetryBusy,
   stageOrTitle,
   stoppedMessage,
   stripWorkflowPrefix,
 } from "./buildLogic";
+
+describe("flaggedSuppressionLines", () => {
+  const evidence = "p/a_test.go:6: test_skip (.Skip(): t.Skip(\"flaky\")\npackage.json:5: check_cmd_edited (scripts.test): x";
+  it("lists the open blocking suppression finding's lines", () => {
+    expect(flaggedSuppressionLines([{ category: "suppression", evidence }])).toEqual([
+      'p/a_test.go:6: test_skip (.Skip(): t.Skip("flaky")',
+      "package.json:5: check_cmd_edited (scripts.test): x",
+    ]);
+  });
+  it("ignores advisory, dispositioned and other findings", () => {
+    expect(
+      flaggedSuppressionLines([
+        { category: "suppression", evidence, advisory: true },
+        { category: "suppression", evidence, disposition: "accepted_risk" },
+        { category: "protected_path", evidence },
+        { category: "suppression" },
+      ]),
+    ).toEqual([]);
+  });
+  it("has a display label", () => {
+    expect(findingCategoryLabel("suppression")).toBe("hidden failure");
+  });
+});
 
 describe("isOperationInFlight", () => {
   it("is in flight while running or pending", () => {
@@ -651,5 +676,20 @@ describe("stageOrTitle (task 8)", () => {
 
   it("falls back when stage is blank", () => {
     expect(stageOrTitle("   ", "execute_initiative", labels, null)).toBe("Executing the plan");
+  });
+});
+
+describe("setupOpensForBudget", () => {
+  // Every phase's "Raise the cap" link lands on Build, whose budget card sits
+  // inside the collapsed "Setup & details" row. Before this the row stayed
+  // shut and the Raise cap control was hidden (the budget e2e hung on it).
+  it("opens the setup row while the initiative is stopped at its cap", () => {
+    expect(setupOpensForBudget({ status: "needs_human_judgment", judgment_reason: "budget_exceeded" })).toBe(true);
+  });
+  it("leaves it collapsed for any other state", () => {
+    expect(setupOpensForBudget(null)).toBe(false);
+    expect(setupOpensForBudget({})).toBe(false);
+    expect(setupOpensForBudget({ status: "needs_human_judgment", judgment_reason: "prd_review" })).toBe(false);
+    expect(setupOpensForBudget({ status: "plan_approved" })).toBe(false);
   });
 });

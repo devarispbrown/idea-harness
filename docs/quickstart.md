@@ -6,6 +6,33 @@ loop, from a one-line idea to a verified codebase. Follow along in a fresh direc
 > Prefer the short version? The ["Quick start" section of the README](../README.md) shows the same
 > commands in one block. This guide adds the "what's happening and why" around each step.
 
+## The fast path: autopilot
+
+In a git repository that has at least one commit, this is the whole run:
+
+```bash
+idea init
+idea new "<your idea>" --autopilot
+```
+
+`idea init` turns autopilot on for the new project and writes its caps (3 rounds per task, 60 agent
+minutes, a $20 measured-spend cap). `idea new --autopilot` follows the run to its end: the PRD, the
+plan and every change set are approved by `autopilot` instead of you, built in a worktree on
+`idea/<slug>` (your checkout is never touched), problems go back to the agent as fix rounds, and the
+finished branch is merged into the branch you started on. It prints a run report, which `idea
+release show` prints again. With no key it runs on the demo provider and the report says `DEMO`.
+
+It stops for you only at a **hard stop** (a credential in the change set, an escape from the
+workspace, a command that would run on your machine, a corrupt blob) or when a **cap** is reached.
+Then `idea inbox` lists what is waiting, each item with its command, and `idea resolve <id>` clears
+it; `idea watch` follows a run live. Gates are opt-in (`prd_gate`, `plan_gate`, `release_gate`), and
+`auto_merge: false` leaves the finished branch for `idea release approve` (or `--pr`). Every key is
+in [configuration → autopilot](configuration.md#autopilot).
+
+The rest of this guide is the manual path, where you hold each gate yourself: use it in a folder
+that is not a git repository, or set `autopilot.enabled: false` in `.idea-harness/harness.yaml`. A
+renamed command's old name still works; the [alias table](cli.md#deprecated-aliases) lists them.
+
 ## 1. Create a project
 
 ```bash
@@ -43,7 +70,7 @@ machine, the review gates, the product graph, apply/revert — without spending 
 **If you already exported the key before `idea init` above**, the daemon has it and you only need:
 
 ```bash
-idea model set openai/gpt-5.6-luna
+idea setup model set openai/gpt-5.6-luna
 idea doctor                                # asks the DAEMON whether it has the key; non-zero if not
 ```
 
@@ -53,7 +80,7 @@ it reads the environment once, at start:
 ```bash
 export OPENAI_API_KEY=sk-…                 # or ANTHROPIC_API_KEY, GOOGLE_API_KEY, …
 idea daemon stop                           # the next command restarts it, with the key
-idea model set openai/gpt-5.6-luna
+idea setup model set openai/gpt-5.6-luna
 idea doctor
 ```
 
@@ -62,9 +89,9 @@ can change it later from the web UI's Settings. API keys are read from environme
 stored inline.
 
 > **The daemon reads your environment once, when it starts.** `idea init` starts it, so a key
-> exported *afterwards* is invisible to it — `idea model set` will report success and the first
+> exported *afterwards* is invisible to it — `idea setup model set` will report success and the first
 > model call still fails with `401`. Either export before `idea init`, or run `idea daemon stop`
-> after exporting so the next command restarts it. `idea model set` warns when it detects this.
+> after exporting so the next command restarts it. `idea setup model set` warns when it detects this.
 >
 > **And do not set a model without the matching key at all.** Once `default_model` is set,
 > `resolveModelSpec` returns it *before* it ever reaches the demo fallback, and the built-in presets
@@ -74,7 +101,7 @@ stored inline.
 > and the initiative goes to **failed**. `idea doctor` reports it as a failing check and exits
 > non-zero, naming the variable and whether the daemon or only your shell is missing it.
 >
-> Once an initiative is `failed`, `idea retry` re-runs the phase that failed — not the whole
+> Once an initiative is `failed`, `idea run --retry` re-runs the phase that failed — not the whole
 > initiative — and takes `--model <provider/model>` to retry somewhere else. Fix the cause first.
 
 ## 2. Turn the idea into a reviewed PRD (M1)
@@ -144,10 +171,10 @@ idea watch
 `idea watch` polls the initiative once a second and renders one live line — a spinner, the title,
 a status badge, and `n requirements · n decisions · n questions` — then prints `Done.` when the
 run reaches `approved`, `needs_human_judgment` or `failed`. It is a status view, not an event
-log; `idea logs -f` follows the daemon log. When it settles, read the result:
+log; `idea watch --log -f` follows the daemon log. When it settles, read the result:
 
 ```bash
-idea prd
+idea show prd
 ```
 
 The reviewed PRD renders in your terminal. With a real model, expect a product summary, the
@@ -156,28 +183,29 @@ would show it moved (`MET-1`, …), the core **requirements** (`REQ-1`, `REQ-2`,
 measurable acceptance criteria and the objectives it serves, **decisions** (`DEC-1`, …) the team asks
 you to confirm, and any **open questions** and **review findings** still needing your judgment. The
 review checks that chain: a requirement serving no objective, or an objective nothing can measure, is
-a high finding (a PRD with no objectives at all gets one medium finding instead). `idea objectives` and `idea metrics` list them;
+a high finding (a PRD with no objectives at all gets one medium finding instead). `idea objectives` and `idea metrics` list them (both need `experimental.outcomes`);
 [configuration.md](configuration.md#drift) has the drift rules.
 
 > **On the no-key path, most of that is empty by construction.** The demo provider emits exactly
 > one objective (`OBJ-1`) with one metric (`MET-1`), one requirement (`REQ-1`) serving it,
-> **no decisions**, **no review findings**, and two open questions (`internal/model/fake.go`). So `idea decisions` prints "No decisions yet.", `idea reviews` is
+> **no decisions**, **no review findings**, and two open questions (`internal/model/fake.go`). So `idea inbox --kind decisions` prints "No decisions yet.", `idea inbox --kind reviews` is
 > empty, and `DEC-1` does not exist — any command naming one will fail to resolve it. Downstream,
 > the plan is a single task (`TASK-1`) and execute produces a single change set (`CHG-1`).
 
-Run `idea status` any time to see where the initiative is, and `idea decisions` / `idea reviews`
+Run `idea status` any time to see where the initiative is, and `idea inbox --kind decisions` / `idea inbox --kind reviews`
 to inspect the judgment items the reviewer raised. Its last line counts the Product Graph's gaps —
 `gaps: 5 low — idea gaps` on the no-key path, before anything is planned — and `idea gaps` lists
 each with the command that closes it.
 
 **Decisions and questions can be resolved from the CLI.** `idea resolve <decision> <option#>|"<text>"`
-resolves a decision (by option number or free text), `idea answer <question> "<answer>"` answers a
-question, `idea reopen-decision <decision>` returns a resolved one to open, and
-`idea accept-recommendations` resolves every open decision with its own recommendation in one call.
-`idea triage` ranks everything needing your judgment — open decisions, questions, and blocking
-findings — across all three. **Dispositioning an individual review finding is still a web-UI (or API)
-action, not a CLI one**: the only CLI disposition is `idea review <CHG-n> approve --accept-findings`
-(step 4), which accepts a change set's reviewer findings together. Open `http://127.0.0.1:8787/` → the initiative's
+resolves a decision (by option number or free text), `idea resolve <question> "<answer>"` answers a
+question, `idea resolve <decision> --reopen` returns a resolved one to open, and
+`idea resolve --accept-all` resolves every open decision with its own recommendation in one call.
+`idea inbox --kind triage` ranks everything needing your judgment — open decisions, questions, and blocking
+findings — across all three. **An individual review finding is dispositioned with
+`idea resolve <finding> <fixed|accepted_risk|not_applicable|duplicate|deferred|rejected|mitigate|not_a_secret>`**,
+and `idea approve <CHG-n> --accept-findings` (step 4) accepts a change set's reviewer findings
+together. Open `http://127.0.0.1:8787/` → the initiative's
 **Define** phase to accept a recommendation, pick another option, write your own, disposition a
 finding, or answer a question there instead; the PRD then revises. For a clean first run you can
 leave decisions and questions unresolved too: an undecided decision goes into the next revise
@@ -186,43 +214,42 @@ prompt carrying its recommendation rather than a resolution.
 ## 3. Design and plan (M2)
 
 ```bash
-idea advance
+idea run
 ```
 
-`advance` runs the M2 pipeline: architecture and design produce a **technical design**, a **design
+This step of `idea run` is the M2 pipeline: architecture and design produce a **technical design**, a **design
 spec**, and a **verification plan**, then those become a **dependency-ordered execution plan** —
 the ordered list of tasks the implementer will tackle one at a time.
 
 ```bash
-idea plan      # render the execution plan
-idea tasks     # list the tasks in dependency order (TASK-1, TASK-2, …; one on the no-key path)
+idea show plan      # render the execution plan
+idea show tasks     # list the tasks in dependency order (TASK-1, TASK-2, …; one on the no-key path)
 ```
 
 Each task shows its priority, estimate, and statement. Order matters: a task that depends on
-another can't run first. Trace any node to its evidence with `idea why task TASK-1` or
-`idea trace task TASK-1`.
+another can't run first. Trace any node to its evidence with `idea trace task TASK-1`.
 
 ## 4. Execute the first task (M3)
 
 ```bash
-idea execute
+idea run
 ```
 
-`execute` takes the next ready task and runs it, producing a **change set** — a content-addressed
+This time `idea run` takes the next ready task and runs it, producing a **change set** — a content-addressed
 patch. With no model configured yet, `executor.kind` (unset, so `auto`) falls back to the
 `internal` executor and `execute` prints a warning saying so: it is deterministic and hermetic (no
 model, no network), and it writes a placeholder file so the pipeline runs end to end. That's fine
 for learning the loop, but it is **not real code** — see the closing section for a real agent.
 
 ```bash
-idea changes
+idea show change
 ```
 
-This lists change sets (e.g. `CHG-1`) with their status. `idea changed` shows "What Changed" since
+This lists change sets (e.g. `CHG-1`) with their status. `idea status --changed` shows "What Changed" since
 your last look.
 
 ```bash
-idea review CHG-1 approve
+idea approve CHG-1
 ```
 
 Change sets are gated by a reviewer run and then by you, the human — the verdict is yours, not the
@@ -230,7 +257,7 @@ model's. `approve` records your
 decision (you can also request changes or reject).
 
 With a real model the reviewer can raise a blocking finding, and `approve` then refuses. `idea
-reviews` lists what it found, and `idea review CHG-1 approve --accept-findings` signs off the
+reviews` lists what it found, and `idea approve CHG-1 --accept-findings` signs off the
 reviewer's own findings — the same judgment call `idea approve` makes on the PRD. A finding from
 the credential sweep, the sandbox guard or a digest mismatch carries a deny code and still refuses;
 that is the line between "the reviewer disagrees with you" and "this change set is unsafe".
@@ -240,7 +267,7 @@ was found, a revert won't apply — [`docs/failure-modes.md`](failure-modes.md) 
 message and the way out.
 
 ```bash
-idea apply CHG-1
+idea approve CHG-1 --apply
 ```
 
 M4: `apply` writes the reviewed patch into your workspace and records the files' pre-images, so it
@@ -256,8 +283,8 @@ idea verify REQ-1 --pass
 `verify` records evidence that a requirement is met — the note is optional but is what makes the
 evidence readable later (`idea verify REQ-1 --pass --note "checked the applied file"`). Repeat for
 each requirement your PRD produced; on the no-key path `REQ-1` is the only one. Each pass lands in
-the Product Graph, so "done" is provable, not asserted. `idea verify` with no requirement prints the
-coverage table.
+the Product Graph, so "done" is provable, not asserted. `idea run` at that point runs the
+verification gate and prints the coverage table.
 
 Before the gate reads anything, `verify` also measures the work's **quality dimensions** — setup
 reproducibility, docs completeness, API compatibility and more — and prints a scorecard. Which ones
@@ -267,10 +294,10 @@ first three must pass for the initiative to complete. See
 [quality dimensions](configuration.md#quality-dimensions-verify).
 
 ```bash
-idea next
+idea run
 ```
 
-`idea next` is the loop driver: it runs the next automatable step and stops at each human judgment
+`idea run` is the loop driver: it runs the next automatable step and stops at each human judgment
 point — review, apply, or resolving open judgment items in the web UI — printing exactly what to run
 next. When every requirement is verified it prints:
 
@@ -279,7 +306,7 @@ next. When every requirement is verified it prints:
 ```
 
 You've now taken an idea through the entire governed pipeline. Try `idea revert CHG-1` to see the
-byte-for-byte rollback, `idea export` to dump artifacts, or `idea doctor` to confirm the
+byte-for-byte rollback, `idea show --export` to dump artifacts, or `idea doctor` to confirm the
 environment is healthy.
 
 ## The real path — what it takes, what it costs, what changes
@@ -290,12 +317,12 @@ default, and it is synthetic in two independent places:
 | Layer | Default | What it produces |
 |---|---|---|
 | Reasoning (framing, research, PRD, review, design, plan) | **demo provider** — used when no model is set and no provider is configured | Locally generated, input-aware, explicitly labeled text: "Synthetic demo PRD for: …", assumptions reading "This is synthetic demo output — no model provider is configured." Runs record `actual_model: demo`. |
-| Build (`idea execute`) | **`auto`** (`executor.kind` unset) | The pinned Hermes coding agent when Docker is running and the coding model's key is set; otherwise the `internal` placeholder file — no model call, no network, not code — with a warning on every surface saying so. |
+| Build (`idea run`) | **`auto`** (`executor.kind` unset) | The pinned Hermes coding agent when Docker is running and the coding model's key is set; otherwise the `internal` placeholder file — no model call, no network, not code — with a warning on every surface saying so. |
 
-They are mostly one switch now. A configured `OPENAI_API_KEY` with `idea model set openai/…`
+They are mostly one switch now. A configured `OPENAI_API_KEY` with `idea setup model set openai/…`
 gives you a real PRD and a real plan, and — with Docker running — a real coding agent for
-`idea execute`, because an unset `executor.kind` resolves to Hermes. Without Docker, the reasoning
-is real and the build is a placeholder, and `idea execute` says so. `executor.kind: internal`
+`idea run`, because an unset `executor.kind` resolves to Hermes. Without Docker, the reasoning
+is real and the build is a placeholder, and `idea run` says so. `executor.kind: internal`
 keeps the placeholder on purpose.
 
 ### 1. A provider key
@@ -303,13 +330,13 @@ keeps the placeholder on purpose.
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-…        # or OPENAI_API_KEY, GOOGLE_API_KEY, …
 idea daemon stop                         # it started at `idea init`, without the key
-idea model set anthropic/claude-sonnet-5
+idea setup model set anthropic/claude-sonnet-5
 idea doctor                              # asks the DAEMON whether it has the key; non-zero if not
 ```
 
 The `idea daemon stop` is the same point Path A makes above, and it is easy to skip here because
 this section reads as self-contained: you are already past `idea init`, so the daemon is running
-and it read your environment before this key existed. `idea model set` warns when it can tell —
+and it read your environment before this key existed. `idea setup model set` warns when it can tell —
 it compares your shell against the daemon's own view — but stopping the daemon first is what makes
 the warning unnecessary. The next command restarts it.
 
@@ -325,7 +352,7 @@ before you spend time on it:
   401 the run cannot retry. Export it, then idea daemon stop — or point that field at a provider you have a key for.
 ```
 
-Run it after `idea model set` and before `idea new`. It **exits non-zero**, because with a
+Run it after `idea setup model set` and before `idea new`. It **exits non-zero**, because with a
 `default_model` set this is not demo mode — the run fails rather than falling back to synthetic
 output, which is what step 1b spells out.
 
@@ -338,10 +365,10 @@ and tells you to run `idea daemon stop`.
 
 ```bash
 # Hermes — downloads the pinned official image and prints its digest
-idea executors setup --model anthropic/claude-sonnet-5 --yes
+idea setup executor --model anthropic/claude-sonnet-5 --yes
 
 # OMP — bring your own image
-idea executors setup --kind omp --image ghcr.io/your-org/omp:latest --model anthropic/claude-sonnet-5 --yes
+idea setup executor --kind omp --image ghcr.io/your-org/omp:latest --model anthropic/claude-sonnet-5 --yes
 ```
 
 Any Agent Client Protocol agent (Claude Code, Codex, Gemini CLI, …) is `--kind acp` with an image and
@@ -362,7 +389,7 @@ change before you trust it with a real one.
 
 Same commands, same gates, same graph — different content:
 
-- **`idea prd`** returns requirements derived from the idea with real acceptance criteria, and the
+- **`idea show prd`** returns requirements derived from the idea with real acceptance criteria, and the
   adversarial reviewer raises findings that are about *your* product rather than the fixed demo
   strings. The review loop can now actually block and revise (up to `review.max_cycles`), which in
   demo mode it effectively never does.
@@ -371,11 +398,11 @@ Same commands, same gates, same graph — different content:
   `openai/gpt-5.6-luna`, before the review convergence rules
   ([`review.convergence`](configuration.md#review-convergence)) existed: the PRD review did not
   converge in 2 of 2 runs and the plan review raised blocking findings in 2 of 2, so the sequence
-  stopped twice for a human before it reached `idea review`. Those numbers describe the old loop and
+  stopped twice for a human before it reached `idea approve CHG-n`. Those numbers describe the old loop and
   need re-measuring with `idea eval --model <provider/model>`; the new rules have so far only been
-  verified against the deterministic scripted provider. `idea new` and `idea next` each name the command that moves it on — `idea approve`
-  or `idea revise` for the PRD, `idea approve-plan` or `idea revise-plan` for the plan — and you
-  re-run `idea next --until-human` after each. Budget for those stops; they are the governance
+  verified against the deterministic scripted provider. `idea new` and `idea run` each name the command that moves it on — `idea approve PRD`
+  or `idea reject PRD` for the PRD, `idea approve PLAN` or `idea reject PLAN` for the plan — and you
+  re-run `idea run --until-done` after each. Budget for those stops; they are the governance
   working, not a fault.
 
 - **Requirement codes are not stable across review cycles, so `REQ-1` is a demo-mode artifact.**
@@ -386,9 +413,9 @@ Same commands, same gates, same graph — different content:
   answers `requirement "REQ-1" in state "removed" cannot take a human judgment`. Expect several
   requirements, each with 3–5 acceptance criteria needing sign-off — not the single
   `idea verify REQ-1 --pass` the demo walkthrough shows.
-- **`idea tasks`** is a plan whose dependency order reflects the real architecture, not a fixed
+- **`idea show tasks`** is a plan whose dependency order reflects the real architecture, not a fixed
   skeleton.
-- **`idea changes` / `idea change CHG-1`** shows a patch touching real source files with real
+- **`idea show change` / `idea show change CHG-1`** shows a patch touching real source files with real
   content. In demo mode `CHG-1` is one placeholder file. This is the single biggest difference: the
   apply/revert/verify machinery is identical, but what it is governing is now code.
 - **Runs record real usage.** Each model call's manifest carries `input_tokens`, `output_tokens`,
@@ -403,8 +430,8 @@ Two components, and only one of them is countable from the source.
 | Command | Model calls |
 |---|---|
 | `idea new` | 4 — framing, research, PRD, adversarial review — plus 2 more (PRD + review) per blocked revise cycle, bounded by `review.max_cycles` (default 3). So 4–8. |
-| `idea advance` | 5 — architecture, product design, verification plan, execution plan, plan review — plus one convergence call per open decision that has preserved dissents. The plan review is a single pass; it does not loop. |
-| `idea execute` | 2 from the harness — implementation brief and change-set review — **plus the coding agent's own multi-turn run inside the container.** |
+| `idea run` (design → plan) | 5 — architecture, product design, verification plan, execution plan, plan review — plus one convergence call per open decision that has preserved dissents. The plan review is a single pass; it does not loop. |
+| `idea run` (build) | 2 from the harness — implementation brief and change-set review — **plus the coding agent's own multi-turn run inside the container.** |
 | `idea verify` | none at the `quick` and `standard` rigor defaults; one per model-reviewed quality check when one is enabled — `api_ergonomics` (advisory at `thorough`), or a `verify.model_review` check. |
 
 **The agent's own loop is not countable from here**, and it dominates. Hermes and OMP each run
@@ -414,7 +441,7 @@ turns inside it.
 
 So rather than a number this document cannot support, here is how to get your own:
 
-- **Read the real figures.** Every model response is logged with its cost: `idea logs | grep
+- **Read the real figures.** Every model response is logged with its cost: `idea watch --log | grep
   cost_usd` shows `stage`, `actual` model, `duration` and `cost_usd` per call. Run the loop once on
   a throwaway initiative and you have your project's actual number.
 - **Cap it before you start.** In `.idea-harness/harness.yaml` (`0` removes the ceiling on the
@@ -431,12 +458,12 @@ So rather than a number this document cannot support, here is how to get your ow
 
 ### What it costs in wall-clock
 
-`idea new` and `idea advance` are sums of model latency — the count above times whatever your chosen
+`idea new` and `idea run` are sums of model latency — the count above times whatever your chosen
 model takes per structured response. A small fast model and a large reasoning model differ by an
 order of magnitude on the same pipeline, so a single number here would be fiction. The two levers
 are **the model** and **the size of the task statement**.
 
-`idea execute` against a real agent is bounded by the container run, not by idea-harness. This is
+`idea run` against a real agent is bounded by the container run, not by idea-harness. This is
 why [`scripts/agent-smoke.sh`](../scripts/agent-smoke.sh) waits 12 seconds after `execute` before
 looking for a change set.
 
@@ -448,9 +475,9 @@ It runs a real Hermes agent against a real model and prints:
 agent_tier_wall_clock_seconds=<n>
 ```
 
-Read it for what it is: the **whole** opt-in run — `go build`, `idea new`, `idea advance`,
-`idea execute` with a real container, review, apply — on a GitHub-hosted runner, and including
+Read it for what it is: the **whole** opt-in run — `go build`, `idea new`, `idea run`,
+`idea run` with a real container, review, apply — on a GitHub-hosted runner, and including
 about 22 seconds of fixed `sleep` in the script. It is an end-to-end upper bound for one small task,
-not the latency of `idea execute` alone, and it moves with the runner and the configured
+not the latency of `idea run` alone, and it moves with the runner and the configured
 `AGENT_MODEL`. The job prints the number and nothing else from the run: the daemon log and the
 model's output can carry material outside the redactor's catalog and are never echoed to CI logs.

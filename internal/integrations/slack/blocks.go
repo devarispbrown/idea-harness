@@ -101,6 +101,16 @@ func withConfirm(b Block, title, text, confirm string) Block {
 	return b
 }
 
+// autopilotDetailText is the cause, the run report in one line and the inbox
+// count, as the tail of an autopilot headline.
+func autopilotDetailText(ev integrations.Event) string {
+	d := integrations.AutopilotDetail(ev)
+	if d == "" {
+		return ""
+	}
+	return ": " + escape(clip(d, 600))
+}
+
 // judgmentReasonText explains a JudgmentReason in one line.
 func judgmentReasonText(reason string) string {
 	switch domain.JudgmentReason(reason) {
@@ -182,6 +192,16 @@ func headline(ev integrations.Event) string {
 			msg += ": " + escape(clip(ev.Reason, 200))
 		}
 		return msg
+	case integrations.KindAutopilotReady:
+		return ":white_check_mark: Autopilot finished " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotEscalated:
+		return ":raising_hand: Autopilot needs you on " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotPaused:
+		return ":pause_button: Autopilot paused on " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotCapHit:
+		return ":no_entry: Autopilot hit a cap on " + title + autopilotDetailText(ev)
+	case integrations.KindAutopilotNoProgress:
+		return ":hourglass: Autopilot has made no progress on " + title + autopilotDetailText(ev)
 	case integrations.KindEvalRegressed:
 		msg := ":chart_with_downwards_trend: The scheduled eval regressed against its baseline"
 		if ev.Reason != "" {
@@ -244,9 +264,9 @@ func buildBlocks(ev integrations.Event, uiURL, mention string, items JudgmentIte
 		v.ChangeSet = ev.ChangeSetID
 		actions = append(actions,
 			withConfirm(button("Approve", ActionApproveChangeSet, v.encode(), "primary"),
-				"Approve "+ev.ChangeSetRef+"?", "Approves the change set exactly as `idea review "+ev.ChangeSetRef+" approve` would. Applying it is a separate step.", "Approve"),
+				"Approve "+ev.ChangeSetRef+"?", "Approves the change set exactly as `idea approve "+ev.ChangeSetRef+"` would. Applying it is a separate step.", "Approve"),
 			withConfirm(button("Reject", ActionRejectChangeSet, v.encode(), "danger"),
-				"Reject "+ev.ChangeSetRef+"?", "Rejects the change set exactly as `idea review "+ev.ChangeSetRef+" reject` would.", "Reject"),
+				"Reject "+ev.ChangeSetRef+"?", "Rejects the change set exactly as `idea reject "+ev.ChangeSetRef+"` would.", "Reject"),
 		)
 	case integrations.KindNeedsJudgment:
 		for i, q := range items.Questions {
@@ -263,7 +283,7 @@ func buildBlocks(ev integrations.Event, uiURL, mention string, items JudgmentIte
 		if items.DecisionsWithRecommendation > 0 {
 			actions = append(actions, withConfirm(
 				button(fmt.Sprintf("Accept %d recommendation(s)", items.DecisionsWithRecommendation), ActionAcceptRecommendations, val.encode(), "primary"),
-				"Accept recommendations?", "Resolves every open decision with its own recommendation, exactly as `idea accept-recommendations` would.", "Accept"))
+				"Accept recommendations?", "Resolves every open decision with its own recommendation, exactly as `idea resolve --accept-all` would.", "Accept"))
 		}
 	}
 	if uiURL != "" {

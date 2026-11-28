@@ -9,35 +9,63 @@ import (
 )
 
 // recordAutomatedEvidence records the verification_engineer's deterministic
-// output when a change set is applied: the checks passed (or it would have been
-// rejected), but the acceptance criterion itself needs a human or a real
-// measurement to verify (§70). This makes the pending state explicit, traceable,
-// and surfaced by the verify command instead of silently absent.
+// output when a change set is applied. The checks passed (or the change set
+// would have been rejected), but what that says about each acceptance criterion
+// depends on the criterion:
+//
+//   - a criterion whose verify command ran in the check phase and exited 0 gets
+//     `pass` evidence, VerifiedBy "autopilot", and a Note of the form
+//     "<cmd> → exit <n>: <last 20 lines, redacted>". A machine's pass is
+//     evidence like a human's: VerifyInitiative counts either;
+//   - every other criterion -- no verify command, verify_kind manual, or a
+//     command with no recorded pass -- needs a human or a real measurement
+//     (§70), so it gets `needs_manual`, which makes the pending state explicit,
+//     traceable, and surfaced by the verify command instead of silently absent.
+//     needs_manual is never promoted to a pass automatically.
 func (e *Engine) recordAutomatedEvidence(ctx context.Context, cs *domain.ChangeSet) error {
-	if cs.TaskID == "" {
-		return nil
-	}
-	edges, err := e.db.ListGraphEdgesFrom(ctx, cs.InitiativeID, "task", cs.TaskID)
+	reqs, err := e.implementedRequirements(ctx, cs)
 	if err != nil {
 		return err
 	}
-	for _, edge := range edges {
-		if edge.EdgeType != domain.EdgeImplements || edge.ToType != "requirement" {
-			continue
-		}
-		req, err := e.db.GetRequirementByRef(ctx, cs.InitiativeID, edge.ToID)
-		if err != nil {
-			return err
-		}
+	if len(reqs) == 0 {
+		return nil
+	}
+	results, resultsDigest, err := e.verifyResultsFor(ctx, cs.ID)
+	if err != nil {
+		return err
+	}
+	for _, req := range reqs {
 		for i := range req.AcceptanceCriteria {
+			key := domain.CriterionKey(req.ID, i)
 			ev := &domain.VerificationEvidence{
 				InitiativeID:  cs.InitiativeID,
 				RequirementID: req.ID,
-				CriterionKey:  domain.CriterionKey(req.ID, i),
+				CriterionKey:  key,
 				Kind:          domain.VerificationAcceptance,
 				Status:        domain.VerificationNeedsManual,
 				VerifiedBy:    "verification_engineer",
 				Note:          "change set " + cs.HumanID + " applied; criterion needs manual verification",
+			}
+			// A criterion declared manual stays manual even if a result exists
+			// for it (a command frozen before it was re-marked): someone said no
+			// command decides it.
+			if r, ok := results[key]; ok && r.Ran && !req.AcceptanceCriteria[i].DeclaredManual() {
+				switch {
+				case r.Passed && r.Trusted:
+					ev.Status = domain.VerificationPass
+					ev.VerifiedBy = verifiedByAutopilot
+					ev.Note = e.verifyEvidenceNote(r)
+					ev.EvidenceDigest = resultsDigest
+				case !r.Passed:
+					// The command failed and the change set was applied anyway (a
+					// human signed the finding off): the failure is the record, not
+					// "needs a person to look".
+					ev.Status = domain.VerificationFail
+					ev.VerifiedBy = verifiedByAutopilot
+					ev.Note = e.verifyEvidenceNote(r)
+					ev.EvidenceDigest = resultsDigest
+				}
+				// A pass of a command no plan approval froze stays needs_manual.
 			}
 			if err := e.db.CreateVerificationEvidence(ctx, ev); err != nil {
 				return err
@@ -294,13 +322,45 @@ func (e *Engine) requirementCovered(ctx context.Context, r domain.Requirement) (
 	if err != nil {
 		return false, err
 	}
+	var manual map[string]bool
+	if e.snapshotConfig().cfg.Autopilot.Enabled {
+		if manual, err = e.awaitingPersonCriteria(ctx, r); err != nil {
+			return false, err
+		}
+	}
 	count := 0
 	for i := range r.AcceptanceCriteria {
-		if passed[domain.CriterionKey(r.ID, i)] {
+		key := domain.CriterionKey(r.ID, i)
+		if passed[key] || manual[key] {
 			count++
 		}
 	}
 	return count == total, nil
+}
+
+// awaitingPersonCriteria are the criteria of r that a command cannot decide and
+// that nothing has failed: their newest evidence is needs_manual. Under
+// autopilot they do not hold the requirement, and so the release, back: the
+// run ends with no human action, and the criteria stay needs_manual, which is
+// what Coverage and the run report list as "needs you". A criterion whose
+// evidence says fail, and one with no evidence at all (its task was never
+// applied), is not here, and does hold it.
+func (e *Engine) awaitingPersonCriteria(ctx context.Context, r domain.Requirement) (map[string]bool, error) {
+	evs, err := e.db.ListEvidenceByRequirement(ctx, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	latest := map[string]domain.VerificationStatus{}
+	for _, ev := range evs { // oldest first, so the last write is the newest
+		latest[ev.CriterionKey] = ev.Status
+	}
+	out := map[string]bool{}
+	for k, st := range latest {
+		if st == domain.VerificationNeedsManual {
+			out[k] = true
+		}
+	}
+	return out, nil
 }
 
 // hasOpenBlockingFindings reports whether the initiative has any undisposed

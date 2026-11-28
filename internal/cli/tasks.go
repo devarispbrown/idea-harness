@@ -58,7 +58,7 @@ func findTask(tasks []cliTask, ref string) (*cliTask, error) {
 			return &tasks[i], nil
 		}
 	}
-	return nil, fmt.Errorf("no task matching %q; `idea tasks` lists them", ref)
+	return nil, fmt.Errorf("no task matching %q; `idea show tasks` lists them", ref)
 }
 
 // codesFor maps task ids back to their codes for display, falling back to the
@@ -375,7 +375,7 @@ func cmdDependsOn(a cmdArgs, stdout, stderr io.Writer) error {
 func cmdReorderTasks(a cmdArgs, stdout, stderr io.Writer) error {
 	if len(a.positional) == 0 {
 		return fmt.Errorf("usage: idea reorder <task1> <task2> ... [--initiative <ref>] " +
-			"(name every task, in the new order; `idea tasks` lists the current one)")
+			"(name every task, in the new order; `idea show tasks` lists the current one)")
 	}
 	c, projectID, err := connect()
 	if err != nil {
@@ -395,7 +395,7 @@ func cmdReorderTasks(a cmdArgs, stdout, stderr io.Writer) error {
 	}
 	if len(a.positional) != len(tasks) {
 		return fmt.Errorf("reorder needs exactly %d task(s) (the initiative's whole task list, in the new order), "+
-			"got %d; `idea tasks` lists them", len(tasks), len(a.positional))
+			"got %d; `idea show tasks` lists them", len(tasks), len(a.positional))
 	}
 	ids := make([]string, len(a.positional))
 	seen := map[string]bool{}

@@ -19,7 +19,7 @@ import (
 // defect (round 6): a review against a moderately sized diff hit the model's
 // output-token ceiling, runModel raised model.ErrTruncated, and the change
 // set was left wedged -- review_required with ReviewCompletedAt nil, the task
-// never marked done (so `idea execute` kept re-offering it and hit the same
+// never marked done (so `idea run` kept re-offering it and hit the same
 // "never finished its adversarial review" guard every time), and no supported
 // way forward that did not mean hand-editing harness.yaml. The fix has three
 // layers, tested here at the workflow layer (the model-layer capability
@@ -141,7 +141,7 @@ func TestChangeSetReviewExhaustedTruncationDegradesInsteadOfFailing(t *testing.T
 		t.Errorf("ReviewNeverCompletedCause does not name the real reason: %q", cause)
 	}
 
-	// No wedge: `idea execute` must not keep re-offering this task.
+	// No wedge: `idea run` must not keep re-offering this task.
 	gotTask, err := db.GetTask(ctx, task.ID)
 	if err != nil {
 		t.Fatal(err)

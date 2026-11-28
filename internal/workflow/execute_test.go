@@ -1433,7 +1433,7 @@ func TestApproveDeniedByOpenBlockingFinding(t *testing.T) {
 // TestCheckCommandRecommendsARealHarnessKey ties the advice to the schema that
 // validates the file the advice is about.
 //
-// `idea reviews` printed `set tests_cmd in harness.yaml`, built by concatenating
+// `idea inbox --kind reviews` printed `set tests_cmd in harness.yaml`, built by concatenating
 // the finding category ("tests") with "_cmd". The field is `test_cmd`, so
 // following the recommendation literally made `idea config validate` exit 1
 // with `additional properties 'tests_cmd' not allowed`.
@@ -1793,6 +1793,37 @@ func TestRunPlannerBriefTellsTheAgentNotToInstallAToolchain(t *testing.T) {
 			t.Errorf("brief should still tell the agent not to install a toolchain when nothing was detected: %q", brief)
 		}
 	})
+}
+
+// TestRunPlannerBriefCarriesTheTestIntegrityRule: every implementer brief
+// tells the agent to fix a failing check's cause, not skip, delete or weaken
+// tests -- exactly once, with or without detected check commands.
+func TestRunPlannerBriefCarriesTheTestIntegrityRule(t *testing.T) {
+	for _, withGoMod := range []bool{false, true} {
+		eng, db, iniID := newExecuteFixture(t)
+		if withGoMod {
+			if err := os.WriteFile(filepath.Join(eng.workspaceRoot, "go.mod"), []byte("module example.com/x\n\ngo 1.25\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx := context.Background()
+		task := &domain.Task{InitiativeID: iniID, Title: "t", Statement: "s", Priority: domain.PriorityMust}
+		if err := db.CreateTask(ctx, task, "", nil); err != nil {
+			t.Fatal(err)
+		}
+		brief, err := eng.runPlanner(ctx, iniID, *task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(brief, testIntegrityBriefNote()); n != 1 {
+			t.Errorf("go.mod=%v: the test-integrity rule appears %d times, want exactly once: %q", withGoMod, n, brief)
+		}
+		for _, want := range []string{"fix the cause", "Do not skip, delete, focus, or weaken tests or checks"} {
+			if !strings.Contains(brief, want) {
+				t.Errorf("go.mod=%v: brief is missing %q", withGoMod, want)
+			}
+		}
+	}
 }
 
 // TestBlastRadiusMessageNamesCountLimitAndNextSteps pins review C's exact

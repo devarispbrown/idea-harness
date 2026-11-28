@@ -172,7 +172,7 @@ func TestGapsUnimplementedRequirement(t *testing.T) {
 		t.Errorf("REQ-1 next names a command that refuses while work is held: %q", g.Next)
 	}
 	g = one(t, gaps, domain.GapUnimplementedRequirement, "REQ-2")
-	if g.State != domain.GapStateNotApplied || g.Severity != domain.SeverityMedium || g.Next != "idea review "+cs.HumanID+" approve" {
+	if g.State != domain.GapStateNotApplied || g.Severity != domain.SeverityMedium || g.Next != "idea approve "+cs.HumanID {
 		t.Errorf("REQ-2 = %+v; want not_applied, medium (should), next = review the pending change set", g)
 	}
 	none(t, gaps, domain.GapUnimplementedRequirement, "REQ-3") // applied
@@ -182,12 +182,12 @@ func TestGapsUnimplementedRequirement(t *testing.T) {
 }
 
 // Before planning, every requirement is unimplemented -- expected, so it is
-// low and points at `idea advance` instead of failing a high gate.
+// low and points at `idea run` instead of failing a high gate.
 func TestGapsUnimplementedBeforePlanIsLow(t *testing.T) {
 	f := newGapFixture(t)
 	f.req("REQ-1", domain.PriorityMust, 1)
 	g := one(t, f.gaps(domain.GapUnimplementedRequirement), domain.GapUnimplementedRequirement, "REQ-1")
-	if g.Severity != domain.SeverityLow || g.Next != "idea advance" {
+	if g.Severity != domain.SeverityLow || g.Next != "idea run" {
 		t.Errorf("pre-plan gap = %+v", g)
 	}
 }
@@ -205,7 +205,7 @@ func TestGapsNoOpChangeSetDoesNotImplement(t *testing.T) {
 	}
 	applyChangeSet(t, f.db, cs.ID)
 	g := one(t, f.gaps(domain.GapUnimplementedRequirement), domain.GapUnimplementedRequirement, "REQ-1")
-	if g.State != domain.GapStateNotApplied || g.Next != "idea execute" {
+	if g.State != domain.GapStateNotApplied || g.Next != "idea run" {
 		t.Errorf("no-op gap = %+v", g)
 	}
 }
@@ -374,7 +374,7 @@ func TestGapsUnvalidatedAssumptionRankedByDependents(t *testing.T) {
 	if g.State != domain.GapStateUnvalidated || g.Severity != domain.SeverityMedium || g.Dependents != 3 {
 		t.Errorf("load-bearing = %+v; want unvalidated, medium, 3 dependents", g)
 	}
-	if !strings.HasPrefix(g.Next, "idea assumption "+loadBearing.Code) {
+	if !strings.HasPrefix(g.Next, "idea resolve "+loadBearing.Code) {
 		t.Errorf("next = %q", g.Next)
 	}
 	g = one(t, gaps, domain.GapUnvalidatedAssumption, loose.Code)
@@ -473,7 +473,7 @@ func TestGapsInvalidatedDecisionDependentsStale(t *testing.T) {
 		t.Errorf("resolved-after = %+v; want dependents_stale naming REQ-1, the task and the change set", g)
 	}
 	// Work is held, so revise-plan would refuse: point at impact + ack.
-	if !strings.HasPrefix(g.Next, "idea impact decision DEC-1") {
+	if !strings.HasPrefix(g.Next, "idea trace decision DEC-1") {
 		t.Errorf("next = %q", g.Next)
 	}
 
@@ -531,7 +531,7 @@ func TestGapsInvalidatedDecisionRequirementRevised(t *testing.T) {
 		t.Fatalf("revised-after: %+v", revised)
 	}
 	g := revised[0]
-	if len(g.Nodes) != 2 || g.Nodes[1].Code != "REQ-1" || g.Next != "idea reopen-decision DEC-1" {
+	if len(g.Nodes) != 2 || g.Nodes[1].Code != "REQ-1" || g.Next != "idea resolve --reopen DEC-1" {
 		t.Errorf("revised-after = %+v", g)
 	}
 }
@@ -593,7 +593,7 @@ func TestGapsOrphans(t *testing.T) {
 		t.Errorf("orphan cs = %+v", g)
 	}
 	g = one(t, gaps, domain.GapOrphanChangeSet, ghost.HumanID)
-	if g.State != domain.GapStateTaskMissing || g.Severity != domain.SeverityLow || g.Next != "idea change "+ghost.HumanID {
+	if g.State != domain.GapStateTaskMissing || g.Severity != domain.SeverityLow || g.Next != "idea show change "+ghost.HumanID {
 		t.Errorf("ghost cs = %+v", g)
 	}
 	none(t, gaps, domain.GapOrphanChangeSet, dead.HumanID)
@@ -619,7 +619,7 @@ func TestGapsStaleArtifact(t *testing.T) {
 	f.artifact(domain.ArtifactTechnicalDesign, t0.Add(3*time.Minute))
 	gaps := f.gaps(domain.GapStaleArtifact)
 	g := one(t, gaps, domain.GapStaleArtifact, "execution_plan")
-	if g.Next != "idea revise-plan" || !strings.Contains(g.Why, "technical_design") {
+	if g.Next != "idea reject PLAN" || !strings.Contains(g.Why, "technical_design") {
 		t.Errorf("stale plan = %+v", g)
 	}
 	none(t, gaps, domain.GapStaleArtifact, "technical_design")
@@ -734,7 +734,7 @@ func TestGapsInvalidatedDecisionBasisRefuted(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := withState(f.gaps(domain.GapInvalidatedDecision), domain.GapStateBasisRefuted)
-	if len(got) != 1 || got[0].Severity != domain.SeverityHigh || got[0].Next != "idea reopen-decision DEC-1" || !strings.Contains(got[0].Why, "retracted") {
+	if len(got) != 1 || got[0].Severity != domain.SeverityHigh || got[0].Next != "idea resolve --reopen DEC-1" || !strings.Contains(got[0].Why, "retracted") {
 		t.Fatalf("retracted support = %+v", got)
 	}
 

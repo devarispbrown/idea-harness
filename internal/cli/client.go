@@ -502,9 +502,9 @@ func daemonStartFailed(werr error, exited bool, logStart int64) error {
 		}
 	}
 	if detail := lastLogLine(logStart); detail != "" {
-		return errorf(kindDaemonUnavailable, "%s: %s; run `idea logs` for the full output", what, detail)
+		return errorf(kindDaemonUnavailable, "%s: %s; run `idea watch --log` for the full output", what, detail)
 	}
-	return errorf(kindDaemonUnavailable, "%s; run `idea logs` for details", what)
+	return errorf(kindDaemonUnavailable, "%s; run `idea watch --log` for details", what)
 }
 
 // logSize is daemon.log's length now, or 0 when it does not exist yet.

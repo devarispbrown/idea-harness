@@ -150,6 +150,18 @@ const (
 	// raising the cap (`idea budget <initiative> --set <usd>`), which returns
 	// the initiative to where it was, and running the step again.
 	JudgmentBudget JudgmentReason = "budget_exceeded"
+	// JudgmentFixRoundsExhausted: autopilot sent a task back to the agent until
+	// it reached max_rounds_per_task, or a round made no progress (the failing
+	// checks, criteria and finding codes were the same as the round before, or
+	// a superset of them). The task is parked; independent tasks went on.
+	JudgmentFixRoundsExhausted JudgmentReason = "fix_rounds_exhausted"
+	// JudgmentCapHit: an autopilot cap stopped the run -- max_rounds_per_release
+	// or max_release_minutes. The measured-dollar cap parks as budget_exceeded.
+	JudgmentCapHit JudgmentReason = "cap_hit"
+	// JudgmentHardStop: a change set carried a system deny that autopilot never
+	// overrides (a credential, path_escape, host_exec or blob_digest_mismatch).
+	// The deny code is in the park record.
+	JudgmentHardStop JudgmentReason = "hard_stop"
 )
 
 // Valid reports whether r is a known judgment reason. The empty string is valid
@@ -157,7 +169,8 @@ const (
 // any producer that has not been taught to set it.
 func (r JudgmentReason) Valid() bool {
 	switch r {
-	case "", JudgmentPRDReview, JudgmentPlanDependencies, JudgmentPlanReview, JudgmentVerification, JudgmentBudget:
+	case "", JudgmentPRDReview, JudgmentPlanDependencies, JudgmentPlanReview, JudgmentVerification, JudgmentBudget,
+		JudgmentFixRoundsExhausted, JudgmentCapHit, JudgmentHardStop:
 		return true
 	}
 	return false
@@ -322,6 +335,25 @@ const (
 func (p RequirementPriority) Valid() bool {
 	switch p {
 	case PriorityMust, PriorityShould, PriorityCould:
+		return true
+	}
+	return false
+}
+
+// VerifyKind says who decides an acceptance criterion: a command in the check
+// sandbox, or a human (milestone 10, S1).
+type VerifyKind string
+
+const (
+	// VerifyCommand: the criterion's Verify command decides it.
+	VerifyCommand VerifyKind = "command"
+	// VerifyManual: it needs a network, a browser or a human, so no command can.
+	VerifyManual VerifyKind = "manual"
+)
+
+func (k VerifyKind) Valid() bool {
+	switch k {
+	case VerifyCommand, VerifyManual:
 		return true
 	}
 	return false

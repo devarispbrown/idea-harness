@@ -46,6 +46,14 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `model ls` | ui | `#/settings` — live model list per provider | |
 | `model set` | partial | `#/settings` — default model chips / custom model id | `--role` (per-role model) has no UI control |
 | `model add` | ui | `#/settings` — Add provider | |
+| `reject` | ui | `#/i/<id>/define` — Revise PRD; `#/i/<id>/plan` — Ask for a revision… with a note; `#/i/<id>/build` — Request changes… / Reject | Reject takes no note in the UI (`reject CHG-n --note` is CLI-only) |
+| `show` | partial | `#/i/<id>/doc/<artifact>` — Read on the PRD and plan document rows; `#/i/<id>/plan` — task list; `#/i/<id>/build` — change sets | `show explain` and `show diff` are CLI-only gaps (see `explain`, `diff`) |
+| `setup` | partial | `#/settings` — Models, Providers and Executor sections | writing an API key or an environment variable is CLI-only (see `setup key`, `setup env`) |
+| `setup model` | ui | `#/settings` — Models: current default, provider list, live model list, Add provider | `--role` (per-role model) has no UI control |
+| `setup key` | partial | `#/settings` — Providers: each provider's key variable and set/unset | CLI-only: `setup key set` prompts for the key and writes it to `.env` |
+| `setup env` | partial | `#/i/<id>/build` — "Required environment variables" card lists the plan's declared vars | CLI-only: `setup env set` prompts and writes to `.env` |
+| `setup executor` | partial | `#/settings` — Executor profile (see `setup executor`) | pulling the image is CLI-only |
+| `ui` | cli-only | CLI-only: prints the web UI's address, starting the daemon first if it is not running | |
 | `key set` | cli-only | CLI-only: prompts for the key and writes it to `.env`; Settings → Providers shows set/unset but does not write it | |
 | `key list` | ui | `#/settings` — Providers: each provider's key variable and set/unset | |
 | `env` | partial | `#/i/<id>/build` — "Required environment variables" card lists the plan's declared vars (name, how, URL) | the card is read-only; writing a value is CLI-only |
@@ -54,7 +62,7 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `explain` | cli-only | CLI-only: gap — the Current Understanding (`GET …/understanding`) is not rendered anywhere in the UI yet | |
 | `export` | partial | `#/i/<id>/explore` — download an artifact as markdown | Explore lists artifacts for download; no kind picker like `export [kind]` |
 | `advance` | ui | `#/i/<id>/define` — Proceed to design & plan | |
-| `approve` | cli-only | CLI-only: gap — at `prd_review` the Define page offers only Revise PRD, not "accept the PRD as it stands" | |
+| `approve` | ui | `#/i/<id>/define` — Approve as-is at `prd_review` (`approve PRD`); `#/i/<id>/plan` — Approve plan (`approve PLAN`); `#/i/<id>/build` — Approve, then Apply (`approve CHG-n`) | `--apply` / `--no-apply` have no UI control: Apply is its own button |
 | `revise` | ui | `#/i/<id>/define` — Revise PRD | |
 | `approve-plan` | ui | `#/i/<id>/plan` — Approve plan | |
 | `revise-plan` | ui | `#/i/<id>/plan` — Ask for a revision… with a note (`--note`) | reports "same plan: still vN" when nothing changed |
@@ -127,4 +135,9 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `eval` | partial | `#/automations` — Scheduled eval: model, per-run cost cap, interval, Run now, history with cost and regressions | ad-hoc flags (`--policy`, `--harness`, `--keep`, scripted runs) are CLI-only |
 | `version` | ui | `#/i/<id>/health` — daemon version in the Health footer | |
 | `help` | cli-only | CLI-only: the CLI's own command list | |
+| `run` | partial | `#/i/<id>/build` and `#/i/<id>/verify` — the autopilot's progress, rounds and caps, read-only | the UI never starts or retries a run: `run`, `run --until-done`, `run --retry` and `run --note` are CLI-only |
+| `inbox` | ui | `#/inbox` — every open human item across the project, each with the buttons that resolve it (`GET /inbox`) | `--kind` has no UI control |
+| `release show` | ui | `#/i/<id>/release` — the run report: requirements and evidence, commits, hotspots, spend, merge outcome (`GET /initiatives/{id}/autopilot`) | |
+| `release approve` | ui | `#/i/<id>/release` — Merge and Open PR (`POST /initiatives/{id}/release/approve`) | |
+| `release discard` | ui | `#/i/<id>/release` — Discard, behind a confirmation (`POST /initiatives/{id}/release/discard`) | |
 <!-- ui-parity:end -->

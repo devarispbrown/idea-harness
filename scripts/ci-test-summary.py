@@ -31,6 +31,7 @@ truncated or unwritten JSON file, which no event in the stream can describe.
 """
 import collections
 import json
+import os
 import sys
 
 
@@ -127,10 +128,18 @@ def main() -> int:
         for pkg in sorted(skips):
             for test in sorted(skips[pkg]):
                 print(f"  {pkg}  {test}")
-        print(
-            "\nGitHub macOS runners have no Docker daemon, so the container-backed\n"
-            "executor and workflow tests skip here. They run in the ubuntu job."
-        )
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(
+                "\nGitHub macOS runners have no Docker daemon, so the container-backed\n"
+                "executor and workflow tests skip here. They run in the ubuntu job."
+            )
+        else:
+            # `make ci` (ci-test): the same tests skip when Docker is not
+            # reachable, or when a test's image is not present locally.
+            print(
+                "\nContainer-backed tests skip when Docker is not reachable or their image\n"
+                "is not present locally. The tag workflow's ubuntu job runs them."
+            )
     else:
         print("No tests skipped on this platform.")
 

@@ -137,7 +137,7 @@ func TestRevisePlanIsStillAcceptedWithoutChangeSets(t *testing.T) {
 			opID, err := rt.RevisePlanInitiative(t.Context(), projectID, iniID)
 			if err != nil {
 				t.Fatalf("revise-plan was refused for %s, with no change sets present: %v\n"+
-					"It is the escape `idea next` names from two of these states; refusing it "+
+					"It is the escape `idea run` names from two of these states; refusing it "+
 					"here would recreate the live-lock the change-set guard sits inside a fix for.",
 					tc.name, err)
 			}

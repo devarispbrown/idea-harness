@@ -3,6 +3,7 @@ package integrations
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -120,6 +121,28 @@ func translate(ctx context.Context, lk Lookup, ev Event, row store.EventRow) ([]
 
 	case store.EvalRegressedEvent:
 		ev.Kind, ev.Reason = KindEvalRegressed, row.Operation
+		return []Event{ev}, nil
+
+	case string(KindAutopilotReady), string(KindAutopilotEscalated), string(KindAutopilotPaused),
+		string(KindAutopilotCapHit), string(KindAutopilotNoProgress):
+		// The engine journals these on the initiative, with the run report's
+		// one-line summary and the inbox count in the operation (a JSON record).
+		var rec struct {
+			Task    string `json:"task"`
+			Reason  string `json:"reason"`
+			Why     string `json:"why"`
+			Summary string `json:"summary"`
+			Inbox   int    `json:"inbox"`
+		}
+		_ = json.Unmarshal([]byte(row.Operation), &rec) // a record that does not decode is still the event
+		if err := withInitiative(ctx, lk, &ev, row.AggregateID); err != nil {
+			return nil, err
+		}
+		ev.Kind, ev.TaskCode, ev.Summary, ev.InboxCount = Kind(row.EventType), rec.Task, rec.Summary, rec.Inbox
+		ev.Reason = rec.Why
+		if ev.Reason == "" {
+			ev.Reason = rec.Reason
+		}
 		return []Event{ev}, nil
 
 	case "task.status_changed":

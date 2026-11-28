@@ -13,8 +13,8 @@ import (
 //
 // Six code paths set needs_human_judgment and NextAction returned the bare token
 // "resolve" for all of them, which the CLI rendered as "resolve open
-// decisions/questions/findings — idea decisions". In the case that actually
-// happens on the README's own quick start, `idea decisions` prints "No decisions
+// decisions/questions/findings — idea inbox --kind decisions". In the case that actually
+// happens on the README's own quick start, `idea inbox --kind decisions` prints "No decisions
 // yet." and no CLI command could move the initiative at all.
 func TestNextActionNamesWhyJudgmentIsNeeded(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)
@@ -164,7 +164,7 @@ func TestResumeReleasesItsClaimOnError(t *testing.T) {
 // exists, and nothing in the CLI can disposition one -- so the command offered
 // as the way out of a non-converged PRD review handed back an initiative that
 // reached a change set and could never finish. The README's last step,
-// `idea next` printing "✓ initiative complete", stayed unreachable.
+// `idea run` printing "✓ initiative complete", stayed unreachable.
 func TestApproveDispositionsWhatItAccepts(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)
 	ctx := context.Background()
@@ -213,7 +213,7 @@ func TestApproveDispositionsWhatItAccepts(t *testing.T) {
 //
 // All four JudgmentReasons share one status, so a status-only gate let
 // `idea approve` -- help text "accept the reviewed PRD", and offered by
-// `idea next` only for a stalled PRD review -- fire on an initiative parked for
+// `idea run` only for a stalled PRD review -- fire on an initiative parked for
 // the plan or for verification, signing off findings the human never saw with
 // `accepted_risk` in their name. The worst case is `plan_dependencies`, where
 // the undisposed finding IS the guard: advance.go says three times that
@@ -268,7 +268,7 @@ func TestApproveRefusesJudgmentReasonsItDoesNotOwn(t *testing.T) {
 // produced a `plan_approved` initiative that could never reach `complete`.
 // Nothing in the CLI could clear them: revise-plan and reopen-phase both refuse
 // once a change set exists, and `approve` refuses any reason but prd_review.
-// `idea approve-plan` therefore succeeded and quietly made the initiative
+// `idea approve PLAN` therefore succeeded and quietly made the initiative
 // unfinishable.
 func TestApprovePlanDispositionsWhatItApproves(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)

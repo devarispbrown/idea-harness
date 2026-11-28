@@ -122,7 +122,7 @@ func TestExecuteRequiresAnApprovedPlan(t *testing.T) {
 	}
 }
 
-// TestExecuteRequiresAReadyTask is ICP re-run defect E: `idea execute` on a
+// TestExecuteRequiresAReadyTask is ICP re-run defect E: `idea run` on a
 // plan_approved initiative with no ready task (every task done, cancelled, or
 // blocked on an unsatisfied dependency) used to print "✓ execute started" --
 // launching the async operation, which then failed in the background with

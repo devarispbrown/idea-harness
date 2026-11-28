@@ -1,0 +1,5 @@
+# example.com/shop/broken [example.com/shop/broken.test]
+broken/broken.go:8:9: undefined: summ
+{"Time":"2026-11-09T08:46:14.524841-08:00","Action":"start","Package":"example.com/shop/broken"}
+{"Time":"2026-11-09T08:46:14.524906-08:00","Action":"output","Package":"example.com/shop/broken","Output":"FAIL\texample.com/shop/broken [build failed]\n"}
+{"Time":"2026-11-09T08:46:14.524915-08:00","Action":"fail","Package":"example.com/shop/broken","Elapsed":0}

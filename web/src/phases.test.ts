@@ -223,7 +223,7 @@ describe("nextAction", () => {
 
   it("failed → retry, not start-over", () => {
     const n = nextAction(src("failed"));
-    expect(n.command).toBe("idea retry");
+    expect(n.command).toBe("idea run --retry");
   });
 
   it("budget_exceeded → raise the cap, not approve the PRD", () => {
@@ -237,7 +237,7 @@ describe("nextAction", () => {
   });
 
   it("plan_review park → approve-plan", () => {
-    expect(nextAction(src("needs_human_judgment", "plan_review")).command).toBe("idea approve-plan");
+    expect(nextAction(src("needs_human_judgment", "plan_review")).command).toBe("idea approve PLAN");
   });
 
   it("prd_review (default) park → approve", () => {

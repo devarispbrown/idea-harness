@@ -143,7 +143,7 @@ true for three releases, during which the literal never moved off `0.1.0`.
 
 `make version-check` now reads it, on two axes:
 
-- **Every push**, in CI: `info.version` must not be older than the newest released heading in
+- **Every `make ci`** (so every push, through the pre-push hook) and every tag run: `info.version` must not be older than the newest released heading in
   `CHANGELOG.md`. This never predicts the next version; it refuses a spec that describes a release
   already superseded.
 - **At tag time**, as the release job's first step: `info.version` must equal the tag. It runs

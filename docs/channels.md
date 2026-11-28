@@ -1,5 +1,10 @@
 # Wiring a channel
 
+> **Experimental.** Slack and web push are always available. The Telegram and email channels below
+> are listed in `idea help` and Settings only with `experimental.channels: true` (or once one is
+> configured); the commands and endpoints work either way. See
+> [configuration → experimental](configuration.md#experimental).
+
 Channels are configured in `harness.yaml` under `integrations:` — **one file** —
 and the `idea channel` command writes it for you, so there is no hand-editing.
 Credentials are **env-var names, never values**.
@@ -82,7 +87,7 @@ to the channel** (`/invite @<bot>`).
 
 Operate commands go through the same gates as the CLI — a refusal from Slack is
 the same message the terminal would print. A change-set review that refuses over
-blocking findings is resolved by accepting them: `idea review CHG-1 approve
+blocking findings is resolved by accepting them: `idea approve CHG-1
 --accept-findings` from the CLI. The buttons in the notification threads
 (approve/reject a change set, accept recommendations, answer a question) still
 work alongside the slash commands.

@@ -276,7 +276,7 @@ func mcpToolTable(tier mcpTier) []mcpToolDef {
 		}},
 		{tier: mcpTierRead, Tool: mcp.Tool{
 			Name: "next_step", Title: "Next step",
-			Description: "What the initiative is waiting on next (the same answer `idea next` gives), with the tool or command that moves it. Reads only; it never runs the step.",
+			Description: "What the initiative is waiting on next (the same answer `idea run` acts on), with the tool or command that moves it. Reads only; it never runs the step.",
 			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
 			Handler: mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpNextStep(a, tier) }),
 		}},
@@ -403,7 +403,7 @@ func mcpToolTable(tier mcpTier) []mcpToolDef {
 		}},
 		{tier: mcpTierJudgment, Tool: mcp.Tool{
 			Name: "resolve_decision", Title: "Resolve a decision",
-			Description: "Resolve an open decision by option number (1-based, as list_decisions numbers them) or free text. It can be reopened later with `idea reopen-decision`.",
+			Description: "Resolve an open decision by option number (1-based, as list_decisions numbers them) or free text. It can be reopened later with `idea resolve --reopen`.",
 			InputSchema: mcpObject(map[string]any{
 				"decision":   mcpString("Decision code (DEC-1) or id."),
 				"resolution": mcpString("An option number, or the resolution text."),
@@ -561,21 +561,21 @@ func mcpNextHint(action, failure string, tier mcpTier) string {
 		if judgment {
 			return fmt.Sprintf("change set %s awaits review: read it with show_change_set and list_findings, then review_change_set {change_set: %q, verdict: \"approve\"} (accept_findings: true accepts it findings and all).", id, id)
 		}
-		return fmt.Sprintf("change set %s awaits review: `idea review %s approve` in a terminal (this server is read-only).", id, id)
+		return fmt.Sprintf("change set %s awaits review: `idea approve %s` in a terminal (this server is read-only).", id, id)
 	case strings.HasPrefix(action, "apply "):
 		id := strings.TrimPrefix(action, "apply ")
 		if tier >= mcpTierApply {
 			return fmt.Sprintf("change set %s is approved: apply_change_set {change_set: %q} writes it to the working tree.", id, id)
 		}
-		return fmt.Sprintf("change set %s is approved: `idea apply %s` in a terminal writes it to the working tree (this server was started without --allow-apply).", id, id)
+		return fmt.Sprintf("change set %s is approved: `idea approve %s --apply` in a terminal writes it to the working tree (this server was started without --allow-apply).", id, id)
 	case strings.HasPrefix(action, "resolve"):
 		switch strings.TrimSpace(strings.TrimPrefix(action, "resolve")) {
 		case "prd":
-			return "the PRD review did not converge: list_findings shows why; `idea approve` accepts the PRD as it stands, `idea revise` regenerates it."
+			return "the PRD review did not converge: list_findings shows why; `idea approve PRD` accepts the PRD as it stands, `idea reject PRD` regenerates it."
 		case "plan-dependencies":
-			return "the execution plan has unresolved task dependencies: list_tasks shows the order; `idea revise-plan` regenerates it."
+			return "the execution plan has unresolved task dependencies: list_tasks shows the order; `idea reject PLAN` regenerates it."
 		case "plan":
-			return "the plan review raised blocking findings: list_findings lists them; `idea revise-plan` regenerates the plan, `idea approve-plan` accepts it as it stands."
+			return "the plan review raised blocking findings: list_findings lists them; `idea reject PLAN` regenerates the plan, `idea approve PLAN` accepts it as it stands."
 		case "verification":
 			return "a requirement was failed after completion: a human records the evidence with `idea verify REQ-n --pass|--fail --note \"...\"`."
 		case "budget":
@@ -583,19 +583,19 @@ func mcpNextHint(action, failure string, tier mcpTier) string {
 		}
 		return "waiting on human judgment: list_decisions, list_questions and list_findings show what is open."
 	case action == "advance" || action == "execute":
-		return fmt.Sprintf("the next step (%s) is automatable and spends model budget: `idea next --until-human` in a terminal runs it.", action)
+		return fmt.Sprintf("the next step (%s) is automatable and spends model budget: `idea run --until-done` in a terminal runs it.", action)
 	case action == "verify":
 		if judgment {
 			return "the next step is the verification gate: verify runs it."
 		}
-		return "the next step is the verification gate: `idea verify` runs it."
+		return "the next step is the verification gate: `idea run` runs it."
 	case action == "done":
 		return "the initiative is complete."
 	case action == "failed":
 		if failure != "" {
-			return "the initiative failed: " + failure + " — `idea retry` re-runs it."
+			return "the initiative failed: " + failure + " — `idea run --retry` re-runs it."
 		}
-		return "the initiative failed and no reason was recorded — `idea logs` has the full text, `idea retry` re-runs it."
+		return "the initiative failed and no reason was recorded — `idea watch --log` has the full text, `idea run --retry` re-runs it."
 	default:
 		return "the workflow is running: status (or get_operation with the operation id you were given) shows when it finishes."
 	}
@@ -920,7 +920,7 @@ func mcpShowChangeSet(a mcpArgs) (mcp.Result, error) {
 	}
 	b.WriteString(patch)
 	if patchTruncated {
-		fmt.Fprintf(&b, "\n[patch truncated at %d KiB; `idea change %s` and the web UI show it whole]", mcpMaxPatchBytes>>10, cs.HumanID)
+		fmt.Fprintf(&b, "\n[patch truncated at %d KiB; `idea show change %s` and the web UI show it whole]", mcpMaxPatchBytes>>10, cs.HumanID)
 	}
 	return mcp.Result{Text: b.String(), Structured: map[string]any{
 		"change_set":      cs,

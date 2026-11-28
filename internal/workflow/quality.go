@@ -83,9 +83,9 @@ type QualityScorecard struct {
 // Rigor is review.rigor, calibrated from project scale and the size of the
 // initiative's applied change exactly as the reviews calibrate it, so "auto"
 // means the same thing here as everywhere else.
-func (e *Engine) qualityPolicy(ctx context.Context, changedFiles int) quality.Policy {
+func (e *Engine) qualityPolicy(ctx context.Context, initiativeID string, changedFiles int) quality.Policy {
 	snap := e.snapshotConfig()
-	rigor := calibrateRigor(RigorLevel(snap.cfg.Review.Rigor), projectScaleOf(ctx, e.workspaceRoot), changeSize{Files: changedFiles})
+	rigor := calibrateRigor(RigorLevel(snap.cfg.Review.Rigor), projectScaleOf(ctx, e.rootFor(initiativeID)), changeSize{Files: changedFiles})
 	return quality.ResolvePolicy(string(rigor), snap.cfg.Verify.Dimensions)
 }
 
@@ -150,7 +150,7 @@ func (e *Engine) QualityScorecard(ctx context.Context, initiativeID string) (Qua
 	if err != nil {
 		return QualityScorecard{}, err
 	}
-	p := e.qualityPolicy(ctx, e.changedPathCount(applied))
+	p := e.qualityPolicy(ctx, initiativeID, e.changedPathCount(applied))
 	digest := e.qualityInputDigest(applied, p)
 	latest, err := e.db.LatestQualityResults(ctx, initiativeID)
 	if err != nil {
@@ -249,6 +249,9 @@ type qualitySnapshot struct {
 	sources        map[string]string // source + build files, bounded
 	rootFiles      map[string]string // README*, Makefile, package.json at the root
 	hasWorkspace   bool
+	// root is the initiative's workspace: its release worktree under
+	// autopilot, the project root otherwise.
+	root string
 	// freshCopy is a private copy of the workspace's committed-or-committable
 	// files (git ls-files -co --exclude-standard, minus .env files and the
 	// harness's own directory) for sandboxed commands: what a fresh clone of
@@ -286,6 +289,7 @@ func (e *Engine) snapshotQualityInputs(ctx context.Context, initiativeID string)
 		sources:        map[string]string{},
 		rootFiles:      map[string]string{},
 		hasWorkspace:   e.workspaceRoot != "",
+		root:           e.rootFor(initiativeID),
 	}
 
 	// Changed files: the pre-image is the FIRST applied change set's base
@@ -320,20 +324,20 @@ func (e *Engine) snapshotQualityInputs(ctx context.Context, initiativeID string)
 			}
 		}
 		if snap.hasWorkspace {
-			if data, err := readBounded(filepath.Join(e.workspaceRoot, filepath.FromSlash(p))); err == nil {
+			if data, err := readBounded(filepath.Join(snap.root, filepath.FromSlash(p))); err == nil {
 				cf.After, cf.AfterExists = data, true
 			}
 		}
 		snap.changed = append(snap.changed, cf)
 	}
 
-	snap.policy = e.qualityPolicy(ctx, len(order))
+	snap.policy = e.qualityPolicy(ctx, initiativeID, len(order))
 	snap.digest = e.qualityInputDigest(applied, snap.policy)
 
 	if !snap.hasWorkspace {
 		return snap, nil
 	}
-	paths, err := workspaceFiles(ctx, e.workspaceRoot)
+	paths, err := workspaceFiles(ctx, snap.root)
 	if err != nil {
 		return nil, err
 	}
@@ -359,7 +363,7 @@ func (e *Engine) snapshotQualityInputs(ctx context.Context, initiativeID string)
 		if !wantRoot && !wantDoc && !wantSrc {
 			continue
 		}
-		data, err := readBounded(filepath.Join(e.workspaceRoot, filepath.FromSlash(p)))
+		data, err := readBounded(filepath.Join(snap.root, filepath.FromSlash(p)))
 		if err != nil {
 			continue
 		}
@@ -378,7 +382,7 @@ func (e *Engine) snapshotQualityInputs(ctx context.Context, initiativeID string)
 	}
 
 	if needsFreshCopy(snap.policy) {
-		dir, err := e.makeFreshCopy(kept)
+		dir, err := e.makeFreshCopy(snap.root, kept)
 		if err != nil {
 			return nil, err
 		}
@@ -412,7 +416,7 @@ func needsFreshCopy(p quality.Policy) bool {
 // makeFreshCopy copies the workspace's files into a private directory under
 // the engine's work root (visible to Docker the way the execute work root
 // is), for the sandboxed dimensions.
-func (e *Engine) makeFreshCopy(paths []string) (string, error) {
+func (e *Engine) makeFreshCopy(root string, paths []string) (string, error) {
 	parent := e.workRoot
 	if parent != "" {
 		if err := os.MkdirAll(parent, 0o755); err != nil {
@@ -424,7 +428,7 @@ func (e *Engine) makeFreshCopy(paths []string) (string, error) {
 		return "", err
 	}
 	for _, rel := range paths {
-		src := filepath.Join(e.workspaceRoot, filepath.FromSlash(rel))
+		src := filepath.Join(root, filepath.FromSlash(rel))
 		fi, err := os.Lstat(src)
 		if err != nil || !fi.Mode().IsRegular() {
 			continue

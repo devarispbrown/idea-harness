@@ -36,6 +36,7 @@ larger product bet.
 - **API contract**: `docs/openapi.yaml` is canonical. `make version-check`, `make api-check`.
 - **Docs freshness**: `make docs-check`, `make enum-check`, `make claims-check`.
 - **Security**: `docs/security-model.md` is the canonical statement; the credential/PII sweep runs in-pipeline.
+- **Everyday CI**: `make ci`, run by the pre-push hook (`git config core.hooksPath .githooks`). GitHub Actions runs only on `v*` tags and `workflow_dispatch`, so nothing else checks a push; `CONTRIBUTING.md` says what it runs and skips.
 - **Verification**: `go test ./...`, `make vet`, `make build`, `make e2e`, and the opt-in real-model agent smoke.
 - **Coding agents**: `docs/agents.md` — which executor runs, how to wire one, and the security tradeoff.
 - **Release**: `RELEASING.md`.

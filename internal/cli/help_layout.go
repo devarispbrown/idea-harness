@@ -2,9 +2,12 @@ package cli
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/devarispbrown/idea-harness/internal/config"
 )
 
 // The help screen is grouped by workflow phase. A group has a short id (used to
@@ -17,53 +20,33 @@ type helpGroup struct {
 
 var helpGroups = []helpGroup{
 	{id: "start", title: "Start"},
-	{id: "define", title: "Explore & define"},
-	{id: "plan", title: "Design & plan"},
-	{id: "build", title: "Build"},
-	{id: "verify", title: "Verify & review"},
-	{id: "understand", title: "Understand the graph"},
-	{id: "configure", title: "Configure & connect"},
-	{id: "admin", title: "Run & administer"},
+	{id: "loop", title: "Run the loop"},
+	{id: "look", title: "Look at things"},
+	{id: "setup", title: "Set up"},
+	{id: "other", title: "Steer, and everything else"},
 }
 
 // commandGroup maps a command's dispatch token to its help group. Subcommand
 // documentation rows (which have no dispatch token) resolve through the first
 // word of their usage, which is the parent's token. Commands that are not in
-// `idea help` (mcp, eval, objectives, metric) still need an entry so the
-// generated docs/cli.md table can group them too.
+// default help (the deprecated aliases, the experimental features) still need
+// no entry: they fall into the last group when an experimental flag lists
+// them, and docs/cli.md files them by rowClass.
 var commandGroup = map[string]string{
-	"init": "start", "status": "start", "changed": "start", "doctor": "start",
+	"init": "start", "new": "start", "status": "start", "doctor": "start",
 
-	"new": "define", "prd": "define", "explain": "define", "export": "define",
-	"approve": "define", "revise": "define",
-	"decisions": "define", "questions": "define", "answer": "define",
-	"resolve": "define", "accept-recommendations": "define",
-	"reopen-decision": "define", "triage": "define",
+	"run": "loop", "watch": "loop", "inbox": "loop", "resolve": "loop",
+	"approve": "loop", "reject": "loop", "verify": "loop", "revert": "loop",
+	"release": "loop", "pr": "loop",
 
-	"advance": "plan", "approve-plan": "plan", "revise-plan": "plan", "plan": "plan",
-	"tasks": "plan", "add-task": "plan", "merge-tasks": "plan", "split-task": "plan",
-	"depends-on": "plan", "reorder": "plan", "reopen-phase": "plan",
+	"show": "look", "trace": "look", "gaps": "look",
+	"objectives": "look", "objective": "look", "metrics": "look", "metric": "look",
 
-	"execute": "build", "changes": "build", "change": "build", "apply": "build",
-	"revert": "build", "review": "build", "retry": "build", "executors": "build",
-	"watch": "build", "run": "build", "runs": "build", "steer": "build", "cancel": "build",
+	"setup": "setup", "config": "setup", "channel": "setup", "ui": "setup", "mcp": "setup",
+	"capture": "setup", "remote": "setup",
 
-	"verify": "verify", "next": "verify", "risk": "verify",
-	"reviews": "verify", "disposition": "verify", "pr": "verify",
-
-	"why": "understand", "impact": "understand", "trace": "understand",
-	"gaps": "understand", "assumption": "understand",
-	"objectives": "understand", "objective": "understand",
-	"budget": "understand", "metrics": "understand", "metric": "understand",
-	"diff": "understand",
-
-	"model": "configure", "key": "configure", "env": "configure", "config": "configure",
-	"integrations": "configure", "channel": "configure", "capture": "configure",
-	"remote": "configure", "ui": "configure", "docs": "configure", "mcp": "configure",
-
-	"daemon": "admin", "logs": "admin", "dev": "admin",
-	"eval": "admin",
-	"version": "admin", "help": "admin",
+	"steer": "other", "cancel": "other", "runs": "other",
+	"version": "other", "help": "other",
 }
 
 // groupOf returns the help-group id for a command row. Unknown rows fall into
@@ -79,17 +62,21 @@ func groupOf(c command) string {
 			return g
 		}
 	}
-	return "admin"
+	return "other"
 }
 
-// groupRows returns the in-help rows for a group, in registration order.
-func groupRows(id string) []command {
+// groupRows returns the rows `idea help` lists for a group, in registration
+// order, for a project with the given experimental state.
+func groupRows(id string, st config.ExperimentalState) []command {
 	var rows []command
 	for _, c := range commands() {
-		if c.inHelp && groupOf(c) == id {
+		if c.shownIn(st) && groupOf(c) == id {
 			rows = append(rows, c)
 		}
 	}
+	// The table is in registration order; help reads in loop order. A stable
+	// sort keeps a command's documentation rows right behind it.
+	sort.SliceStable(rows, func(i, j int) bool { return helpRank(rows[i]) < helpRank(rows[j]) })
 	return rows
 }
 
@@ -100,13 +87,11 @@ type quickstartStep struct {
 }
 
 var quickstart = []quickstartStep{
-	{cmd: "idea init", note: "create a project + start the daemon"},
-	{cmd: `idea new "<your idea>"`, note: "idea → reviewed PRD"},
-	{cmd: "idea next --until-human", note: "design → plan → change set, stops for you"},
-	{cmd: "idea review CHG-1 approve", note: "approve the change set"},
-	{cmd: "idea apply CHG-1", note: "write it to your workspace"},
-	{cmd: "idea verify REQ-1 --pass", note: "record evidence"},
-	{cmd: "idea next", note: "→ initiative complete"},
+	{cmd: "idea init", note: "create a project, with autopilot on"},
+	{cmd: `idea new "<your idea>" --autopilot`, note: "idea in, committed and verified code out"},
+	{cmd: "idea watch", note: "follow it live (it needs you only at a hard stop)"},
+	{cmd: "idea inbox", note: "what is waiting for you, each with its command"},
+	{cmd: "idea release approve", note: "merge the finished branch (auto_merge does it for you)"},
 }
 
 // padRight pads s with spaces to the given display width. Padding is applied
@@ -157,4 +142,24 @@ func helpRow(r command, width int) string {
 		return fmt.Sprintf("  %s\n%s%s\n", accent(r.usage), strings.Repeat(" ", width+3), r.summary)
 	}
 	return fmt.Sprintf("  %s %s\n", accent(padRight(r.usage, width)), r.summary)
+}
+
+// helpOrder is the order commands are listed in within a group: the core loop
+// first (new, run or watch, inbox and resolve, release), the rest after.
+var helpOrder = []string{
+	"init", "new", "status", "doctor",
+	"run", "watch", "inbox", "resolve", "approve", "reject", "verify", "revert", "release", "pr",
+	"show", "trace", "gaps", "objectives", "objective", "metrics", "metric",
+	"setup", "config", "channel", "ui", "mcp", "capture", "remote",
+	"steer", "cancel", "runs", "version", "help",
+}
+
+func helpRank(c command) int {
+	tok := primaryToken(c)
+	for i, t := range helpOrder {
+		if t == tok {
+			return i
+		}
+	}
+	return len(helpOrder)
 }

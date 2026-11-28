@@ -225,6 +225,46 @@ func renderHunks(ops []op) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// Line is one line of a text and its 1-based line number.
+type Line struct {
+	Number int
+	Text   string
+}
+
+// AddedLines returns the lines of new that a change from old adds, with their
+// line numbers in new. It uses the same prefix/suffix trim, LCS and
+// MaxDiffCells bound as Hunks; ok is false when the changed region is too
+// large to diff, and the caller has to fall back to something coarser (the
+// suppression detector counts markers instead). An empty old makes every line
+// of new an added line.
+func AddedLines(old, new string) ([]Line, bool) {
+	o, n := splitLines(old), splitLines(new)
+	pre := 0
+	for pre < len(o) && pre < len(n) && o[pre] == n[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(o)-pre && suf < len(n)-pre && o[len(o)-1-suf] == n[len(n)-1-suf] {
+		suf++
+	}
+	om, nm := o[pre:len(o)-suf], n[pre:len(n)-suf]
+	if (len(om)+1)*(len(nm)+1) > MaxDiffCells {
+		return nil, false
+	}
+	var out []Line
+	line := pre // lines of new consumed so far
+	for _, x := range lcsOps(om, nm) {
+		switch x.kind {
+		case '+':
+			line++
+			out = append(out, Line{Number: line, Text: x.text})
+		case ' ':
+			line++
+		}
+	}
+	return out, true
+}
+
 // Counts returns how many lines a change from old to new adds and removes,
 // the "+12 -3" a file list shows. It uses the same prefix/suffix trim and LCS
 // as Hunks; past MaxDiffCells it falls back to counting lines by multiset

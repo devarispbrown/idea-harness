@@ -59,7 +59,7 @@ func (s *Server) writeReloadErr(w http.ResponseWriter, err error) {
 		ref := correlationID()
 		s.rt.log.Error("executor config reload failed", "correlation_id", ref, "error", err)
 		writeError(w, http.StatusConflict, wrote+"; the daemon kept the previous "+
-			"configuration — see `idea logs` (correlation id: "+ref+")")
+			"configuration — see `idea watch --log` (correlation id: "+ref+")")
 		return
 	}
 	// A domain error here is worth reading verbatim: ReloadProject's own is

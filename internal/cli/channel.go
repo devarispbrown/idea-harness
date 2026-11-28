@@ -92,14 +92,14 @@ func cmdChannel(a cmdArgs, stdout, _ io.Writer) error {
 		return nil
 
 	default:
-		return usageErrorf("usage: idea channel telegram|slack|email|show")
+		return usageErrorf("usage: idea channel slack|show")
 	}
 }
 
 func renderChannelConfig(ic config.IntegrationsConfig, stdout io.Writer) {
 	switch {
 	case ic.Telegram == nil && ic.Slack == nil && ic.Email == nil:
-		fmt.Fprintln(stdout, muted("no channels configured — `idea channel telegram|slack|email …` sets one up"))
+		fmt.Fprintln(stdout, muted("no channels configured — `idea channel slack --channel <id>` sets one up"))
 	default:
 		if ic.Telegram != nil {
 			fmt.Fprintf(stdout, "telegram: bot token from %s\n", bold(ic.Telegram.BotTokenEnvName()))

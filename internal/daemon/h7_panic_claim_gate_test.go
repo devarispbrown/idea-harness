@@ -18,7 +18,7 @@ import (
 // happened to be genuinely `running` at that moment because some OTHER,
 // unrelated operation (e.g. a live advance) legitimately held it, a panic in
 // suggest_answers overwrote that live claim with `failed` -- the user then
-// ran `idea retry`, and a second pipeline started concurrently with the
+// ran `idea run --retry`, and a second pipeline started concurrently with the
 // first, which kept running to completion none the wiser.
 //
 // This is deterministic, no goroutines needed: it sets up exactly that

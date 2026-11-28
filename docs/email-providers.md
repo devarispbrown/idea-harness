@@ -1,5 +1,9 @@
 # Email providers
 
+> **Experimental.** The email channel is listed in `idea help` and Settings only with
+> `experimental.channels: true` (or once it is configured); it works either way. See
+> [configuration → experimental](configuration.md#experimental).
+
 The daemon's email notifier sends over SMTP (`integrations.email` in
 `harness.yaml`). Every provider below uses **port 587 with STARTTLS**, which the
 daemon handles automatically; the password goes in an environment variable named

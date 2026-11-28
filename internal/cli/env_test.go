@@ -33,11 +33,11 @@ func TestEnvListAggregatesAndDeduplicates(t *testing.T) {
 
 	stdout, _, err := run(t, "env")
 	if err != nil {
-		t.Fatalf("idea env: %v", err)
+		t.Fatalf("idea setup env: %v", err)
 	}
 	for _, want := range []string{"STRIPE_SECRET_KEY", "ZOHO_API_KEY", "Stripe dashboard", "dashboard.stripe.com", "Zoho API"} {
 		if !strings.Contains(stdout, want) {
-			t.Errorf("expected %q in `idea env` output:\n%s", want, stdout)
+			t.Errorf("expected %q in `idea setup env` output:\n%s", want, stdout)
 		}
 	}
 	// The duplicate STRIPE_SECRET_KEY from TASK-2 must not appear twice.
@@ -52,7 +52,7 @@ func TestEnvListJSON(t *testing.T) {
 
 	stdout, _, err := run(t, "env", "--json")
 	if err != nil {
-		t.Fatalf("idea env --json: %v", err)
+		t.Fatalf("idea setup env --json: %v", err)
 	}
 	for _, want := range []string{`"name": "STRIPE_SECRET_KEY"`, `"name": "ZOHO_API_KEY"`} {
 		if !strings.Contains(stdout, want) {
@@ -70,8 +70,8 @@ func TestEnvSetRefusesUnknownName(t *testing.T) {
 	if err == nil {
 		t.Fatal("env set with an undeclared name: want an error")
 	}
-	if !strings.Contains(err.Error(), "`idea env` lists them") {
-		t.Errorf("error should point at `idea env`, got: %v", err)
+	if !strings.Contains(err.Error(), "`idea setup env` lists them") {
+		t.Errorf("error should point at `idea setup env`, got: %v", err)
 	}
 	// The refusal is local once the list is fetched: no write to .env.
 	if f.asked("harness.yaml") {

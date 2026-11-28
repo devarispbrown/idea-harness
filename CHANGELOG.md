@@ -11,6 +11,101 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **The autopilot experience on the CLI and the API (milestone 10, slice S4).**
+  `idea new "<idea>" --autopilot` now follows the run to its end and prints a **run report**; in a
+  project with autopilot off the flag writes `autopilot.enabled: true` and the default caps to
+  `harness.yaml`, says so in one line and goes on (it refuses only outside a git repository with a
+  commit). New commands: `idea run [--until-done]` (follows the daemon's driver, starting one if
+  none runs; with autopilot off it is the `idea next` loop), `idea watch [--json]` (the task table,
+  or one status object per change), `idea inbox [--json]`, `idea resolve <inbox-id> [<answer>]`
+  (the original `idea resolve <decision> <option#>` is unchanged) and `idea release
+  show|approve [--pr]|discard`. The report lists, per requirement, what was verified and with
+  which command and exit code or manual reason, the commits (unsigned), parked tasks, the
+  hotspots (open suppression and tamper findings, protected paths; the test-count delta is not
+  measured), spend against the caps, how the branch ended and the inbox count, and says `DEMO` on
+  the demo provider. `idea release discard` removes the worktree and branch without force and
+  refuses, with the reason, while the branch is not merged. New API: `GET .../initiatives/{id}/autopilot`
+  (`enabled`, `driven`, `state`, tasks by wave, the report), `GET .../inbox`,
+  `POST .../autopilot/resume`, `POST .../release/approve` and `.../release/discard`; requirement
+  responses carry each criterion's latest machine verify result as `evidence`. Autopilot sends
+  `autopilot.ready_for_review`, `escalated`, `paused`, `cap_hit` and `no_progress` (a 15-minute
+  watchdog) to push, Slack and email, each with the report summary and the inbox count, and the
+  per-change-set `change_set.ready_for_review` ping is off for those channels while autopilot is
+  on, for initiatives autopilot runs (a hand-built one in the same project still pings). A
+  web-push subscription made earlier keeps the kinds it chose. With no `prd_gate`, autopilot
+  answers the PRD's open intake questions itself, so a zero-touch run leaves one item in the
+  inbox: the criterion that needs a person. Inbox ids are `<initiative id>:<kind>:<ref>`;
+  `idea run` and `idea watch` never unpark (they send `start_driver_only`); `idea run` exits 5
+  when the run parked or its merge was skipped; release approve and discard answer 409 while a
+  driver is working, and discard only once the run is complete or failed.
+
+- **The autopilot UI: Inbox, read-only Build and Verify, Release page, run status (milestone 10,
+  slice S5).** `#/inbox` lists every open human item — decisions, questions, blocking findings,
+  parked tasks with their reason, manual criteria and a release awaiting approval — each with the
+  buttons the server offers for it, and says "Nothing needs you." when empty; it absorbs the Needs
+  you queue (`#/queue` redirects), and the Now strip's "Needs you" count links to it. When an
+  initiative's autopilot is on, Build shows tasks by wave with "round N of M", the last failure and
+  the commit list, Verify shows each criterion's pass or fail with its command, exit code and
+  output tail (or its manual reason), and Approve, Apply, Pass and the other buttons show only for
+  a parked task or an open manual criterion; with autopilot off both pages are unchanged.
+  `#/i/<id>/release` groups the diff by requirement under the hotspots (open suppression and
+  tamper findings, test-count delta, protected paths, open manual criteria), summarises measured
+  spend, unmeasured agent minutes and rounds against their caps, and has one "Merge into
+  `<start branch>`" button plus Open PR and Discard — or, once merged, is a read-only record. The
+  sidebar and the Now strip show Autopilot running, Parked (n), Ready for review or Merged, with
+  minute and measured-dollar meters. Build and the strip also explain the `gate CHG-n` and
+  `parked` answers of `GET …/next` instead of treating them as commands. Pages go read-only only
+  when autopilot drives that initiative (`driven`, not the project's `enabled`); a failed status read
+  keeps the last status and never turns them manual; the Release page disables Merge until its
+  findings and tasks have loaded; and the Inbox only sends allowlisted `POST` actions and confirms a
+  discard; Merge, Open PR and Discard are disabled while a driver runs. The client types for the
+  endpoints are hand-written in `web/src/autopilotApi.ts` from `docs/openapi.yaml`, and a browser
+  test (`web/e2e/ui-autopilot-live.e2e.ts`) loads the Inbox, Build, Verify and Release pages against
+  a real daemon after `idea new --autopilot`.
+- **Autopilot runs an initiative with no human action (milestone 10, slice S3).** With
+  `autopilot.enabled` and the gates off, `idea new "<idea>"` is the only command: once the PRD
+  passes its review the daemon starts one driver, which is `idea next --until-human` running in the
+  engine. A PRD and a plan that pass their review are approved as `autopilot` (the plan's verify
+  commands frozen as for a human approval); a plan with a defect is regenerated once and then parks
+  the run. Right after the adversarial review `Engine.CanAutoApprove` decides whether a change set
+  is clean, and a clean one goes `review_required → approved → applied` as `autopilot`, in the
+  release worktree. Everything else (a failed check or `verify`, any blocking review finding, a
+  suppression, a verify tamper, a protected path) goes back to the same task as a fix round, whose
+  brief now also carries the open blocking findings and the failing criteria; `max_rounds_per_task`,
+  `max_rounds_per_release` and a no-progress rule bound it, and a task that runs out is parked as
+  `fix_rounds_exhausted` while independent tasks continue. Only a credential, `path_escape`,
+  `host_exec`, `blob_digest_mismatch` or a cap (`cap_hit`, or `budget_exceeded` for measured
+  dollars) stops anything else; the minute cap is the sum of the agent runs' wall time. A daemon
+  restart pauses a running run and resumes it. New: `store.ActorAutopilot`, the judgment reasons
+  `fix_rounds_exhausted`, `cap_hit` and `hard_stop`, the `idea new --autopilot` flag, the
+  `gate CHG-n` and `parked` answers of `idea next` under autopilot, and the adversarial reviewer's
+  `verify_hollow` check (contract 1.4.0). Under autopilot a criterion that needs a person stays
+  `needs_manual` but no longer holds its requirement back. A parked run restarts by itself when a
+  cap it stopped at is raised (a budget change, a config reload) or a person's execute, retry or
+  approve ends, and the driver waits for another operation's claim instead of ending. A fix round
+  that fails the way the one before it did (same failing tests or the same findings, compared by
+  identity, after at least two rounds) parks the task; a failed agent run's wall time counts toward
+  `max_release_minutes`. **Not everything is autopilot-only:** the `verify_hollow` check applies in
+  both modes, whenever a change set's task implements a criterion that has a `verify` command (the
+  change-set reviewer is then shown the criteria and asked for it, and a hollow test is a blocking
+  finding), and a coding-agent run that fails, times out or is cancelled now records its wall time
+  on the run. Otherwise, with autopilot off nothing changes. See
+  [configuration.md](docs/configuration.md#the-run-no-human-action-by-default) and
+  [security-model.md](docs/security-model.md#autopilot-and-the-approval-model).
+
+- **Acceptance criteria can be executable.** A criterion may carry an optional `verify` shell
+  command, `verify_kind` (`command` or `manual`) and `manual_reason`; no migration, and criteria
+  without them read as before. The PRD, plan and verification prompts ask for a command per
+  criterion (repository root, no network, exit 0 passes) or a manual marker, and an advisory
+  `not_machine_checkable` finding flags a criterion with neither. After build and tests, the check
+  phase runs each criterion's command in the same no-network check sandbox (no `/repo` mount, never
+  on the host): a failing one is a blocking `acceptance` finding and the change set is rejected
+  before anything is written; a passing one becomes `pass` evidence on apply
+  (`VerifiedBy: autopilot`). Commands are frozen at plan approval, and a change set that deletes,
+  skips or edits what a command runs gets a blocking finding. With no sandbox image the commands
+  are not run. See [configuration.md](docs/configuration.md#executable-acceptance-criteria). The
+  demo PRD now has one command criterion and one manual one.
+
 - **`idea tasks` shows each slice's status and its change set.** The plan list now renders each
   task's lifecycle (`done` green, `blocked` red, `ready`/`proposed` muted, `cancelled` dim) and,
   when a task has produced one, its `CHG-n` with the change-set status — so the plan is also the
@@ -21,11 +116,108 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `idea env` lists them (deduplicated across tasks), and `idea env set <NAME>` prints the
   instructions and URL, prompts, and writes the value to `.env` — never shown back, never written to
   `harness.yaml`. The Build page lists the required variables with their URLs before the agent runs.
+- **A change set that hides a failing check needs an explicit sign-off.** At Execute, the added
+  lines of every produced file are compared with its raw base. An added test skip or focus
+  (`t.Skip`, `it.skip`, `it.only`, `@pytest.mark.skip`, `#[ignore]`, …), a removed Go test, or an
+  edited `package.json` build/test script raises one blocking `suppression` finding (high, no deny
+  code) listing each flagged line. A plain approve is refused; `--accept-findings` signs it off.
+  Type and lint suppressions (`@ts-expect-error`, `//nolint`, `# noqa`, …) and JS/Python test
+  removal are advisory, and a file whose base cannot be read is reported as not checked. The Build
+  page lists the flagged lines next to Approve, and the implementer brief now tells the agent to fix
+  the cause of a failing check instead of skipping, deleting or weakening tests. Details:
+  [`security-model.md`](docs/security-model.md#suppression-markers-need-an-explicit-sign-off).
+
+- **A rerun after a failed check is told what failed.** When a change set is rejected because its
+  `build` or `tests` check failed, the task's next implementer brief carries a section "Result of
+  the previous attempt (CHG-n), verified by the harness": the verdict and an excerpt that starts at
+  the root cause (a failing test's own output for `go test -json`, the first compiler or `tsc`
+  error, or the first `FAIL`/`●`/`panic:`/`Traceback` match), at most 3 KiB per check and 6 KiB in
+  all, plus "The previous attempt added <kinds>; do not do that again." when it also raised
+  `suppression` findings. The run view shows it as one harness message, "Check results from CHG-n".
+  It is separate from your `--note`. There is no baseline run yet, so the verdict says "Baseline not
+  measured". A change set rejected for blast radius or a secret in its content adds nothing, and
+  output the credential sweep matched is withheld. A build excerpt is limited by the 2000 bytes a
+  build check stores. Details: [`agents.md`](docs/agents.md#what-the-next-run-is-told-when-a-check-failed),
+  [`failure-modes.md`](docs/failure-modes.md#6-a-build-or-tests-check-failed).
+
+- **`autopilot` config section and release worktrees (milestone 10, slice S2).** `harness.yaml`
+  gains `autopilot` (`enabled`, `prd_gate`, `plan_gate`, `release_gate`, `auto_merge`,
+  `max_rounds_per_task`, `max_rounds_per_release`, `max_release_minutes`, `max_parallel_tasks`).
+  It is off unless set, so existing projects behave as before and gain no key when saved. With
+  `enabled: true`, an initiative's first execution creates a git worktree at
+  `.idea/worktrees/<slug>` on branch `idea/<slug>`, started from `HEAD`, and seeding, check
+  detection, apply, revert, commits and the quality inputs all use it: autopilot never commits in
+  your own checkout. A project that is not a git repository (or has no commit yet) is refused with
+  an error saying so; a dirty checkout is only a warning that lists the paths, which are not in the
+  branch. When the initiative reaches `complete`, `auto_merge` (default on) merges
+  `idea/<slug>` into the branch checked out at start with `--no-ff`, removes the worktree and keeps
+  the branch; it skips and records why on a conflict, on uncommitted changes git will not merge
+  over, with a parked task, with uncommitted work in the worktree, or with `release_gate` on, and
+  never forces, stashes or resets. Harness commits are unsigned. Apply, revert and restore refuse
+  ("release worktree missing") if the worktree was removed, instead of writing into your checkout. A cap
+  of `0` uses its default and a negative cap fails validation. `idea init` now writes autopilot on,
+  with the default caps, for a project that is a git repository with a commit, and
+  `budget.default_initiative_usd: 20` for every new project. See `docs/configuration.md`.
 
 ### Changed
 
+- **The CLI is consolidated to 26 top-level commands (milestone 10, slice S6).** `idea help` listed
+  61 commands (112 rows with their sub-commands); it now lists the loop: `init`, `new`, `run`,
+  `watch`, `status`, `inbox`, `resolve`, `approve`, `reject`, `verify`, `revert`, `release`, `pr`,
+  `show`, `trace`, `gaps`, `setup`, `config`, `doctor`, `channel`, `ui`, `mcp`, `steer`, `cancel`,
+  `version`, `help`. **Every old command still works**, with the same output and exit code, and
+  prints one line on stderr naming its replacement (`note: 'idea next' is now 'idea run'`), so
+  `--json` on stdout stays clean. What replaced what: `next`/`advance`/`execute` and a bare
+  `verify` are `run`, and `retry` is `run --retry [--model] [--note]` (a plain `run` on a failed
+  initiative stops with exit 9 and names it); `changed` is `status --changed`;
+  `decisions`/`questions`/`triage`/`reviews` are `inbox --kind …`; `answer`, `reopen-decision`
+  (`--reopen`), `accept-recommendations` (`--accept-all`), `disposition` and `assumption` are
+  `resolve`; `approve-plan`, `apply` and `review … approve` are `approve PLAN|CHG-n`; `revise`,
+  `revise-plan` and `review … reject|changes_requested` are `reject PRD|PLAN|CHG-n`; `prd`, `plan`,
+  `tasks`, `explain`, `diff`, `change`, `changes` and `export` are `show … [--export]`; `why` and
+  `impact` are `trace`; `risk` is `gaps --risk`; `logs` and `run events` are `watch --log` and
+  `watch --events`; `model`, `key`, `env` and `executors setup` are `setup model|key|env|executor`.
+  `docs/cli.md` lists each in its own table. **`idea approve CHG-n` approves only**: under autopilot the driver applies it (a change set already
+  applying or applied is a success), otherwise it prints `idea approve CHG-n --apply`, which
+  applies at once (`--no-apply` never does). A `--json` invocation of a deprecated command prints no note. Plan editing (`add-task`, `merge-tasks`,
+  `split-task`, `depends-on`, `reorder`) is unchanged but hidden, as are `docs`, `budget`, `daemon`,
+  `dev`, `eval`, `integrations`, `reopen-phase` and `executors`. `idea ui` with no argument now
+  prints the web UI's address.
+- **Deferred features are behind `experimental.<name>: true`.** Outcome metrics and objectives
+  (`outcomes`), the Telegram and email channels (`channels`), capture tokens (`capture`), remote
+  access (`remote`), UI pairing and sessions (`pairing`), scheduled eval automations and the
+  Automations page (`automations`) and OpenHands remote runs (`openhands`) leave `idea help`, the
+  web sidebar and palette, Settings and the docs index until their flag is set. Nothing stops
+  working: the commands and every API endpoint answer as before, and a feature the project already
+  uses (an objective, a configured Telegram channel, a capture token, a paired browser, an
+  allowed host, a scheduled automation, an OpenHands executor) stays listed without the flag, with
+  one line suggesting it. Web push and Slack are never gated. New: `GET
+  /projects/{projectId}/experimental`. See `docs/configuration.md#experimental`.
+- **The README and quickstart lead with the autopilot quick start** (`idea init`, `idea new "<idea>"
+  --autopilot`), with the manual path after it, and no longer say every change set needs a human.
+- **Build and tests checks no longer mount the project at `/repo`.** They run in `/work`, a copy of
+  the project plus the agent's changes, and nothing the harness runs reads `/repo`; the mount only
+  let the agent's own test code print files the agent was never given, such as `.env`, possibly
+  encoded past the output sweep. Because check output now goes to the next run's brief, a check's
+  output reaches the agent only when its evidence records that it ran with the work root alone
+  (new `mounts:` line in the check evidence). A project whose test command read `/repo/...` must
+  read `/work` (its working directory) instead. The metric `command` source still mounts `/repo`.
+  See [`security-model.md`](docs/security-model.md#check-output-in-the-next-runs-brief).
+- **Commit subjects are `<TASK-n>: <title> [REQ-a, REQ-b] (CHG-n)`.** Each applied change set's
+  commit, under `git_commit` or `git.branch_per_initiative`, used to read `CHG-n: <title>`; it now
+  names the task and the requirements it implements. A change set with no task keeps `CHG-n:
+  <title>`.
 - **`GET …/tasks` returns `env_vars`** on each task (the declared environment variables), and the
   tasks table gained an `env_vars` column (migration 53).
+
+### Fixed
+
+- **`docs/ui.md` no longer says the sidebar reads `0 requirements verified`.** `App.tsx` loads the
+  requirements and passes the real `verifiedRequirementCount` as `verifiedRequirements`; the
+  hard-coded `0` the page described was fixed earlier and the doc was never corrected.
+- **"Raise the cap" now lands on a visible cap control.** Build's collapsed "Setup & details" row
+  hid the budget card, so following the link from a cap-stopped initiative showed no way to raise
+  the cap. The row now opens itself while the initiative is stopped at its spending cap.
 
 ## [0.7.2] - 2026-10-20
 

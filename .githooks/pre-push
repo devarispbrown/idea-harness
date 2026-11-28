@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Pre-push hook: runs `make ci`, the everyday gate, on every commit being
+# pushed. GitHub Actions runs only on release tags, so this is what stands
+# between a red commit and `main`.
+#
+# Install once per clone:   git config core.hooksPath .githooks
+# Skip (rarely, and say why): git push --no-verify
+#
+# The gates must see exactly the pushed commit. `go build ./...`, `go test
+# ./...` and ci-no-node's mount compile every .go file in the directory,
+# tracked or not, so an untracked helper.go that committed code needs would
+# make an in-place run pass on a commit that does not build. So:
+#
+#   - the commit is HEAD, no tracked file is modified and nothing untracked
+#     is outside .gitignore: run in place (the fast path, warm caches);
+#   - otherwise: run in a throwaway `git worktree` checkout of the commit,
+#     which holds only what the commit holds.
+#
+# Each distinct commit is checked once per push, and a commit that has passed
+# before is not checked again (recorded in <git-common-dir>/ci-verified), so
+# tagging an already-pushed commit, or `git push --tags`, costs nothing for
+# commits already checked. Deleting a remote ref checks nothing.
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+# Git can export these to hooks. Left set, every git call inside the throwaway
+# checkout (check-embed's `git diff`, VCS stamping) would read this tree instead.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+common="$(git rev-parse --path-format=absolute --git-common-dir)"
+verified="$common/ci-verified"
+head="$(git rev-parse HEAD)"
+
+commits=()
+while read -r local_ref local_sha _remote_ref _remote_sha; do
+  [ -n "${local_sha:-}" ] || continue
+  [[ "$local_sha" =~ ^0+$ ]] && continue # deleting a remote ref: nothing to test
+  commit="$(git rev-parse --verify --quiet "$local_sha^{commit}" || true)"
+  if [ -z "$commit" ]; then
+    echo "pre-push: $local_ref is not a commit (or a tag of one); nothing to test"
+    continue
+  fi
+  case " ${commits[*]-} " in *" $commit "*) continue ;; esac
+  commits+=("$commit")
+done
+
+clean_in_place() {
+  git diff --quiet && git diff --cached --quiet &&
+    [ -z "$(git ls-files --others --exclude-standard)" ]
+}
+
+for commit in ${commits[@]+"${commits[@]}"}; do
+  if [ -f "$verified" ] && grep -qx "$commit" "$verified"; then
+    echo "pre-push: $commit already passed make ci; not checking it again"
+    continue
+  fi
+  if [ "$commit" = "$head" ] && clean_in_place; then
+    echo "pre-push: make ci on $commit, in place (skip with git push --no-verify)"
+    make ci
+  else
+    tmp="$(mktemp -d "${TMPDIR:-/tmp}/idea-harness-prepush.XXXXXX")"
+    echo "pre-push: make ci on $commit, in a clean checkout at $tmp"
+    echo "          (it is not HEAD, or the working tree has changes or untracked files)"
+    trap 'git worktree remove --force "$tmp/src" 2>/dev/null || true; rm -rf "$tmp"' EXIT
+    git worktree add --quiet --detach "$tmp/src" "$commit"
+    status=0
+    make -C "$tmp/src" ci || status=$?
+    git worktree remove --force "$tmp/src" || true
+    rm -rf "$tmp"
+    trap - EXIT
+    [ "$status" = 0 ] || exit "$status"
+  fi
+  echo "$commit" >>"$verified"
+done

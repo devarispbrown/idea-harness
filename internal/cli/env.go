@@ -78,14 +78,14 @@ func envList(a cmdArgs, stdout io.Writer) error {
 			fmt.Fprintf(stdout, "    %s\n", muted(v.URL))
 		}
 	}
-	fmt.Fprintf(stdout, "\n%s\n", muted("Set one with: idea env set <NAME>"))
+	fmt.Fprintf(stdout, "\n%s\n", muted("Set one with: idea setup env set <NAME>"))
 	return nil
 }
 
 func envSet(a cmdArgs, stdout, stderr io.Writer) error {
 	name := strings.TrimSpace(a.arg(0))
 	if name == "" {
-		return usageErrorf("usage: idea env set <NAME> [--stdin]")
+		return usageErrorf("usage: idea setup env set <NAME> [--stdin]")
 	}
 	c, projectID, err := connect()
 	if err != nil {
@@ -109,7 +109,7 @@ func envSet(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 	}
 	if target == nil {
-		return errorf(kindNotFound, "no declared environment variable %q; `idea env` lists them", name)
+		return errorf(kindNotFound, "no declared environment variable %q; `idea setup env` lists them", name)
 	}
 	// How + where, before the prompt, so the human has the instructions in
 	// front of them while they go fetch the value.

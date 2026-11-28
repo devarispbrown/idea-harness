@@ -198,7 +198,7 @@ func TestMainExitCodeFollowsTheDaemonStatus(t *testing.T) {
 			f.seedInitiative()
 			f.fail("GET /api/v1/projects/{projectId}/change-sets/{id}", tc.status, "daemon says no")
 
-			code, stdout, stderr := runMain(t, "change", "CHG-1")
+			code, stdout, stderr := runMain(t, "show", "change", "CHG-1")
 			if code != tc.want {
 				t.Fatalf("HTTP %d exited %d, want %d (stderr %q)", tc.status, code, tc.want, stderr)
 			}
@@ -217,7 +217,7 @@ func TestMainJSONErrorObjectGoesToStdout(t *testing.T) {
 	f.seedInitiative()
 	f.fail("GET /api/v1/projects/{projectId}/change-sets/{id}", 404, `no change set matching "CHG-99"`)
 
-	code, stdout, stderr := runMain(t, "change", "CHG-99", "--json")
+	code, stdout, stderr := runMain(t, "show", "change", "CHG-99", "--json")
 	if code != 3 {
 		t.Fatalf("exit %d, want 3", code)
 	}

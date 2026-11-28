@@ -380,6 +380,12 @@ type HarnessConfig struct {
 	Budget BudgetConfig `json:"budget,omitempty" yaml:"budget,omitempty"`
 	// Automations are the opt-in scheduled jobs (automations.go).
 	Automations AutomationsConfig `json:"automations,omitempty" yaml:"automations,omitempty"`
+	// Autopilot is the zero-human-action release run (autopilot.go). Off
+	// unless `autopilot.enabled` is true.
+	Autopilot AutopilotConfig `json:"autopilot,omitempty" yaml:"autopilot,omitempty"`
+	// Experimental brings the deferred features back into help, the UI and
+	// the docs index (experimental.go). Their API and commands work either way.
+	Experimental ExperimentalConfig `json:"experimental,omitempty" yaml:"experimental,omitempty"`
 }
 
 // GitConfig configures git-native behavior beyond git_commit (review C4,
@@ -566,6 +572,9 @@ func (h HarnessConfig) validateStruct() error {
 		return err
 	}
 	if err := h.Automations.validate(); err != nil {
+		return err
+	}
+	if err := h.Autopilot.validate(); err != nil {
 		return err
 	}
 	if h.Demo.CostPerCallUSD < 0 {

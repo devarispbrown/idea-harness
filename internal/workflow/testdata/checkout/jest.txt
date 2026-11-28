@@ -1,0 +1,29 @@
+
+> shop-web@1.4.0 test
+> jest --ci
+
+ PASS  src/format.test.ts
+ FAIL  src/cart/total.test.ts
+  ● cart total › applies the percentage discount
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 95
+    Received: 90
+
+      11 |   it('applies the percentage discount', () => {
+      12 |     const cart = makeCart([{ price: 100, qty: 1 }]);
+    > 13 |     expect(total(cart, { percent: 5 })).toBe(95);
+         |                                         ^
+      14 |   });
+      15 | });
+
+      at Object.<anonymous> (src/cart/total.test.ts:13:41)
+
+ PASS  src/cart/empty.test.ts
+
+Test Suites: 1 failed, 2 passed, 3 total
+Tests:       1 failed, 4 passed, 5 total
+Snapshots:   0 total
+Time:        1.412 s
+Ran all test suites.

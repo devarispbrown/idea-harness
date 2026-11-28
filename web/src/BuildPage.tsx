@@ -9,6 +9,7 @@ import BudgetMeter from "./BudgetMeter";
 import { denyFromError } from "./denyCodes";
 import {
   acceptableFindingCount,
+  flaggedSuppressionLines,
   advisoryBacklogLabel,
   approveErrorMessage,
   buildFailure,
@@ -34,6 +35,7 @@ import {
   reviewNeverCompleted,
   revertRefusalMessage,
   runButtonState,
+  setupOpensForBudget,
   stripWorkflowPrefix,
   type NextTask,
   type PartialWork,
@@ -45,6 +47,10 @@ import { changeSetChip } from "./statusChips";
 import NoteField from "./NoteField";
 import InlinePanel from "./InlinePanel";
 import { announce } from "./announce";
+import AutopilotBuild from "./AutopilotBuild";
+import { getNextToken, type AutopilotStatus } from "./autopilotApi";
+import AutopilotUnavailable from "./AutopilotUnavailable";
+import { autopilotOn, changeSetActionable, describeNextToken, readOnlyFor } from "./autopilot";
 
 // What a screen reader hears when a change-set action lands (announce.ts):
 // the chip changing colour is the only other sign.
@@ -167,6 +173,8 @@ interface DiffFile {
 // them yet -- `next_task` null/absent just means nothing to run, and an empty
 // `run_blocked_reason` just means running isn't blocked.
 interface Initiative {
+  status?: string;
+  judgment_reason?: string;
   next_task?: NextTask | null;
   run_blocked_reason?: string;
   // C3: what a stopped run left for the next run of its task to continue
@@ -193,9 +201,16 @@ interface Operation {
 export default function BuildPage({
   projectId,
   initiativeId,
+  autopilot = null,
+  autopilotUnavailable = false,
 }: {
   projectId: string;
   initiativeId: string;
+  // M10 S5: autopilot's status for this initiative, read once by the shell
+  // (null when unknown, or when the daemon has no autopilot endpoint), and
+  // whether the last read of it failed.
+  autopilot?: AutopilotStatus | null;
+  autopilotUnavailable?: boolean;
 }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [changeSets, setChangeSets] = useState<ChangeSet[]>([]);
@@ -211,6 +226,42 @@ export default function BuildPage({
   const revertCancelRef = useRef<HTMLButtonElement>(null);
   const [executorName, setExecutorName] = useState("internal");
   const [initiative, setInitiative] = useState<Initiative | null>(null);
+  // M10 S5: with autopilot driving this initiative the page is a read-only
+  // progress view and every action button below is gated on `readOnly`. That
+  // also holds while the status cannot be read and nothing is known of it.
+  const driven = autopilotOn(autopilot);
+  const readOnly = readOnlyFor(autopilot, autopilotUnavailable);
+  // The /next token (`gate CHG-n`, `parked`), refetched whenever the shell
+  // reads a new status, not on a timer of its own.
+  const [nextToken, setNextToken] = useState("");
+  // A token read for another initiative is not this one's.
+  useEffect(() => {
+    setNextToken("");
+  }, [initiativeId]);
+  useEffect(() => {
+    if (!driven) {
+      setNextToken("");
+      return;
+    }
+    let live = true;
+    getNextToken(projectId, initiativeId).then(
+      (t) => live && setNextToken(t),
+      () => live && setNextToken(""),
+    );
+    return () => {
+      live = false;
+    };
+  }, [driven, autopilot, projectId, initiativeId]);
+  // "Setup & details" is collapsed by default, but opens on its own while the
+  // initiative is stopped at its cap: the budget card inside it is where the
+  // cap is raised. Latched, not derived -- once the cap is raised the card's
+  // "back where it stopped" confirmation must stay on screen, and a person's
+  // own toggle is kept.
+  const [setupOpen, setSetupOpen] = useState(false);
+  const budgetStopped = setupOpensForBudget(initiative);
+  useEffect(() => {
+    if (budgetStopped) setSetupOpen(true);
+  }, [budgetStopped]);
   const [operations, setOperations] = useState<Operation[]>([]);
   const [runBusy, setRunBusy] = useState(false);
   // Set when a run is accepted, cleared once the running card has had a poll
@@ -590,7 +641,11 @@ export default function BuildPage({
       {/* P2.2: budget, env variables and git are secondary to "run" and "needs
           your review" — collapsed behind one summary row so the change-set
           cards surface first, with the env count surfaced in the summary. */}
-      <details className="build-details">
+      <details
+        className="build-details"
+        open={setupOpen}
+        onToggle={(e) => setSetupOpen((e.currentTarget as HTMLDetailsElement).open)}
+      >
         <summary>
           Setup &amp; details
           {requiredEnvVars.length > 0
@@ -603,7 +658,7 @@ export default function BuildPage({
         <section className="env-vars-card">
           <div className="env-vars-head">
             <h2 className="section-title">Required environment variables</h2>
-            <span className="muted">set these before the agent runs — idea env set &lt;NAME&gt;</span>
+            <span className="muted">set these before the agent runs — idea setup env set &lt;NAME&gt;</span>
           </div>
           {requiredEnvVars.map((v) => (
             <div key={v.name} className="env-var-row">
@@ -701,12 +756,12 @@ export default function BuildPage({
         />
       )}
 
-      {!runState.visible && startedTask && !isRunning && changeSets.length === startedCount && (
+      {!readOnly && !runState.visible && startedTask && !isRunning && changeSets.length === startedCount && (
         <div className="run-next-row">
           <span className="run-next-reason">Starting {startedTask}…</span>
         </div>
       )}
-      {runState.visible && (
+      {!readOnly && runState.visible && (
         <div className="run-next-row">
           <button className="cs-green" disabled={runState.disabled || runBusy} onClick={runNext}>
             {runBusy ? "Starting…" : runState.label}
@@ -728,7 +783,7 @@ export default function BuildPage({
           -- shared by the Run/Continue button above and by "Run the task
           again" on a denied or rejected change set below, since all three
           start the same next task. */}
-      {runState.visible && !runState.disabled && (
+      {!readOnly && runState.visible && !runState.disabled && (
         <div className="run-note-row">
           <NoteField
             id={`run-note-${initiativeId}`}
@@ -748,7 +803,20 @@ export default function BuildPage({
       )}
       {runError && <p className="error">{runError}</p>}
 
+      <AutopilotUnavailable show={autopilotUnavailable} />
+      {driven && autopilot && (
+        <AutopilotBuild
+          autopilot={autopilot}
+          next={describeNextToken(nextToken)}
+          inboxHref={`#/i/${initiativeId}/inbox`}
+          releaseHref={`#/i/${initiativeId}/release`}
+        />
+      )}
+
       {changeSets.map((cs) => {
+        // Under autopilot a change set's buttons show only when its task is
+        // parked; otherwise autopilot reviews and applies it itself.
+        const actionable = driven ? changeSetActionable(autopilot, cs.human_id) : !readOnly;
         const deny = denyFor(cs);
         if (deny) {
           const isSecret = deny.code === "secret_sweep";
@@ -848,7 +916,7 @@ export default function BuildPage({
                   manually removing the value, or for any other deny code.
                   Hidden only while the confirm step above is open, so the
                   two actions don't compete for the click. */}
-              {!confirming && (
+              {!confirming && !readOnly && (
                 <div className="deny-actions">
                   <button className="cs-green" disabled={runBusy} onClick={runNext}>
                     {runBusy ? "Starting…" : "Run the task again"}
@@ -878,6 +946,7 @@ export default function BuildPage({
         const noFiles = hasNoFilesChanged(csFindings);
         const chip = changeSetChip(cs, noFiles);
         const acceptable = acceptableFindingCount(csFindings);
+        const flaggedLines = flaggedSuppressionLines(csFindings);
         const requestNote = requesting[cs.id];
         return (
           <section key={cs.id} className="cs-card">
@@ -1027,6 +1096,7 @@ export default function BuildPage({
                           the file names are in the evidence. Short evidence
                           shows inline; long (agent output) folds. */}
                       {f.evidence &&
+                        !(f.category === "suppression" && cs.status === "review_required" && flaggedLines.length > 0) &&
                         (f.evidence.length <= 400 ? (
                           <pre className="cs-finding-evidence">{f.evidence}</pre>
                         ) : (
@@ -1078,7 +1148,18 @@ export default function BuildPage({
                 awaiting review, the actions and the note form below them
                 stick to the bottom of the screen while the diff scrolls
                 (styles.css, "Remote use and phones"). */}
+            {actionable && (
             <div className={cs.status === "review_required" ? "cs-decision-bar" : undefined}>
+            {/* The blocking suppression finding's flagged lines (a skipped,
+                focused or removed test, an edited check command), next to the
+                button that signs them off -- not only up in the findings list,
+                where a one-click "accept" never makes anyone read them. */}
+            {cs.status === "review_required" && flaggedLines.length > 0 && (
+              <div className="cs-flagged-lines" role="group" aria-label="Flagged lines">
+                <span className="cs-flagged-lines-head">Flagged lines — approving accepts these</span>
+                <pre className="cs-finding-evidence">{flaggedLines.join("\n")}</pre>
+              </div>
+            )}
             <div className="cs-actions">
               {cs.status === "review_required" &&
                 (reviewNeverCompleted(cs) ? (
@@ -1244,6 +1325,7 @@ export default function BuildPage({
               </InlinePanel>
             )}
             </div>
+            )}
             {cs.review_note && (
               <p className="muted cs-review-note">
                 You asked: “{cs.review_note}” —{" "}

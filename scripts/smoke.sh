@@ -119,7 +119,7 @@ tasks_present() {
 }
 chg1_in_changes() { "$ROOT/bin/idea" changes 2>/dev/null | grep -q "CHG-1"; }
 hello_txt_present() { test -f "$PROJ/hello.txt"; }
-chg1_committed() { git -C "$PROJ" log --oneline 2>/dev/null | grep -q "CHG-1:"; }
+chg1_committed() { git -C "$PROJ" log --oneline 2>/dev/null | grep -q "(CHG-1)"; }
 chg1_reverted() { "$ROOT/bin/idea" change CHG-1 2>/dev/null | grep -q reverted; }
 chg1_applied() { "$ROOT/bin/idea" change CHG-1 2>/dev/null | grep -q applied; }
 
@@ -140,6 +140,11 @@ git checkout -q -b feature/smoke
 # Enable the opt-in git commit-on-apply flag, then restart the daemon so it
 # re-loads the project config (the daemon caches config on first open).
 sed -i.bak 's/git_commit: false/git_commit: true/' .idea-harness/harness.yaml
+# The demo PRD's first criterion carries a verify command (`test -f hello.txt`).
+# It runs only in the no-network check sandbox, so this project names an image;
+# the passes below that do not are the case "no image: not run, never on the
+# host", and they must still complete.
+sed -i.bak 's/^check: {}$/check: {image: alpine:3}/' .idea-harness/harness.yaml
 rm -f .idea-harness/harness.yaml.bak
 kill "$DAEMON_PID" 2>/dev/null || true
 wait "$DAEMON_PID" 2>/dev/null || true
@@ -188,12 +193,17 @@ echo "--- APPLY CHG-1 ---"
 wait_for "hello.txt to be written by apply" 30 hello_txt_present
 echo "--- WORKSPACE FILE (after apply) ---"
 test -f "$PROJ/hello.txt" && echo "hello.txt present:" && cat "$PROJ/hello.txt"
+echo "--- VERIFY COVERAGE (after apply) ---"
+# The demo PRD has two criteria: `test -f hello.txt` ran in the check sandbox
+# and passed on apply (a machine `pass`), and the manual one still needs a person.
+assert_out "the verify command did not produce a machine pass" "1/2 verified" "$ROOT/bin/idea" verify
+assert_out "the manual criterion should still need sign-off" "1 need manual sign-off" "$ROOT/bin/idea" verify
 echo "--- GIT COMMIT (after apply) ---"
 # wait for the opt-in commit to land, then assert it exists and contains
 # exactly the applied file (path-scoped, hooks-disabled).
 wait_for "the CHG-1 git commit to land" 10 chg1_committed
 git -C "$PROJ" log --oneline 2>/dev/null || true
-git -C "$PROJ" log --oneline 2>/dev/null | grep -q "CHG-1:" || { echo "ERROR: no CHG-1 git commit after apply"; exit 1; }
+git -C "$PROJ" log --oneline 2>/dev/null | grep -q "(CHG-1)" || { echo "ERROR: no CHG-1 git commit after apply"; exit 1; }
 git -C "$PROJ" ls-tree -r --name-only HEAD | grep -q hello.txt || { echo "ERROR: hello.txt not in the git commit"; exit 1; }
 echo "--- CHANGE CHG-1 ---"
 "$ROOT/bin/idea" change CHG-1
@@ -266,6 +276,16 @@ done
 [ "$(git hash-object src/billing.py)" = "$BEFORE_SUM" ] ||
   { echo "ERROR: idea init modified src/billing.py"; exit 1; }
 echo "existing files intact after init"
+
+# `idea init` in a repository with a commit turns autopilot on, which runs the
+# initiative in a worktree under .idea/worktrees/ and leaves this checkout
+# alone. This pass asserts the in-place apply (the pre-image, the revert, the
+# commit in this checkout), so it switches autopilot off; the worktree path has
+# its own tests (internal/workflow TestAutopilotWorktree) and the autopilot
+# smoke arrives with the run command (milestone 10, slice S4).
+grep -q 'enabled: true' .idea-harness/harness.yaml || { echo "ERROR: idea init did not enable autopilot in a repository with a commit"; exit 1; }
+sed -i.bak '/^autopilot:/,/^[a-z_]*:/ s/enabled: true/enabled: false/' .idea-harness/harness.yaml
+rm -f .idea-harness/harness.yaml.bak
 
 # Grounding goes through --doc: `idea docs add` needs an initiative to attach
 # to, so it cannot come first. The guide documents that ordering; this pins it.
@@ -365,9 +385,9 @@ printf '%s' "$NEXT_OUT" | grep -q 'did not converge' ||
   { echo "ERROR: idea next did not report a non-converged PRD review"; exit 1; }
 printf '%s' "$NEXT_OUT" | grep -q 'idea approve' ||
   { echo "ERROR: idea next did not name idea approve"; exit 1; }
-printf '%s' "$NEXT_OUT" | grep -q 'idea reviews' ||
+printf '%s' "$NEXT_OUT" | grep -q 'idea inbox --kind reviews' ||
   { echo "ERROR: idea next did not name idea reviews, where the findings are"; exit 1; }
-if printf '%s' "$NEXT_OUT" | grep -q 'idea decisions'; then
+if printf '%s' "$NEXT_OUT" | grep -q 'idea inbox --kind decisions'; then
   echo "ERROR: idea next still points at idea decisions, which is empty here"; exit 1
 fi
 echo "idea next names the commands that move it"
@@ -502,9 +522,9 @@ DEP_OUT=$("$ROOT/bin/idea" next)
 printf '%s\n' "$DEP_OUT"
 printf '%s' "$DEP_OUT" | grep -q 'unresolved task dependencies' ||
   { echo "ERROR: idea next did not report the dependency reason"; exit 1; }
-printf '%s' "$DEP_OUT" | grep -q 'idea revise-plan' ||
+printf '%s' "$DEP_OUT" | grep -q 'idea reject PLAN' ||
   { echo "ERROR: idea next did not name revise-plan"; exit 1; }
-if printf '%s' "$DEP_OUT" | grep -q 'idea approve-plan'; then
+if printf '%s' "$DEP_OUT" | grep -q 'idea approve PLAN'; then
   echo "ERROR: idea next offered approve-plan for a plan whose graph is known incomplete"; exit 1
 fi
 
@@ -516,7 +536,7 @@ PR_OUT=$("$ROOT/bin/idea" next)
 printf '%s\n' "$PR_OUT"
 printf '%s' "$PR_OUT" | grep -q 'plan review raised blocking findings' ||
   { echo "ERROR: idea next did not report the plan-review reason"; exit 1; }
-printf '%s' "$PR_OUT" | grep -q 'idea reviews' ||
+printf '%s' "$PR_OUT" | grep -q 'idea inbox --kind reviews' ||
   { echo "ERROR: idea next did not name where the findings are"; exit 1; }
 assert_out "idea reviews shows nothing on a blocked plan review" "Review findings" "$ROOT/bin/idea" reviews
 echo "both remaining judgment reasons reported, each with its own instruction"
@@ -659,7 +679,7 @@ wait_for "a change set to exist" 60 chg1_in_changes
 # one command it offered was refused and pointed at nothing that works.
 CNEXT=$("$ROOT/bin/idea" next 2>&1 || true)
 printf '%s\n' "$CNEXT"
-printf '%s' "$CNEXT" | grep -q 'idea review CHG-1 approve --accept-findings' ||
+printf '%s' "$CNEXT" | grep -q 'idea approve CHG-1 --accept-findings' ||
   { echo "ERROR: idea next did not name the accept"; exit 1; }
 
 # The plain approve is refused, and the refusal names the way out.
@@ -679,3 +699,97 @@ assert_out "an accepted change set did not reach complete" "initiative complete"
 echo "an accepted change set reaches complete"
 
 echo "=== NON-CONVERGING CHANGE-SET REVIEW PASS OK ==="
+
+# ---------------------------------------------------------------------------
+# PASS 7 -- autopilot: one command, and nothing else.
+#
+# In a repository that has a commit, `idea init` turns autopilot on. `idea new
+# --autopilot` is then the whole run: the PRD and the plan are approved, the
+# change set is reviewed, approved and applied in a release worktree, the
+# initiative is verified, and the release branch is merged into the branch the
+# run started from -- with no review, apply, verify or next command in between.
+# This pass types none of them; it only waits and then looks.
+# ---------------------------------------------------------------------------
+echo "=== AUTOPILOT PASS ==="
+AAPROJ="$TMPROOT/autopilot"
+mkdir -p "$AAPROJ"
+cd "$AAPROJ"
+git init -q
+git config user.name "idea-harness-smoke"
+git config user.email "smoke@example.invalid"
+git checkout -q -b main
+printf 'seed\n' >seed.txt
+git add seed.txt
+git commit -q -m "seed"
+"$ROOT/bin/idea" init
+grep -q 'enabled: true' .idea-harness/harness.yaml || { echo "ERROR: idea init did not enable autopilot in a repository with a commit"; exit 1; }
+# Keep harness state out of the checkout the run merges into: a merge refuses
+# over uncommitted changes, and `idea init` leaves .idea-harness/ untracked.
+printf '.idea-harness/\n' >>.git/info/exclude
+
+# `idea status` and the git log are the only things this pass reads while it
+# waits. Never `idea next`: it is not read-only, it runs the next step.
+#
+# Output is captured and then grepped, not piped into `grep -q`: under pipefail
+# a grep that exits on its first match can fail the pipeline with SIGPIPE (see
+# assert_out), and a predicate that always fails would only ever time out.
+autopilot_complete() {
+  local out
+  out=$("$ROOT/bin/idea" status 2>/dev/null) || return 1
+  printf '%s' "$out" | grep -q 'complete'
+}
+autopilot_merged() {
+  local out
+  out=$(git -C "$AAPROJ" log --oneline main 2>/dev/null) || return 1
+  printf '%s' "$out" | grep -q 'Merge idea/'
+}
+
+# The demo PRD's first criterion has a verify command; it runs in the check
+# sandbox, so this project names an image (the daemon re-reads the file).
+sed -i.bak 's/^check: {}$/check: {image: alpine:3}/' .idea-harness/harness.yaml
+rm -f .idea-harness/harness.yaml.bak
+
+# AC-9: ONE command. `idea new --autopilot` follows the run to its end and
+# prints the run report; there is no approve, review, apply or verify here.
+echo "--- idea new --autopilot (the only command) ---"
+NEW_RC=0
+NEW_OUT=$("$ROOT/bin/idea" new "A shared shopping list" --autopilot 2>&1) || NEW_RC=$?
+printf '%s\n' "$NEW_OUT"
+[ "$NEW_RC" -eq 0 ] || { echo "ERROR: idea new --autopilot exited $NEW_RC, want 0"; exit 1; }
+for want in "autopilot is building it" "Run report" "DEMO" "unsigned" "✓ merged" "needs you"; do
+  printf '%s' "$NEW_OUT" | grep -qF -- "$want" || { echo "ERROR: the run report lacks: $want"; exit 1; }
+done
+wait_for "the autopilot run to complete" 30 autopilot_complete
+wait_for "the release to be merged into main" 30 autopilot_merged
+
+# `idea release show` prints the same report again: DEMO, a machine pass with
+# its command and exit code, and the criterion that needs a person.
+echo "--- idea release show ---"
+SHOW_RC=0
+SHOW_OUT=$("$ROOT/bin/idea" release show 2>&1) || SHOW_RC=$?
+printf '%s\n' "$SHOW_OUT"
+[ "$SHOW_RC" -eq 0 ] || { echo "ERROR: idea release show exited $SHOW_RC, want 0"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "DEMO" || { echo "ERROR: the report does not say DEMO"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qE '✓ test -f hello.txt \(exit 0\)' || { echo "ERROR: no machine pass with its command and exit code"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "manual:" || { echo "ERROR: no manual criterion in the report"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "◐ needs you" || { echo "ERROR: the manual criterion is not marked as needing you"; exit 1; }
+# The inbox is where that criterion waits, and it holds nothing else: autopilot
+# answered the intake's open questions itself.
+INBOX_OUT=$("$ROOT/bin/idea" inbox 2>&1)
+printf '%s\n' "$INBOX_OUT"
+printf '%s' "$INBOX_OUT" | grep -qF "1 item(s) need you" || { echo "ERROR: the inbox does not hold exactly one item"; exit 1; }
+printf '%s' "$INBOX_OUT" | grep -qF "manual:REQ-1" || { echo "ERROR: the one inbox item is not the manual criterion"; exit 1; }
+printf '%s' "$SHOW_OUT" | grep -qF "1 item(s) need you" || { echo "ERROR: the report does not count exactly one item"; exit 1; }
+
+# The run's commits are on the release branch, one per change set, in the M10
+# format, and the work is in the checkout the run started from.
+ALOG=$(git log --oneline --all)
+printf '%s' "$ALOG" | grep -q '(CHG-1)' || { echo "ERROR: no CHG-1 commit"; printf '%s\n' "$ALOG"; exit 1; }
+test -f "$AAPROJ/hello.txt" || { echo "ERROR: the merged work is not in the checkout"; exit 1; }
+ABRANCHES=$(git branch --list 'idea/*')
+[ -n "$ABRANCHES" ] || { echo "ERROR: the release branch was not kept"; exit 1; }
+# The user's own files are where they were.
+[ "$(cat seed.txt)" = "seed" ] || { echo "ERROR: the run changed seed.txt"; exit 1; }
+echo "idea new --autopilot ran from the idea to a merged release with no other command"
+
+echo "=== AUTOPILOT PASS OK ==="

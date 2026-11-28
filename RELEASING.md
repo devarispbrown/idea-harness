@@ -25,6 +25,17 @@ on a single OS.
 or is on an explicit exemption list, so a job added later cannot quietly sit
 outside the gate.
 
+**A tag is the first cloud run.** `ci.yml` runs only on `v*` tags and
+`workflow_dispatch`; everyday pushes are checked by `make ci` through the
+pre-push hook (CONTRIBUTING.md). So nothing in the cloud has looked at the
+commits since the last release, and anything `make ci` cannot run locally —
+the Intel macOS leg, Linux-only behaviour beyond `ci-no-node`, the agent
+contract — surfaces at tag time. Run `make ci` on the commit you are about to
+tag, and when in doubt dry-run the tag workflow first with
+`gh workflow run ci.yml --ref main` (every job except the real-model `agent`
+tier, which needs its repository variables, and `release`, which requires a
+push event and so never publishes from a dispatch).
+
 ## First public release (runbook)
 
 The one-time path from private → public with a working
@@ -83,24 +94,29 @@ is under [Platforms](#platforms).
    *required*, or if the body it lands in is closed.
    **Correcting a released section.** `make version-check` compares every
    released `## [X.Y.Z]` section against its content at the newest tag, so a
-   correction to already-shipped history is red on every push until the next
-   release moves that baseline. This is deliberate — released history is what
+   correction to already-shipped history is red in `make ci` (and so blocks
+   every push through the pre-push hook) until the next release moves that
+   baseline. This is deliberate — released history is what
    shipped inside every archive — but it means such a correction lands with a
    known-red guard. Make the correction its own commit, say in the message that
-   `changelog-history` is expected to fail and why, and cut the release
-   promptly. Do not work around it by editing the guard.
+   `changelog-history` is expected to fail and why (it is the one push where
+   `git push --no-verify` is expected), and cut the release promptly. Do not
+   work around it by editing the guard.
 
 2. **Bump `docs/openapi.yaml`'s `info.version`** to that version, in a normal
-   commit, merged before the tag. `make version-check` fails on every push while
-   it is older than the newest released `CHANGELOG.md` heading, so this is
-   usually already done.
+   commit, merged before the tag. `make version-check` (part of `make ci`)
+   fails while it is older than the newest released `CHANGELOG.md` heading, so
+   this is usually already done.
 3. **Move `## [Unreleased]`** to `## [X.Y.Z] - YYYY-MM-DD` and open a fresh
    `[Unreleased]`. Check that every breaking change is under
    `### Changed — BREAKING` with a Was/Now row and a consumer-impact sentence —
    audit 7 found two filed under `### Fixed`.
 4. **`make version-check VERSION=vX.Y.Z`** locally. This is what the release job
    runs first; failing it here costs nothing.
-5. **Green on `main`.** The tag inherits nothing from an earlier run.
+5. **`make ci` green on the commit you tag.** No cloud run has checked `main`
+   since the last release, and the tag inherits nothing from an earlier run.
+   Optionally dry-run the tag workflow with `gh workflow run ci.yml --ref main`
+   (see [What gates a tag](#what-gates-a-tag)).
 
 ## Tagging
 
@@ -173,16 +189,19 @@ Releases ship four binaries, with the web UI built in. Windows is not supported:
 daemon in a new session (`internal/cli/detach.go`, `//go:build unix`), which has no Windows
 equivalent here yet.
 
-| Platform | Built | Tests run in CI |
-|---|---|---|
-| `darwin/arm64` | yes | yes (`macos-latest`) |
-| `darwin/amd64` | yes | yes (`macos-15-intel`) |
-| `linux/amd64` | yes | yes (`ubuntu-latest`) |
-| `linux/arm64` | yes | **no** |
+| Platform | Built | Tests run by the tag workflow | Tests run by `make ci` |
+|---|---|---|---|
+| `darwin/arm64` | yes | yes (`macos-latest`) | on an Apple Silicon Mac |
+| `darwin/amd64` | yes | yes (`macos-15-intel`) | on an Intel Mac only |
+| `linux/amd64` | yes | yes (`ubuntu-latest`) | `ci-no-node`, in `golang:1.25-bookworm` for the host's architecture |
+| `linux/arm64` | yes | **no** | `ci-no-node` on an arm64 host (an Apple Silicon Mac's Docker) |
 
-`linux/arm64` is the one gap, and it is the SQLite driver rather than first-party code: nothing
-here branches on `GOARCH`, but `modernc.org/sqlite` vendors a machine-translated SQLite per
-GOOS/GOARCH, so that binary's storage layer is compiled and never exercised. Hosted arm64 Linux
+`linux/arm64` is the one gap in the tag workflow, and it is the SQLite driver rather than
+first-party code: nothing here branches on `GOARCH`, but `modernc.org/sqlite` vendors a
+machine-translated SQLite per GOOS/GOARCH, so that binary's storage layer is compiled and never
+exercised there. `make ci` on an Apple Silicon Mac does run the Go suite on it (`ci-no-node` runs
+the arm64 `golang` image natively), but nothing records which machine ran it, so it is not a
+release gate. Hosted arm64 Linux
 runners are not available on this repository's plan; on a public repository they are, and adding
 the job is a two-line change to `.github/workflows/ci.yml`.
 

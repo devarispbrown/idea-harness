@@ -511,6 +511,25 @@ button.ghost {
   text-align: center;
 }
 
+/* N5: the daemon is answering, but the shell's data has not refreshed for
+   two minutes (HTTP errors, or a tab that just woke from sleep). Same place
+   as the daemon-lost banner, which it never shows together with, in the
+   needs-you tokens: a refresh is something the person can do. */
+.updates-delayed-banner {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--needs-you-bg);
+  border-bottom: 1px solid var(--needs-you-line);
+  color: var(--needs-you-fg);
+  padding: 6px 24px;
+  font-size: 0.85rem;
+  text-align: center;
+}
+.updates-delayed-banner button {
+  margin-left: 8px;
+}
+
 .palette-trigger {
   background: transparent;
   color: var(--text-muted);
@@ -3032,6 +3051,11 @@ button.idchip:focus-visible { outline: 2px solid var(--accent); outline-offset: 
   overflow-wrap: anywhere;
 }
 .cs-finding-rec { display: block; margin-top: 4px; font-size: 12px; color: var(--text-muted); }
+/* The blocking suppression finding's lines, right above Approve. Capped so a
+   long list cannot push the buttons out of a phone's sticky decision bar. */
+.cs-flagged-lines { margin: 10px 0 8px; }
+.cs-flagged-lines-head { display: block; font-size: 12px; font-weight: 600; }
+.cs-flagged-lines .cs-finding-evidence { max-height: 30vh; overflow-y: auto; }
 
 /* ---- run experience (S3/L3/C3) ---- */
 /* S3: Settings → Executor's smoke-test controls. */
@@ -4300,3 +4324,70 @@ body { overflow-x: clip; }
   .phase-nav:not(:has(.pn-rail)) .pn-settings { align-items: center; }
   .phase-nav:not(:has(.pn-rail)) .pn-automations { margin-bottom: 0; }
 }
+
+/* ===== Autopilot (M10 S5): Inbox, read-only Build/Verify, Release, sidebar status ===== */
+.inbox-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.inbox-item { border: 1px solid var(--line-soft); border-radius: 10px; background: var(--sunken); padding: 12px 14px; }
+.inbox-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.inbox-title { font-weight: 600; overflow-wrap: anywhere; }
+.inbox-empty { overflow-wrap: anywhere; }
+.inbox-detail { margin: 6px 0 0; overflow-wrap: anywhere; }
+.inbox-reason { margin: 4px 0 0; font-size: 12px; }
+.inbox-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.inbox-open, .inbox-scope-link, .ap-status-link { color: var(--accent); font-size: 12px; }
+
+.ap-status { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--sunken); padding: 8px 10px; font-size: 12px; }
+.ap-status-label { font-weight: 650; }
+.ap-status-why { color: var(--text-muted); overflow-wrap: anywhere; }
+.ap-tone-ok { color: var(--running-fg); }
+.ap-tone-warn { color: var(--needs-you-fg); }
+.ap-tone-bad { color: var(--failing-fg); }
+.ap-tone-idle { color: var(--text-muted); }
+.ap-meter { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; }
+.ap-meter-label { color: var(--text-muted); }
+.ap-meter-track { height: 6px; border-radius: 3px; background: var(--line-soft); overflow: hidden; border: 1px solid var(--line); }
+.ap-meter-fill { display: block; height: 100%; background: var(--running-fg); }
+.ap-meter-warn .ap-meter-fill { background: var(--needs-you-fg); }
+.ap-meter-over .ap-meter-fill { background: var(--failing-fg); }
+.ap-meter-text { grid-column: 1 / -1; color: var(--text-body); }
+
+.ap-build { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.ap-build-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.ap-build-next { margin: 0; font-weight: 550; }
+.ap-wave-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin: 8px 0 4px; }
+.ap-task-list, .ap-commit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ap-task { border: 1px solid var(--line-soft); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
+.ap-task-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ap-task-title { flex: 1 1 12em; overflow-wrap: anywhere; }
+.ap-task-status { font-size: 11px; font-weight: 650; text-transform: uppercase; }
+.ap-task-status-running { color: var(--running-fg); }
+.ap-task-status-applied { color: var(--verified-fg); }
+.ap-task-status-parked { color: var(--needs-you-fg); }
+.ap-task-status-cancelled, .ap-task-status-waiting { color: var(--text-muted); }
+.ap-task-failure, .ap-task-park { margin: 6px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.ap-task-failure-label { font-weight: 650; color: var(--failing-fg); }
+.ap-sha { font-size: 12px; }
+.ap-criterion-state { font-size: 11px; font-weight: 650; text-transform: uppercase; margin-left: 4px; }
+.ap-criterion-state-pass { color: var(--verified-fg); }
+.ap-criterion-state-fail { color: var(--failing-fg); }
+.ap-criterion-state-manual { color: var(--needs-you-fg); }
+.ap-criterion-evidence, .ap-criterion-reason { display: block; margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+
+.release-page section { margin-top: 16px; }
+.rel-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.rel-merge { padding: 8px 16px; font-size: 13px; }
+.rel-confirm { border: 1px solid var(--failing-line); background: var(--failing-bg); border-radius: 8px; padding: 10px 12px; margin-top: 10px; }
+.rel-branch, .rel-branch code { overflow-wrap: anywhere; }
+.rel-outcome-text { margin: 4px 0 0; }
+.rel-hotspot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rel-hotspot { border-left: 3px solid var(--needs-you-line); padding: 4px 10px; overflow-wrap: anywhere; }
+.rel-hotspot-suppression, .rel-hotspot-tamper { border-left-color: var(--failing-line); }
+.rel-spend-list { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.rel-spend-row { display: flex; gap: 12px; }
+.rel-spend-row dt { min-width: 9em; color: var(--text-muted); }
+.rel-spend-row dd { margin: 0; }
+.rel-group { margin-top: 12px; }
+.rel-group-title { font-size: 14px; margin: 0 0 6px; }
+.rel-cs-wrap { margin: 6px 0; }
+.rel-cs-flagged { border-left: 3px solid var(--failing-line); padding-left: 8px; }
+.rel-flag { display: block; font-size: 11px; font-weight: 650; color: var(--failing-fg); }
