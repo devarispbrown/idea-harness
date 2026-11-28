@@ -1168,7 +1168,13 @@ in a worktree.
 
 Autopilot also answers the PRD's open intake questions itself (the product manager's suggested
 answer, recorded as `autopilot`) unless `prd_gate` is on, so a zero-touch run leaves only what a
-person has to judge. `idea run` and `idea watch` only ever start the driver; they never unpark a
+person has to judge. It does the same for decisions: at the start and after every step, each open
+decision whose recommendation names exactly one of its options (the match `idea accept-recommendations`
+uses) is resolved as `autopilot`, including ones raised during planning or execution. A decision
+with no options, no recommendation, or a recommendation that matches no option (or several) stays
+open in the inbox and the run goes on. `prd_gate` keeps decisions a person's until the PRD is
+approved, and `plan_gate` until the plan is. The run report lists every question and decision
+autopilot answered under "Decided by autopilot" (`decided` in the API), so you can audit them. `idea run` and `idea watch` only ever start the driver; they never unpark a
 task. A parked task is resumed by `idea resolve parked:TASK-n` or the UI's resume, recorded as a
 person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped.
 

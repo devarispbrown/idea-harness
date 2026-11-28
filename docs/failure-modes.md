@@ -316,7 +316,11 @@ stopped), `parked`, `failed`, `complete` (finished, branch not merged) or `merge
 state reads `parked on <reason>: <why>`. **Start with `idea inbox`**: every parked task, every
 criterion that needs a person and a release that waits for approval is listed with the command that
 resolves it, and `idea release show` prints the whole run report (per requirement what was
-verified, commits, hotspots, spend, how the branch ended). Everything below is recoverable; nothing
+verified, commits, hotspots, spend, how the branch ended, and the questions and decisions autopilot
+answered itself under "Decided by autopilot"). A decision autopilot made that you disagree with is
+returned to open with `idea reopen-decision` and answered again (the tasks built on it are marked stale). A decision
+whose recommendation matches none of its options is never guessed: it stays in `idea inbox`.
+Everything below is recoverable; nothing
 in your checkout has been touched, because autopilot writes only into the release worktree
 `.idea/worktrees/<slug>` on `idea/<slug>`.
 
