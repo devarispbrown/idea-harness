@@ -212,6 +212,18 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A task that is already satisfied no longer parks an autopilot run.** In a third real-model run
+  TASK-1 implemented REQ-1 with its tests and all three criteria passed, but the planner also made
+  TASK-2, "Independently verify and harden", which changed nothing. The no-op change set counted as
+  `finding:no_op`, two empty rounds parked the task as `fix_rounds_exhausted`, and the release never
+  merged. Under autopilot a no-op change set with no blocking finding whose requirements are all
+  satisfied (verified, or at least one machine criterion with every machine criterion passing) now
+  closes the task as satisfied: journal event `autopilot.satisfied`, a "Satisfied, nothing to
+  change" section and a `satisfied` array in the run report, and dependents proceed. A no-op with
+  a failing criterion or no machine criterion still goes back to the agent and then parks. With
+  autopilot off nothing changes. The `engineering_lead` contract (1.3.0) now requires every task
+  to produce a code or test change and forbids review-only or "run the verify commands" tasks,
+  and plan review gains an advisory `review_only_task` finding for such a task.
 - **A task now owns everything its acceptance criteria need, tests included.** A second real-model
   autopilot run planned "implement Reverse" and "add Reverse unit coverage" as two tasks while
   Reverse's own criterion ran `go test -run '^TestReverse$'`. The first task's agent left tests to

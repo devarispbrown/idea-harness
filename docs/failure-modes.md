@@ -141,6 +141,17 @@ idea approve CHG-8     # the task really was already done
 idea approve CHG-8 --apply
 ```
 
+**Under autopilot** a no-op change set is not left for a person when it means the task is already
+done. If the change set is a no-op, its review found nothing blocking, no check or criterion
+failed, and every requirement the task implements is satisfied (it is verified, or it has at
+least one machine criterion and every machine criterion has `pass` evidence or a passing verify
+result on that change set; manual criteria are not counted either way), autopilot closes the
+change set, marks the task done as "satisfied, nothing to change", journals `autopilot.satisfied`
+and lists it in the run report ("Satisfied, nothing to change"). Dependents run as usual. A
+no-op that does not meet this (a failing criterion, or a task whose requirements have no machine
+criterion to prove it) goes back to the agent like any other fix round, and parks as
+`fix_rounds_exhausted` (`no progress: … finding:no_op`) if it comes back empty again.
+
 If instead you re-run `idea run` while this change set is still open
 (unreviewed, or reviewed but not yet applied), it refuses:
 
@@ -326,7 +337,7 @@ in your checkout has been touched, because autopilot writes only into the releas
 
 | Reason (`parked on …`) | What happened | Recover with |
 |---|---|---|
-| `fix_rounds_exhausted` | A task used `autopilot.max_rounds_per_task` fix rounds and is still failing (`N of M rounds used and CHG-n is still failing: …`), or a round failed with the same checks, criteria and finding codes as the round before, or more (`no progress: …`), or the tasks left cannot run. The task is parked; independent tasks went on. | Read why: `idea release show`. Fix the cause (for a vague criterion, `idea reject PLAN --note "…"` regenerates the plan), then `idea resolve parked:TASK-n` gives that task **one** more round, not the whole cap again. `idea run` alone does not unpark it. |
+| `fix_rounds_exhausted` | A task used `autopilot.max_rounds_per_task` fix rounds and is still failing (`N of M rounds used and CHG-n is still failing: …`), or a round failed with the same checks, criteria and finding codes as the round before, or more (`no progress: …`; a task that keeps coming back as a no-op while a criterion fails, or that has no machine criterion to show it is already satisfied, parks this way with `finding:no_op`), or the tasks left cannot run. The task is parked; independent tasks went on. | Read why: `idea release show`. Fix the cause (for a vague criterion, `idea reject PLAN --note "…"` regenerates the plan), then `idea resolve parked:TASK-n` gives that task **one** more round, not the whole cap again. `idea run` alone does not unpark it. |
 | `hard_stop` | A change set carried a system deny autopilot never overrides: a credential (`secret_sweep`, in the change set or in a check's output), `path_escape`, `host_exec` or `blob_digest_mismatch`. The deny code is in the park record. | Remove the cause, then `idea resolve parked:TASK-n`. For a credential see [§2](#2-a-change-set-the-secret-sweep-rejected); a false positive is `idea resolve <finding-id> not_a_secret`. Autopilot never signs off a hard stop itself. |
 | `cap_hit` | `autopilot.max_rounds_per_release` or `autopilot.max_release_minutes` was reached (`the release used its N rounds …`, `the agent has run X of N minutes …`). | Raise the cap in `.idea-harness/harness.yaml`. The daemon reloads a hand edit on the next request, and a reload resumes every run parked at a cap that is no longer reached; the rounds already used are kept. Nothing else resumes a run-level cap park. |
 | `budget_exceeded` | The measured-dollar cap (`budget`) is spent. Autopilot cannot be resumed past it (`ErrNotResumable`). | Raise the cap (`idea budget --set <usd>`); the run resumes by itself. |
