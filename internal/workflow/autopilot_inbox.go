@@ -214,8 +214,14 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 		if mc.ManualReason != "" {
 			detail += " (" + mc.ManualReason + ")"
 		}
+		title := mc.Requirement + " needs you: " + oneLine(mc.Text, 120)
+		if strings.HasPrefix(mc.ManualReason, verifySkipPrefix) {
+			// A command was written for this criterion and never ran; the title
+			// is all `idea inbox` prints, so the reason goes there too.
+			title += " (" + mc.ManualReason + ")"
+		}
 		items = append(items, InboxItem{ID: id("manual:" + mc.Requirement + "#" + idx), Kind: "manual_criterion", InitiativeID: ini.ID,
-			Title: mc.Requirement + " needs you: " + oneLine(mc.Text, 120), Detail: detail, CreatedAt: e.manualSince(ctx, reqID, mc.Key, ini.UpdatedAt),
+			Title: title, Detail: detail, CreatedAt: e.manualSince(ctx, reqID, mc.Key, ini.UpdatedAt),
 			Actions: []InboxAction{
 				post("Mark all criteria of "+mc.Requirement+" verified", ip+"/verify", map[string]any{"requirement": mc.Requirement, "pass": true}),
 				post("Mark "+mc.Requirement+" failed", ip+"/verify", map[string]any{"requirement": mc.Requirement, "fail": true}),

@@ -6192,7 +6192,7 @@ components:
         status: { type: string, enum: [pass, fail, needs_you, waived, unverified] }
         command: { type: string, description: "The criterion's `verify` command; empty for a manual one." }
         exit_code: { type: [integer, "null"], description: "The command's exit code when it ran; null otherwise." }
-        manual_reason: { type: string }
+        manual_reason: { type: string, description: "Why a person has to decide this criterion. For a criterion that has a `verify` command that was not run for want of a sandbox image, `verify skipped: no toolchain detected; set check.image`." }
       required: [key, text, status, command, exit_code, manual_reason]
 
     ReportRequirement:

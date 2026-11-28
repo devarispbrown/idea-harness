@@ -671,7 +671,68 @@ func TestVerifyWithoutAnImageIsNotRunOnTheHost(t *testing.T) {
 	if err := eng.ApplyChangeSet(ctx, iniID, cs.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := evidenceByKey(t, db, req.ID)[domain.CriterionKey(req.ID, 0)]; got.Status != domain.VerificationNeedsManual {
+	got := evidenceByKey(t, db, req.ID)[domain.CriterionKey(req.ID, 0)]
+	if got.Status != domain.VerificationNeedsManual {
 		t.Fatalf("an unrun verify must leave the criterion needs_manual, got %+v", got)
+	}
+	const want = "verify skipped: no toolchain detected; set check.image"
+	if got.Note != want {
+		t.Fatalf("evidence note = %q, want %q", got.Note, want)
+	}
+
+	// The reason reaches every place the criterion surfaces as "needs you".
+	reqs, err := eng.reportRequirements(ctx, iniID)
+	if err != nil || len(reqs) != 1 || len(reqs[0].Criteria) != 1 {
+		t.Fatalf("report requirements = %+v, %v", reqs, err)
+	}
+	if c := reqs[0].Criteria[0]; c.Status != "needs_you" || c.ManualReason != want {
+		t.Fatalf("report criterion = %+v, want needs_you with reason %q", c, want)
+	}
+	rep, err := eng.AutopilotReport(ctx, iniID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.ManualCriteria) != 1 || rep.ManualCriteria[0].ManualReason != want {
+		t.Fatalf("manual criteria = %+v, want reason %q", rep.ManualCriteria, want)
+	}
+	items, err := eng.Inbox(ctx, iniID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, it := range items {
+		if it.Kind == "manual_criterion" && strings.Contains(it.Detail, want) && strings.Contains(it.Title, want) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no inbox manual_criterion item carries %q: %+v", want, items)
+	}
+}
+
+// TestVerifySkipNoteNamesAmbiguousToolchains: two toolchains are not a missing
+// one, and the note says which were found.
+func TestVerifySkipNoteNamesAmbiguousToolchains(t *testing.T) {
+	eng, _, iniID, _, _ := newVerifyCheckFixture(t, []domain.AcceptanceCriterion{
+		{Metric: "file", Target: "1", Condition: "exists", Verify: "test -f x", VerifyKind: domain.VerifyCommand},
+	}, func(string) (string, int) { return "", 0 })
+	eng.cfg.Check.Image = ""
+	root := eng.rootFor(iniID)
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n\ngo 1.25\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.verifySkipNote(iniID); got != "" {
+		t.Fatalf("go.mod alone derives an image; skip note = %q", got)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".nvmrc"), []byte("22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := eng.verifySkipNote(iniID)
+	if !strings.HasPrefix(got, "verify skipped: ambiguous toolchain") || !strings.HasSuffix(got, "; set check.image") {
+		t.Fatalf("skip note = %q", got)
+	}
+	eng.cfg.Check.Image = "alpine:3"
+	if got := eng.verifySkipNote(iniID); got != "" {
+		t.Fatalf("a configured image means nothing is skipped; note = %q", got)
 	}
 }
