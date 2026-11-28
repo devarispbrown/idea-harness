@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -35,62 +36,113 @@ func NormalizeRootPath(p string) string {
 	return p
 }
 
-// FindProjectByRoot returns the registered project for a folder, comparing
-// normalized paths. The projects table is not unique on root_path (and older
-// versions registered one row per `idea init`), so when several rows match the
-// oldest wins, deterministically. The second result is false when the folder
-// is not registered.
+// FindProjectByRoot returns the registered project for a folder. Two paths
+// name the same folder when their normalized forms are equal or, for folders
+// that exist, when they are the same file on disk; the second test is what
+// matches /Users/x and /users/x on a case-insensitive volume (APFS, NTFS).
+// The projects table is not unique on root_path (and older versions
+// registered one row per `idea init`), so when several rows match the oldest
+// wins, deterministically. The second result is false when the folder is not
+// registered.
 func (db *DB) FindProjectByRoot(ctx context.Context, rootPath string) (ProjectRecord, bool, error) {
-	want := NormalizeRootPath(rootPath)
-	all, err := db.ListProjects(ctx) // ORDER BY created_at, rowid
+	return findProjectByRoot(ctx, db.SQL(), rootPath)
+}
+
+func findProjectByRoot(ctx context.Context, q querier, rootPath string) (ProjectRecord, bool, error) {
+	all, err := listProjects(ctx, q) // ORDER BY created_at, rowid
 	if err != nil {
 		return ProjectRecord{}, false, err
 	}
+	want := NormalizeRootPath(rootPath)
 	for _, p := range all {
 		if NormalizeRootPath(p.RootPath) == want {
+			return p, true, nil
+		}
+	}
+	wantInfo, err := os.Stat(want)
+	if err != nil {
+		return ProjectRecord{}, false, nil
+	}
+	for _, p := range all {
+		if info, err := os.Stat(p.RootPath); err == nil && os.SameFile(wantInfo, info) {
 			return p, true, nil
 		}
 	}
 	return ProjectRecord{}, false, nil
 }
 
+// querier is what both *sql.DB and *sql.Conn offer for reads.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // RegisterProject inserts or updates a project registry entry and returns the
 // project id. The global registry has no event log, so this is a direct upsert.
 //
-// With an empty projectID the call is idempotent by folder: if the (normalized)
-// rootPath is already registered, that project's id is returned and only
-// updated_at is touched (the name is kept). Otherwise a new id is generated.
+// With an empty projectID the call is idempotent by folder: if rootPath is
+// already registered (see FindProjectByRoot), that project's id is returned
+// and only updated_at is touched (the name is kept). Otherwise a new id is
+// generated. The lookup and the insert run in one BEGIN IMMEDIATE
+// transaction, so two `idea init` runs at once on a new folder, from two
+// processes, still register it once: the second waits for the first's write
+// lock (busy_timeout) and then finds its row.
 // A caller that passes an explicit projectID gets exactly that id.
 func (db *DB) RegisterProject(ctx context.Context, name, rootPath, projectID string) (string, error) {
-	if projectID == "" {
-		existing, found, err := db.FindProjectByRoot(ctx, rootPath)
+	now := time.Now().UTC().UnixMilli()
+	if projectID != "" {
+		_, err := db.SQL().ExecContext(ctx, upsertProjectSQL, projectID, name, rootPath, projectID, now, now)
 		if err != nil {
 			return "", err
 		}
-		if found {
-			if _, err := db.SQL().ExecContext(ctx, `UPDATE projects SET updated_at = ? WHERE project_id = ?`,
-				time.Now().UTC().UnixMilli(), existing.ProjectID); err != nil {
-				return "", err
-			}
-			return existing.ProjectID, nil
-		}
-		rootPath = NormalizeRootPath(rootPath)
-		projectID = id.New()
+		return projectID, nil
 	}
-	_, err := db.SQL().ExecContext(ctx, `
-		INSERT INTO projects (id, name, root_path, project_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(project_id) DO UPDATE SET root_path = excluded.root_path, updated_at = excluded.updated_at`,
-		projectID, name, rootPath, projectID, time.Now().UTC().UnixMilli(), time.Now().UTC().UnixMilli())
+	conn, err := db.SQL().Conn(ctx)
 	if err != nil {
 		return "", err
 	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return "", err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+	existing, found, err := findProjectByRoot(ctx, conn, rootPath)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		projectID = existing.ProjectID
+		_, err = conn.ExecContext(ctx, `UPDATE projects SET updated_at = ? WHERE project_id = ?`, now, projectID)
+	} else {
+		projectID = id.New()
+		_, err = conn.ExecContext(ctx, upsertProjectSQL, projectID, name, NormalizeRootPath(rootPath), projectID, now, now)
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return "", err
+	}
+	committed = true
 	return projectID, nil
 }
 
+const upsertProjectSQL = `
+		INSERT INTO projects (id, name, root_path, project_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(project_id) DO UPDATE SET root_path = excluded.root_path, updated_at = excluded.updated_at`
+
 // ListProjects returns all registered projects.
 func (db *DB) ListProjects(ctx context.Context) ([]ProjectRecord, error) {
-	rows, err := db.SQL().QueryContext(ctx, `SELECT id, name, root_path, project_id, created_at, updated_at FROM projects ORDER BY created_at ASC, rowid ASC`)
+	return listProjects(ctx, db.SQL())
+}
+
+func listProjects(ctx context.Context, q querier) ([]ProjectRecord, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, name, root_path, project_id, created_at, updated_at FROM projects ORDER BY created_at ASC, rowid ASC`)
 	if err != nil {
 		return nil, err
 	}

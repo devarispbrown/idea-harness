@@ -216,7 +216,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   fresh project id for the same directory, so the folder ended up with several registry rows and a
   different id each time. Registration is now idempotent by folder: the path is made absolute,
   cleaned and symlink-resolved, an existing project for it is returned (its name kept), and only a new
-  folder gets a new id. Duplicate rows already in `global.db` are deliberately left in place, not
+  folder gets a new id. Two paths that are the same folder on disk also match, so `/Users/x` and
+  `/users/x` on a case-insensitive volume are one project, for registration and for the CLI's
+  folder lookup. The lookup and the insert run in one `BEGIN IMMEDIATE` transaction, so two
+  `idea init` runs at the same moment on a new folder still register it once. Duplicate rows already in `global.db` are deliberately left in place, not
   deleted and not covered by a unique index: each id owns its own per-project state under
   `projects/<id>/`, which a registry-only migration cannot inspect, so removing a row could orphan
   initiatives. Lookup resolves such a folder to its oldest row.
@@ -230,6 +233,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   the piped-to command reads the marker, so a verify command that pipes `go test` now fails with
   "go test is piped into another command". A `go test` whose output is redirected (`> out.txt`,
   alone or before `&& cat out.txt`) and a later segment with a lone `&` also fail. A single `go test` is unchanged.
+  A fenced command starts with `exec 2>&1`, because `docker logs` merges the container's stdout and
+  stderr with no ordering between them, and a line a later segment wrote to stderr could otherwise
+  land before the marker. A verify command saved with Windows line endings (CRLF) now runs with
+  plain newlines; before, each line carried a stray `\r` and the command failed as "piped".
 - **The auto-merge commit subject keeps the idea's leading verb.** The release merge was titled
   from the UI short title, which drops "add", "build", "create", "implement" and "make", so
   "Add a Reverse(s string) string function..." merged as "Merge idea/<slug>: a Reverse(s

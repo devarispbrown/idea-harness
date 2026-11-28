@@ -560,11 +560,19 @@ func (c *client) projectIDForCwd() (string, error) {
 	return "", errorf(kindNotFound, "no project registered for %s; run `idea init` first", cwd)
 }
 
+// samePath reports whether a and b name one folder: equal once symlinks are
+// resolved, or the same file on disk, which is what matches /Users/x and
+// /users/x on a case-insensitive volume (APFS, NTFS).
 func samePath(a, b string) bool {
 	aa, errA := filepath.EvalSymlinks(a)
 	bb, errB := filepath.EvalSymlinks(b)
 	if errA == nil && errB == nil {
-		return aa == bb
+		if aa == bb {
+			return true
+		}
+		ia, errA := os.Stat(aa)
+		ib, errB := os.Stat(bb)
+		return errA == nil && errB == nil && os.SameFile(ia, ib)
 	}
 	return filepath.Clean(a) == filepath.Clean(b)
 }

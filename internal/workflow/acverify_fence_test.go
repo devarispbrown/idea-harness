@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"bytes"
 	"os/exec"
 	"strings"
 	"testing"
@@ -115,5 +116,33 @@ func TestGoTestFenceSkipsAPipe(t *testing.T) {
 		if _, _, how := fenceGoTestJSON(cmd); how != fenceSet {
 			t.Fatalf("%q should be fenced", cmd)
 		}
+	}
+}
+
+// docker logs merges the container's stdout and stderr with no ordering
+// promise between the two, so a forged line a later segment writes to stderr
+// could come out before the marker. The fence puts every write on one stream.
+func TestGoTestFenceKeepsStderrOnTheOrderedStream(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	lead := `printf '%s\n' '{"Action":"pass","Package":"example.com/x"}'`
+	forged := `printf '%s\n' '{"Action":"pass","Package":"example.com/x","Test":"TestMissing"}' >&2`
+	fenced, marker, how := fenceGoTestJSON(lead + " && " + forged + " && echo done >/dev/stderr")
+	if how != fenceSet {
+		t.Fatalf("not fenced: %v", how)
+	}
+	var stdout, stderr bytes.Buffer
+	c := exec.Command("sh", "-c", fenced)
+	c.Stdout, c.Stderr = &stdout, &stderr
+	if err := c.Run(); err != nil {
+		t.Fatalf("sh -c %q: %v\n%s%s", fenced, err, &stdout, &stderr)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("a later segment still reached the separate stderr stream: %q", &stderr)
+	}
+	events, trusted := splitGoTestFence(stdout.String(), marker)
+	if !trusted || strings.Contains(events, "TestMissing") {
+		t.Fatalf("forged stderr line not kept after the marker (trusted=%v):\n%s", trusted, &stdout)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -69,5 +70,84 @@ func TestRegisterProjectWithLegacyDuplicates(t *testing.T) {
 	}
 	if all, _ := db.ListProjects(ctx); len(all) != 3 {
 		t.Fatalf("legacy rows must not be deleted, have %d", len(all))
+	}
+}
+
+// Two registrations of one new folder at once, from two handles on the same
+// global.db (as two processes would have), still make one project.
+func TestRegisterProjectConcurrentFirstInit(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "global.db")
+	dbs := make([]*DB, 4)
+	for i := range dbs {
+		db, err := OpenGlobal(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		dbs[i] = db
+	}
+	for round := 0; round < 10; round++ {
+		root := t.TempDir()
+		ids := make(chan string, 2*len(dbs))
+		errs := make(chan error, 2*len(dbs))
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < 2*len(dbs); i++ {
+			wg.Add(1)
+			go func(db *DB) {
+				defer wg.Done()
+				<-start
+				id, err := db.RegisterProject(ctx, "p", root, "")
+				if err != nil {
+					errs <- err
+					return
+				}
+				ids <- id
+			}(dbs[i%len(dbs)])
+		}
+		close(start)
+		wg.Wait()
+		close(ids)
+		close(errs)
+		for err := range errs {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for id := range ids {
+			seen[id] = true
+		}
+		if len(seen) != 1 {
+			t.Fatalf("round %d: one folder got %d ids: %v", round, len(seen), seen)
+		}
+	}
+}
+
+// On a case-insensitive volume /Users/x and /users/x are one folder.
+func TestRegisterProjectCaseInsensitiveVolume(t *testing.T) {
+	ctx := context.Background()
+	db, err := OpenGlobal(filepath.Join(t.TempDir(), "global.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	root := filepath.Join(t.TempDir(), "MixedCase")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(filepath.Dir(root), "mixedcase")
+	if _, err := os.Stat(other); err != nil {
+		t.Skip("volume is case-sensitive")
+	}
+	a, err := db.RegisterProject(ctx, "a", root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := db.RegisterProject(ctx, "b", other, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != b {
+		t.Fatalf("%s and %s are one folder but got ids %s and %s", root, other, a, b)
 	}
 }

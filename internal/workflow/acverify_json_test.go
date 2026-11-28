@@ -56,6 +56,8 @@ func TestVerifyJSONInsertion(t *testing.T) {
 		{"quoted pipe is simple", "go test -run 'A|B' ./...", "go test -run 'A|B' ./... -json", jsonNothingRan, true, ""},
 		{"quoted && is simple", `go test -run "A&&B" ./...`, `go test -run "A&&B" ./... -json`, jsonNothingRan, true, ""},
 		{"a pipe cannot confirm a test ran", "go test ./... | tee out.txt", "go test ./... -json | tee out.txt", jsonPassA, true, ""},
+		{"a CRLF command runs with plain newlines and is fenced", "go test -run TestA ./...\r\ntrue",
+			"go test -run TestA ./... -json \ntrue", jsonPassA, false, ""}, // unfence joins with a space
 		{"2>&1 stays simple", "go test ./... 2>&1", "go test ./... 2>&1 -json", jsonPassA, false, ""},
 		{"-args takes -json before it", "go test ./... -args -v", "go test ./... -json -args -v", jsonPassA, false, ""},
 	} {
@@ -91,7 +93,7 @@ func TestVerifyJSONInsertion(t *testing.T) {
 
 // fenceRe matches fenceGoTestJSON's wrapper: the leading segment, the marker,
 // and the rest of the command.
-var fenceRe = regexp.MustCompile(`(?s)^\{ (.*); __ih_rc=\$\?; printf '%s\\n' '(` + goTestFencePrefix + `[0-9a-f]+)'; \(exit \$__ih_rc\); \} (.*)$`)
+var fenceRe = regexp.MustCompile(`(?s)^exec 2>&1; \{ (.*); __ih_rc=\$\?; printf '%s\\n' '(` + goTestFencePrefix + `[0-9a-f]+)'; \(exit \$__ih_rc\); \} (.*)$`)
 
 // unfence is cmd as written before fenceGoTestJSON wrapped its leading segment.
 func unfence(cmd string) string {
