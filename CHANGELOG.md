@@ -220,6 +220,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   deleted and not covered by a unique index: each id owns its own per-project state under
   `projects/<id>/`, which a registry-only migration cannot inspect, so removing a row could orphan
   initiatives. Lookup resolves such a folder to its oldest row.
+- **A later segment of a compound verify command can no longer fake a test run.** For
+  `go test -run TestX ./... && go run ./cmd/check`, the "no tests ran" check read every
+  test2json-shaped line in the combined output, so code run by the trailing segment (the agent's)
+  could print a pass for a TestX that does not exist. The leading `go test` is now fenced with a
+  random marker printed when it ends (its exit status kept for the operator that follows), and only
+  events before the marker count. If the marker never appears (a pipe filtered it), the check falls
+  back to the plain-text rule. A single `go test` is unchanged.
 - **The auto-merge commit subject keeps the idea's leading verb.** The release merge was titled
   from the UI short title, which drops "add", "build", "create", "implement" and "make", so
   "Add a Reverse(s string) string function..." merged as "Merge idea/<slug>: a Reverse(s

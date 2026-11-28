@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -34,31 +35,40 @@ func TestVerifyJSONInsertion(t *testing.T) {
 	for _, tc := range []struct {
 		name, cmd, want, out string
 		blocked              bool
+		after                string // printed by later segments, after the fence marker
 	}{
+		{"a later segment forges a pass for the named test", "go test -run TestNope ./... && go run ./cmd/check",
+			"go test -run TestNope ./... -json && go run ./cmd/check", jsonNothingRan, true,
+			`{"Action":"pass","Package":"m/a","Test":"TestNope"}` + "\n"},
 		{"real-run command, a package without tests", compound, compoundWant,
-			jsonPassA + jsonSkipB + "?   \tm/b\t[no test files]\n", false},
+			jsonPassA + jsonSkipB + "?   \tm/b\t[no test files]\n", false, ""},
 		{"-run TestA passes in one package", "go test -run TestA ./... && true", "go test -run TestA ./... -json && true",
-			jsonPassA + jsonSkipB + "testing: warning: no tests to run\n", false},
+			jsonPassA + jsonSkipB + "testing: warning: no tests to run\n", false, ""},
 		{"-run Nope ran nothing anywhere", "go test -run Nope ./... && true", "go test -run Nope ./... -json && true",
-			jsonNothingRan, true},
-		{"simple, nothing ran", "go test ./... -run X", "go test ./... -run X -json", jsonNothingRan, true},
-		{"quoted pipe is simple", "go test -run 'A|B' ./...", "go test -run 'A|B' ./... -json", jsonNothingRan, true},
-		{"quoted && is simple", `go test -run "A&&B" ./...`, `go test -run "A&&B" ./... -json`, jsonNothingRan, true},
-		{"a pipe's leading segment", "go test ./... | tee out.txt", "go test ./... -json | tee out.txt", jsonPassA, false},
-		{"2>&1 stays simple", "go test ./... 2>&1", "go test ./... 2>&1 -json", jsonPassA, false},
-		{"-args takes -json before it", "go test ./... -args -v", "go test ./... -json -args -v", jsonPassA, false},
+			jsonNothingRan, true, ""},
+		{"simple, nothing ran", "go test ./... -run X", "go test ./... -run X -json", jsonNothingRan, true, ""},
+		{"quoted pipe is simple", "go test -run 'A|B' ./...", "go test -run 'A|B' ./... -json", jsonNothingRan, true, ""},
+		{"quoted && is simple", `go test -run "A&&B" ./...`, `go test -run "A&&B" ./... -json`, jsonNothingRan, true, ""},
+		{"a pipe's leading segment", "go test ./... | tee out.txt", "go test ./... -json | tee out.txt", jsonPassA, false, ""},
+		{"2>&1 stays simple", "go test ./... 2>&1", "go test ./... 2>&1 -json", jsonPassA, false, ""},
+		{"-args takes -json before it", "go test ./... -args -v", "go test ./... -json -args -v", jsonPassA, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eng, _, iniID, _, sb := newVerifyCheckFixture(t, []domain.AcceptanceCriterion{
 				{Metric: "m", Target: "1", Condition: "c", Verify: tc.cmd, VerifyKind: domain.VerifyCommand},
-			}, func(string) (string, int) { return tc.out, 0 })
+			}, func(cmd string) (string, int) {
+				if m := fenceRe.FindStringSubmatch(cmd); m != nil {
+					return tc.out + m[2] + "\n" + tc.after, 0
+				}
+				return tc.out + tc.after, 0
+			})
 			cs, err := eng.Execute(context.Background(), iniID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ran := false
 			for _, c := range sb.ranCommands() {
-				ran = ran || c == tc.want
+				ran = ran || unfence(c) == tc.want
 			}
 			if !ran {
 				t.Fatalf("sandbox never received %q; ran %q", tc.want, sb.ranCommands())
@@ -68,6 +78,18 @@ func TestVerifyJSONInsertion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fenceRe matches fenceGoTestJSON's wrapper: the leading segment, the marker,
+// and the rest of the command.
+var fenceRe = regexp.MustCompile(`(?s)^\{ (.*); __ih_rc=\$\?; printf '%s\\n' '(` + goTestFencePrefix + `[0-9a-f]+)'; \(exit \$__ih_rc\); \} (.*)$`)
+
+// unfence is cmd as written before fenceGoTestJSON wrapped its leading segment.
+func unfence(cmd string) string {
+	if m := fenceRe.FindStringSubmatch(cmd); m != nil {
+		return m[1] + " " + m[3]
+	}
+	return cmd
 }
 
 // Commands that are not a simple go test at the front reach the sandbox as written.

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -447,24 +448,40 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 	for _, v := range entries {
 		var rc checkRaw
 		desc := fmt.Sprintf("acceptance criterion %s verify passes", v.label())
-		runCmd, goJSON := v.Command, false
+		runCmd, goJSON, fence := v.Command, false, ""
 		if j, ok := injectGoTestJSON(v.Command); ok {
 			// test2json gives an exact per-test result, which is what lets a
 			// filter that matched nothing (exit 0, nothing run) be told from a pass.
-			// Later segments of a compound command (`&& grep ...`) print into the
-			// same stream; the parser skips any line that is not an event.
 			runCmd, goJSON = j, true
+			// Later segments of a compound command (`&& go run ./cmd/check`)
+			// print into the same stream, and the code they run is the agent's:
+			// it could print lines shaped like test2json events. The leading
+			// go test is fenced with a per-run random marker, and only events
+			// before it are trusted.
+			if fenced, marker, ok := fenceGoTestJSON(j); ok {
+				runCmd, fence = fenced, marker
+			}
 		}
 		f := e.checkCommand(ctx, cs, workRoot, "acceptance", "check.image", desc, runCmd, detectedCommand{}, &rc)
 		header := "criterion: " + v.Key + "\nrequirement: " + v.label() + "\ncommand: " + e.redactEvidence(v.Command) + "\n"
 		noTests := ""
 		output := rc.Output
 		if rc.Ran {
+			events, trusted := splitGoTestFence(rc.Output, fence)
+			if fence != "" {
+				output = strings.Replace(rc.Output, fence+"\n", "", 1)
+			}
 			if goJSON {
-				output = goTestDisplay(rc.Output)
+				output = goTestDisplay(output)
 			}
 			if f.Severity == domain.SeverityObservation {
-				noTests = noTestsRan(v.Command, rc.Output, goJSON)
+				if goJSON && !trusted {
+					// No marker: a later segment swallowed or reordered the
+					// stream (a pipe), so no event in it is go test's for sure.
+					noTests = noTestsRan(v.Command, rc.Output, false)
+				} else {
+					noTests = noTestsRan(v.Command, events, goJSON)
+				}
 			}
 			exitLine := fmt.Sprintf("exit code %d", rc.ExitCode)
 			if strings.Contains(f.Evidence, "timed out after") {
@@ -545,6 +562,47 @@ func somethingPassed(output string) bool {
 		}
 	}
 	return false
+}
+
+// goTestFencePrefix starts the marker fenceGoTestJSON prints after the leading
+// go test of a compound verify command.
+const goTestFencePrefix = "IDEA_HARNESS_GO_TEST_END_"
+
+// fenceGoTestJSON wraps the leading go test segment of a compound command so
+// it prints a random marker line when it ends, keeping its exit status for the
+// operator that follows: `go test X -json && rest` becomes
+// `{ go test X -json; rc=$?; printf '%s\n' MARKER; (exit $rc); } && rest`.
+// Only stdout before the marker is go test's own stream; the marker is new per
+// run, so code a later segment runs cannot have known it when it was written.
+// A command with no later segment has nothing to fence and comes back false.
+func fenceGoTestJSON(cmd string) (string, string, bool) {
+	idx, ok := scanShell(cmd)
+	if !ok || idx < 0 {
+		return cmd, "", false
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return cmd, "", false
+	}
+	marker := goTestFencePrefix + hex.EncodeToString(b[:])
+	seg := strings.TrimRight(cmd[:idx], " \t")
+	return "{ " + seg + "; __ih_rc=$?; printf '%s\\n' '" + marker + "'; (exit $__ih_rc); } " +
+		strings.TrimLeft(cmd[idx:], " \t"), marker, true
+}
+
+// splitGoTestFence returns the part of out that go test itself printed and
+// whether it can be trusted as go test's: all of out when there is no fence,
+// the text before the marker when the marker is there, and ("", false) when a
+// fence was set but its marker never came out.
+func splitGoTestFence(out, fence string) (string, bool) {
+	if fence == "" {
+		return out, true
+	}
+	before, _, found := strings.Cut(out, fence+"\n")
+	if !found {
+		return "", false
+	}
+	return before, true
 }
 
 // noTestsRan says why a command that exited 0 did not actually run a test, or "".
