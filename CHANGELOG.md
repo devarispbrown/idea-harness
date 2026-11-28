@@ -220,7 +220,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   deleted and not covered by a unique index: each id owns its own per-project state under
   `projects/<id>/`, which a registry-only migration cannot inspect, so removing a row could orphan
   initiatives. Lookup resolves such a folder to its oldest row.
-
+- **The auto-merge commit subject keeps the idea's leading verb.** The release merge was titled
+  from the UI short title, which drops "add", "build", "create", "implement" and "make", so
+  "Add a Reverse(s string) string function..." merged as "Merge idea/<slug>: a Reverse(s
+  string)...". The subject now comes from `domain.CommitSubject`, which drops only first-person
+  and politeness lead-ins ("I want to", "please", "let's"), keeps the verb, capitalizes it and
+  trims at a word boundary. The short title shown in the UI is unchanged. Per-task commits use the
+  task title and were not affected.
 - **A task that is already satisfied no longer parks an autopilot run.** In a third real-model run
   TASK-1 implemented REQ-1 with its tests and all three criteria passed, but the planner also made
   TASK-2, "Independently verify and harden", which changed nothing. The no-op change set counted as
