@@ -135,14 +135,14 @@ func (e *Engine) executorFor(kind config.ExecutorKind, image string) (executor.E
 		// planner's model call had already been paid for.
 		if image == "" && executor.DefaultAgentImage(string(kind)) == "" {
 			if kind == config.ExecutorACP {
-				return nil, fmt.Errorf("executor: acp has no default image; set one with idea executors setup --kind acp --image <image> --acp-command <argv> --model %s --yes", model)
+				return nil, fmt.Errorf("executor: acp has no default image; set one with idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --yes", model)
 			}
-			return nil, fmt.Errorf("executor: %s has no default image; set one with idea executors setup --kind %s --image <image> --model %s --yes",
+			return nil, fmt.Errorf("executor: %s has no default image; set one with idea setup executor --kind %s --image <image> --model %s --yes",
 				kind, kind, model)
 		}
 		if kind == config.ExecutorACP && len(e.cfg.Executor.ACP.Command) == 0 {
 			return nil, fmt.Errorf("executor: acp needs executor.acp.command, the agent's argv inside %s (e.g. [claude-code-acp]); "+
-				"set it with idea executors setup --kind acp --image %s --acp-command <argv> --yes", image, image)
+				"set it with idea setup executor --kind acp --image %s --acp-command <argv> --yes", image, image)
 		}
 		// A key variable that resolves to nothing is refused here, not left to
 		// the agent. Hermes exits 0 after a 401, so a keyless start of a keyed
@@ -224,7 +224,7 @@ func (e *Engine) executorFor(kind config.ExecutorKind, image string) (executor.E
 
 // errOpenHandsURL is the refusal for kind openhands with no server.
 var errOpenHandsURL = errors.New("executor: openhands needs executor.openhands.url, the Agent Server to run on; " +
-	"set it with idea executors setup --kind openhands --url <agent-server-url> --yes")
+	"set it with idea setup executor --kind openhands --url <agent-server-url> --yes")
 
 // ErrNoReadyTask is what nextReadyTask returns when the initiative has nothing
 // runnable. A sentinel rather than a bare error so callers can tell it from the
@@ -620,7 +620,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	if err != nil {
 		return domain.ChangeSet{}, err
 	}
-	// D-a: an optional human note on `idea execute`/`POST .../execute`, steering
+	// D-a: an optional human note on `idea run`/`POST .../execute`, steering
 	// this one retry of the task (ICP finding "Retries. There was no way to
 	// steer a retry."). Appended to the implementer's brief, exactly as the
 	// wave 3 contract specifies, and cleared once Execute returns so it never
@@ -1177,7 +1177,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 		// ways forward -- never a bare "diff too large". A system-deny code
 		// (DenyCodeBlastRadius) like the secret sweep's, not something a
 		// human disposition can accept past: the way through is splitting
-		// the task or raising the configured limit, so `idea reviews` /
+		// the task or raising the configured limit, so `idea inbox --kind reviews` /
 		// `idea status` show this exactly like a secret-sweep denial.
 		if tooManyFiles {
 			if err := e.db.CreateFinding(ctx, &domain.Finding{
@@ -1231,7 +1231,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			return domain.ChangeSet{}, err
 		}
 		// ICP re-run defect A: the adversarial reviewer used to run again on
-		// every `idea review <CHG-n> approve` call -- a fresh model call (15s
+		// every `idea approve <CHG-n>` call -- a fresh model call (15s
 		// - 2.5min, real spend: 64% of model spend on the run that found
 		// this) that persisted a fresh set of findings every time, with no
 		// memory of what a human had already dispositioned. A finding a
@@ -1263,7 +1263,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			// task (marked done below, same as a completed review) instead
 			// of returning early and leaving the task re-pickable forever
 			// with a change set stuck in review_required and no recorded
-			// reason. The human's way forward is `idea review <id> approve
+			// reason. The human's way forward is `idea approve <id>
 			// --accept-findings` (domain.ChangeSet.ReviewUnavailable) or
 			// `idea review <id> rerun` to try again.
 			if err := e.db.SetChangeSetReviewUnavailable(ctx, cs.ID, unavailable.Error(), store.ActorOrchestrator); err != nil {
@@ -1700,7 +1700,7 @@ func secretSweepRecommendation(m security.CredentialFinding) string {
 
 // blastRadiusFinding is the Finding headline for a blast-radius refusal
 // (review C): names the change set, the actual count, and the limit it
-// exceeded -- `idea reviews`/`idea status` render this field as the
+// exceeded -- `idea inbox --kind reviews`/`idea status` render this field as the
 // finding's own headline, so it is the one sentence a human reads first.
 func blastRadiusFinding(humanID string, count, limit int) string {
 	return fmt.Sprintf("%s touches %d files, over execute.max_files (%d)", humanID, count, limit)
@@ -1711,7 +1711,7 @@ func blastRadiusFinding(humanID string, count, limit int) string {
 // split the task, or raise the configured limit -- never a bare "diff too
 // large" with no path out. The split endpoint is named because there is no
 // CLI verb for it yet in this tree (item D, landing separately); `idea
-// status`/`idea reviews` show this finding either way.
+// status`/`idea inbox --kind reviews` show this finding either way.
 func blastRadiusRecommendation(taskCode string, limit int) string {
 	return fmt.Sprintf(
 		"split %s into smaller tasks (`POST .../tasks/{id}/split`) and execute each piece, "+
@@ -2348,7 +2348,7 @@ func (e *Engine) agentOutputLines(ctx context.Context, exec executor.Executor, a
 }
 
 // withAgentOutput appends the agent's own output to a failed attempt's error.
-// "attempt failed" was all `idea execute` reported; `--smoke` already showed the
+// "attempt failed" was all `idea run` reported; `--smoke` already showed the
 // output, and a real run is where it matters more.
 func (e *Engine) withAgentOutput(ctx context.Context, exec executor.Executor, attemptID string, err error) error {
 	// A cancelled run's context cannot read anything, and a timeout says why
@@ -3322,7 +3322,7 @@ func (e *Engine) RevertChangeSet(ctx context.Context, initiativeID, changeSetID 
 		// ICP re-run defect E: reverting a change set used to leave its task
 		// `done` forever. Guidance says "re-run the affected tasks", but a
 		// `done` task is never picked by nextReadyTask (it only considers
-		// ready/proposed) -- so `idea execute` printed "started" and then
+		// ready/proposed) -- so `idea run` printed "started" and then
 		// failed "no ready tasks", with no way back short of editing the
 		// database directly. Reverting is the reopen: put the task back in a
 		// runnable state, but only when no OTHER applied change set still
@@ -3710,10 +3710,10 @@ func (e *Engine) denyReviewOpenBlocking(ctx context.Context, changeSetID string)
 		if !f.ResolvesBlocking() && f.Severity.Blocking() {
 			if f.Code == "" {
 				// A reviewer's judgment. A human may accept it, and until this
-				// message said so the only command `idea next` names was refused
+				// message said so the only command `idea run` names was refused
 				// and named nothing that works.
 				return fmt.Errorf("workflow: approval blocked: system deny %s (open %s finding); "+
-					"`idea reviews` lists them, and `idea review <CHG-n> approve --accept-findings` "+
+					"`idea inbox --kind reviews` lists them, and `idea approve <CHG-n> --accept-findings` "+
 					"accepts the change set findings and all", domain.DenyCodeReviewOpenBlocking, f.Severity)
 			}
 			if f.Code == domain.DenyCodePII {
@@ -3721,13 +3721,13 @@ func (e *Engine) denyReviewOpenBlocking(ctx context.Context, changeSetID string)
 				// is checksum-based, not proof, so a human may sign off
 				// synthetic data -- one finding at a time, never in bulk.
 				return fmt.Errorf("workflow: approval blocked: system deny %s (open %s finding, %s); "+
-					"`idea reviews` shows where -- remove real personal data and run the task again, or, if it is synthetic, "+
+					"`idea inbox --kind reviews` shows where -- remove real personal data and run the task again, or, if it is synthetic, "+
 					"disposition that finding accepted_risk (POST /api/v1/projects/{projectId}/findings/{id}/disposition, or the web UI); "+
 					"--accept-findings does not cover it",
 					domain.DenyCodeReviewOpenBlocking, f.Severity, f.Code)
 			}
 			return fmt.Errorf("workflow: approval blocked: system deny %s (open %s finding, %s); "+
-				"a system deny is not something a human can accept — `idea reviews` shows it",
+				"a system deny is not something a human can accept — `idea inbox --kind reviews` shows it",
 				domain.DenyCodeReviewOpenBlocking, f.Severity, f.Code)
 		}
 	}
@@ -3815,7 +3815,7 @@ func (e *Engine) reviewChangeSet(ctx context.Context, initiativeID, changeSetID,
 				// The review WAS attempted (and explicitly could not
 				// finish), so there is a second reachable option beyond
 				// rerun: proceed without one, explicitly.
-				wayForward = fmt.Sprintf("run `idea review %s rerun` to try again, or `idea review %s approve --accept-findings` to proceed without a completed review",
+				wayForward = fmt.Sprintf("run `idea review %s rerun` to try again, or `idea approve %s --accept-findings` to proceed without a completed review",
 					cs.HumanID, cs.HumanID)
 			}
 			return fmt.Errorf("workflow: cannot approve %s: its adversarial review never completed (%s), "+
@@ -3902,7 +3902,7 @@ func (e *Engine) reviewChangeSet(ctx context.Context, initiativeID, changeSetID,
 // errored -- most often the operation was cancelled mid-review -- after the
 // change set had already left checks_running for review_required, so it sits
 // there carrying only mechanical-check observations, with the task never
-// marked done and `idea execute` free to re-pick it and duplicate the work.
+// marked done and `idea run` free to re-pick it and duplicate the work.
 //
 // This is an explicit, paid, user-initiated action (a real model call), never
 // triggered implicitly by approve: the round-3 fix that made a plain approve
@@ -3926,7 +3926,7 @@ func (e *Engine) RerunChangeSetReview(ctx context.Context, initiativeID, changeS
 		return fmt.Errorf("workflow: cannot rerun review for change set in status %q", cs.Status)
 	}
 	if cs.ReviewCompleted() {
-		return fmt.Errorf("workflow: %s already has a completed review; nothing to rerun -- `idea review %s approve` or `reject` instead", cs.HumanID, cs.HumanID)
+		return fmt.Errorf("workflow: %s already has a completed review; nothing to rerun -- `idea approve %s` or `reject` instead", cs.HumanID, cs.HumanID)
 	}
 
 	e.setStage(ctx, initiativeID, "Running adversarial review")

@@ -144,10 +144,10 @@ func baseCommands() []command {
 		{names: []string{"reject"}, usage: "reject <PRD|PLAN|CHG-n> [--note <text>] [--changes] [<initiative>]", summary: "send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set)", flags: flagSpec{"--note": flagValue, "--changes": flagBool, "--no-wait": flagBool}, maxPositional: 2, run: cmdRejectCmd, inHelp: true},
 		{names: []string{"show"}, usage: "show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]", summary: "show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown", flags: flagSpec{"--export": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdShow, inHelp: true},
 		{names: []string{"setup"}, usage: "setup <model|key|env|executor> …", summary: "configure a model, an API key, a plan environment variable or a coding agent (rows below)", flags: flagSpec{}, subs: map[string]flagSpec{"model": {}, "key": {}, "env": {}, "executor": {}}, subsAreRequired: true, raw: true, run: cmdSetup, inHelp: true},
-		{usage: "setup model [list|ls|set|add] …", summary: "pick or add a model provider (the `idea model` arguments)", inHelp: true},
-		{usage: "setup key set|list …", summary: "set or list provider API keys (the `idea key` arguments)", inHelp: true},
-		{usage: "setup env [set <NAME>] …", summary: "list or set the environment variables the plan needs (the `idea env` arguments)", inHelp: true},
-		{usage: "setup executor [<kind>] …", summary: "wire a coding agent: hermes, omp, acp or openhands (the `idea executors setup` arguments)", inHelp: true},
+		{usage: "setup model [list|ls|set|add] …", summary: "pick or add a model provider", inHelp: true},
+		{usage: "setup key set|list …", summary: "set or list provider API keys", inHelp: true},
+		{usage: "setup env [set <NAME>] …", summary: "list or set the environment variables the plan needs", inHelp: true},
+		{usage: "setup executor [<kind>] …", summary: "wire a coding agent: hermes, omp, acp or openhands", inHelp: true},
 		{names: []string{"revise"}, usage: "revise", summary: "regenerate the PRD from the review findings", flags: flagSpec{}, maxPositional: 1, run: cmdRevise, inHelp: true},
 		{names: []string{"approve-plan"}, usage: "approve-plan", summary: "accept the execution plan as it stands", flags: flagSpec{}, maxPositional: 1, run: cmdApprovePlan, inHelp: true},
 		{names: []string{"revise-plan"}, usage: "revise-plan [--note <text>]", summary: "regenerate the execution plan", flags: flagSpec{"--note": flagValue}, maxPositional: 1, run: cmdRevisePlan, inHelp: true},
@@ -217,7 +217,7 @@ func baseCommands() []command {
 		}, maxPositional: 1, run: cmdIntegrations, inHelp: true},
 		{usage: "integrations test slack|linear", summary: "post a Slack test message or validate the Linear setup", inHelp: true},
 		{names: []string{"watch"}, usage: "watch [<initiative>] [--json] [--events <run-id|current> [--follow]] [--log [-f] [-n <lines>]]", summary: "follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log", flags: flagSpec{"--json": flagBool, "--events": flagValue, "--follow": flagBool, "--log": flagBool, "-f": flagBool, "-n": flagValue}, maxPositional: 1, run: cmdWatchAny, inHelp: true},
-		{names: []string{"run"}, usage: "run [--until-done] [--retry [--model <provider/model>] [--note <text>]]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step)", flags: flagSpec{"--until-done": flagBool, "--retry": flagBool, "--model": flagValue, "--note": flagValue}, subs: map[string]flagSpec{
+		{names: []string{"run"}, usage: "run [--until-done] [--note <text>] [--retry [--model <provider/model>]]", summary: "run the initiative to the end and print the run report (without autopilot: the loop stops at each human step; --note rides the first task it starts; --retry re-runs a failed initiative)", flags: flagSpec{"--until-done": flagBool, "--retry": flagBool, "--model": flagValue, "--note": flagValue}, subs: map[string]flagSpec{
 			"events": {"--follow": flagBool, "--json": flagBool},
 		}, maxPositional: 2, run: cmdRunCommand, inHelp: true},
 		{usage: "run events <run-id|current> [<initiative>] [--follow] [--json]", summary: "print a coding-agent run's events (--follow tails live, --json one object per line)", inHelp: true},
@@ -723,9 +723,9 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	// to use it. Without this line, finding the UI meant already knowing the
 	// port -- or hitting `idea dev`'s bind error moments later trying to guess.
 	fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(" \"<describe your idea>\""))
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(initNewHint(cwd)))
 	fmt.Fprintln(stdout, muted("agent: ")+bold("idea setup executor")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
-	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel telegram|slack|email")+muted(" to capture/judge from anywhere"))
+	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel slack")+muted(" to be notified from anywhere"))
 	return nil
 }
 
@@ -989,8 +989,24 @@ func autopilotConfigured() bool {
 	if err != nil {
 		return false
 	}
-	cfg, err := config.Load(filepath.Join(cwd, config.Dir))
+	return autopilotConfiguredAt(cwd)
+}
+
+// autopilotConfiguredAt is autopilotConfigured for the project rooted at root.
+func autopilotConfiguredAt(root string) bool {
+	cfg, err := config.Load(filepath.Join(root, config.Dir))
 	return err == nil && cfg.Harness.Autopilot.Enabled
+}
+
+// initNewHint is the argument text of `idea init`'s "next:" line: the
+// --autopilot form only when init actually turned autopilot on for root (a git
+// repository with a commit), and plain `idea new` elsewhere, where the flag
+// would ask for a worktree the folder cannot have.
+func initNewHint(root string) string {
+	if autopilotConfiguredAt(root) {
+		return ` "<your idea>" --autopilot`
+	}
+	return ` "<your idea>"`
 }
 
 // connect ensures the daemon is running and returns a client + the cwd project.
@@ -1054,12 +1070,12 @@ func cmdLogs(a cmdArgs, stdout io.Writer) error {
 	if arg := a.arg(0); arg != "" {
 		parsed, err := strconv.Atoi(arg)
 		if err != nil || parsed <= 0 {
-			return usageErrorf("idea logs takes a positive line count, got %q", arg)
+			return usageErrorf("idea watch --log takes a positive line count, got %q", arg)
 		}
 		n = parsed
 	}
 	if len(a.positional) > 1 {
-		return usageErrorf("usage: idea logs [-f] [-n <lines>] [<lines>]")
+		return usageErrorf("usage: idea watch --log [-f] [-n <lines>] [<lines>]")
 	}
 	if follow {
 		return followLogs(stdout)
@@ -1437,7 +1453,7 @@ func (c command) jsonDoc() string {
 	// can refuse it with a pointer somewhere better, and an ordering that tested
 	// the spec first would silently relabel it "takes no flags".
 	case c.rejectsJSON:
-		return "rejected — use `idea tasks --json`"
+		return "rejected — use `idea show tasks --json`"
 	case len(c.flags) == 0:
 		// Subcommands may still take flags; the Flags column shows them. What
 		// this column reports is the command's own flag surface, and it has none.

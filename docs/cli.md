@@ -27,10 +27,10 @@ What `idea help` lists by default.
 | `idea reject <PRD\|PLAN\|CHG-n> [--note <text>] [--changes] [<initiative>]` | send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set) | `--changes`, `--no-wait`, `--note` | no |
 | `idea show <prd\|plan\|tasks\|explain\|change\|diff> [--export] [<initiative>]` | show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown | `--export`, `--json` | yes |
 | `idea setup <model\|key\|env\|executor> …` | configure a model, an API key, a plan environment variable or a coding agent (rows below) | `env`, `executor`, `key`, `model` | takes no flags |
-| `idea setup model [list\|ls\|set\|add] …` | pick or add a model provider (the `idea model` arguments) | — | — |
-| `idea setup key set\|list …` | set or list provider API keys (the `idea key` arguments) | — | — |
-| `idea setup env [set <NAME>] …` | list or set the environment variables the plan needs (the `idea env` arguments) | — | — |
-| `idea setup executor [<kind>] …` | wire a coding agent: hermes, omp, acp or openhands (the `idea executors setup` arguments) | — | — |
+| `idea setup model [list\|ls\|set\|add] …` | pick or add a model provider | — | — |
+| `idea setup key set\|list …` | set or list provider API keys | — | — |
+| `idea setup env [set <NAME>] …` | list or set the environment variables the plan needs | — | — |
+| `idea setup executor [<kind>] …` | wire a coding agent: hermes, omp, acp or openhands | — | — |
 | `idea trace <type> <id>` | show provenance + dependents | `--json` | yes |
 | `idea gaps [<initiative>] [--kind k,...] [--fail-on <sev>] [--all] [--risk]` | list Product Graph gaps with the command that closes each (--fail-on: exit 5); --risk shows the risk profile | `--all`, `--fail-on`, `--json`, `--kind`, `--risk` | yes |
 | `idea revert <id> [--wait]` | roll back a change set | `--wait` | no |
@@ -38,7 +38,7 @@ What `idea help` lists by default.
 | `idea pr checks <change-set-id>` | show the latest CI status via `gh pr checks` | — | — |
 | `idea verify <REQ> --pass\|--fail\|--waive [--note <text>]` | record evidence for a requirement (bare `verify` is the gate: use `idea run`) | `--confirm-passing-tests`, `--fail`, `--json`, `--no-measure`, `--note`, `--pass`, `--waive` | yes |
 | `idea watch [<initiative>] [--json] [--events <run-id\|current> [--follow]] [--log [-f] [-n <lines>]]` | follow a run live (--json: one status object per change); --events prints a coding agent's events, --log the daemon log | `--events`, `--follow`, `--json`, `--log`, `-f`, `-n` | yes |
-| `idea run [--until-done] [--retry [--model <provider/model>] [--note <text>]]` | run the initiative to the end and print the run report (without autopilot: the loop stops at each human step) | `--model`, `--note`, `--retry`, `--until-done`, `events --follow`, `events --json` | no |
+| `idea run [--until-done] [--note <text>] [--retry [--model <provider/model>]]` | run the initiative to the end and print the run report (without autopilot: the loop stops at each human step; --note rides the first task it starts; --retry re-runs a failed initiative) | `--model`, `--note`, `--retry`, `--until-done`, `events --follow`, `events --json` | no |
 | `idea inbox [<initiative>] [--kind decisions\|questions\|reviews\|triage] [--json]` | list everything that needs you, each with the command that resolves it (--kind: one older view) | `--json`, `--kind` | yes |
 | `idea release show\|approve [--pr]\|discard` | the finished release: show the run report, merge it (or open a pull request with --pr), or discard its branch | `approve --pr`, `discard`, `show --json` | takes no flags |
 | `idea release show [<initiative>] [--json]` | print the run report: per requirement what was verified and how, commits, hotspots, spend, how the branch ended | — | — |
@@ -119,7 +119,7 @@ Hidden from `idea help`. Each still works with the same output and exit code, an
 | `idea revise` | regenerate the PRD from the review findings | none | takes no flags |
 | `idea approve-plan` | accept the execution plan as it stands | none | takes no flags |
 | `idea revise-plan [--note <text>]` | regenerate the execution plan | `--note` | no |
-| `idea plan` | render the execution plan | `--json` | rejected — use `idea tasks --json` |
+| `idea plan` | render the execution plan | `--json` | rejected — use `idea show tasks --json` |
 | `idea tasks` | list the ordered plan tasks | `--json` | yes |
 | `idea why <type> <id>` | show the provenance chain | `--json` | yes |
 | `idea impact <type> <id>` | show dependents + staleness | `--json` | yes |
@@ -169,8 +169,8 @@ Both columns above are generated from each command's flag specification in
 this table: `make docs-check` fails if the two disagree.
 
 The **Flags** column lists every flag a command accepts. Flags belonging to a subcommand are shown
-with it (`add --type`), because each subcommand carries its own specification — `idea model ls`
-does not accept `idea model add`'s flags.
+with it (`add --type`), because each subcommand carries its own specification — `idea setup model ls`
+does not accept `idea setup model add`'s flags.
 
 The **`--json`** column is the contract:
 
@@ -181,13 +181,13 @@ The **`--json`** column is the contract:
 - **`takes no flags`** — the command itself accepts no flags. Its subcommands still may; the Flags
   column shows those.
 - **`rejected`** — `plan` renders a markdown artifact, so there is no JSON form of it. It fails with
-  a message pointing at `idea tasks --json` rather than ignoring the flag.
+  a message pointing at `idea show tasks --json` rather than ignoring the flag.
 - **`—`** — a documentation row describing a subcommand, listed under its parent.
 
 **`idea status` exits non-zero (`9`, `run_failed`) when it prints a failed initiative.** The reason travels with it,
 on both paths — rendered for a human, and as `failure_reason` in `--json` — so a script can run it
 as a health check and say why. An initiative merely waiting on your judgment is **not** a failure
-and still exits 0: that is the loop working, and `idea next` names what it is waiting for.
+and still exits 0: that is the loop working, and `idea run` names what it is waiting for.
 
 **`--json` is the wire response, not the rendered view.** The two are not the same shape, and the
 human form is usually the richer one: `idea status --json` emits the initiative list —
@@ -205,8 +205,8 @@ the project — not the one you last touched, and not one you selected. With sev
 the reference explicitly:
 
 ```bash
-idea prd                         # the newest initiative
-idea prd 4c1629f3382af9cd        # a specific one
+idea show prd                         # the newest initiative
+idea show prd 4c1629f3382af9cd        # a specific one
 ```
 
 `idea status` and `idea changed` take the same reference, and both are the overview when you omit
@@ -215,7 +215,7 @@ it: `idea status` lists every initiative in the project, and `idea changed` repo
 **Unknown flags are an error on every command.** So are unknown subcommands of `model`,
 `executors`, `config` and `daemon`. Ten commands used to ignore what they did not recognise — 
 `idea status --jsonn` printed human output to stdout and exited 0, which broke any downstream `jq`,
-and `idea logs -n 200` silently showed the default 50 lines. Every command now parses its arguments
+and `idea watch --log -n 200` silently showed the default 50 lines. Every command now parses its arguments
 against the specification this table is generated from, and a test iterates that table so a new
 command cannot be added without joining it.
 
@@ -280,7 +280,7 @@ The daemon logs **every model request** (stage, role, model, duration) and every
 `~/.local/share/idea-harness/daemon.log`. To watch it live:
 
 ```bash
-idea logs -f        # tail the log
+idea watch --log -f        # tail the log
 # or run the daemon in the foreground in its own terminal:
 idea daemon         # then run `idea new` in another terminal
 ```
@@ -334,13 +334,13 @@ IDEA_HARNESS_ADDR    override the daemon address (default 127.0.0.1:8787)
 
 ```bash
 # List providers and their status (ready / missing key / not configured).
-idea model
+idea setup model
 
 # Set the default model (provider/model).
-idea model set gemini/gemini-3.6-flash
+idea setup model set gemini/gemini-3.6-flash
 
 # Add a custom OpenAI-compatible provider.
-idea model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env GROQ_API_KEY
+idea setup model add groq --type openai --base-url https://api.groq.com/openai/v1 --key-env GROQ_API_KEY
 ```
 
 Provider configuration is also available in the web UI under **Settings**.
@@ -376,7 +376,7 @@ or hypothesis — the id is the 8-character prefix `idea gaps` prints. It is wha
 `idea eval` runs a fixed suite of small greenfield ideas end to end — idea → PRD review → plan →
 change set → apply → verify — on a **private, in-process daemon**: its own state root and project
 directories under a temporary directory, never your running daemon or your projects. Each workflow
-step goes through the daemon's ordinary HTTP API, following the same `next` answer `idea next`
+step goes through the daemon's ordinary HTTP API, following the same `next` answer `idea run`
 acts on; an automatic judgment policy stands in for you wherever the workflow stops.
 
 | Flag | Meaning |
@@ -437,7 +437,7 @@ idea metrics                                      # each metric with its drift a
 previous one (`idea trace metric MET-3` names them). `metric measure` runs a command source in the
 no-network check sandbox — never the host — and exits `9` (`run_failed`) when any measurement failed,
 after printing every result. The drift rules are in
-[configuration.md](configuration.md#drift). `idea status` and `idea next`
+[configuration.md](configuration.md#drift). `idea status` and `idea run`
 print an `outcomes:` line whenever the initiative has a metric (how many, and how many are on track,
 off track, regressed, stale or without data), plus a "works, but fails its objective" line for each
 verified requirement whose objective is failing.
@@ -447,9 +447,9 @@ verified requirement whose objective is failing.
 ```bash
 mkdir my-product && cd my-product
 idea init
-idea model set ollama/llama3.1      # point at a local model
+idea setup model set ollama/llama3.1      # point at a local model
 idea new                            # interactive Huh form; then follows the run live
-idea prd                            # read the reviewed PRD in your terminal
+idea show prd                            # read the reviewed PRD in your terminal
 ```
 
 The workflow runs asynchronously (Operations). `idea new "<idea>"` waits for the run it starts and

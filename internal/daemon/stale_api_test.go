@@ -98,7 +98,7 @@ func TestGuidanceSurfacesStaleItemsAndAckClearsThem(t *testing.T) {
 	}
 	// This initiative has no execution plan yet (newTestProjectInitiative
 	// creates it fresh, with no advance/plan_approved). ICP re-run defect: the
-	// guidance used to name `idea revise-plan` here unconditionally -- a
+	// guidance used to name `idea reject PLAN` here unconditionally -- a
 	// command that would immediately refuse ("no plan to revise ... no
 	// execution plan exists yet") -- since it never checked whether a plan
 	// exists before recommending the one command that regenerates it.
@@ -150,7 +150,7 @@ func TestGuidanceSurfacesStaleItemsAndAckClearsThem(t *testing.T) {
 
 // TestGuidanceNamesRevisePlanOnceAPlanExists is the positive case between the
 // two ICP re-run fixes: once the initiative has an actual execution plan
-// (plan_approved) and no change set holds work, `idea revise-plan` really is
+// (plan_approved) and no change set holds work, `idea reject PLAN` really is
 // available, and guidance should say so -- unlike before any plan exists
 // (TestGuidanceSurfacesStaleItemsAndAckClearsThem) or once a change set holds
 // work (TestGuidanceAdvisesAckOrRerunWhenRevisePlanIsUnavailable).
@@ -186,13 +186,13 @@ func TestGuidanceNamesRevisePlanOnceAPlanExists(t *testing.T) {
 	if len(g.StaleItems) == 0 {
 		t.Fatal("expected stale items after reopening the decision")
 	}
-	if !strings.Contains(g.Why, "Run `idea revise-plan`") {
+	if !strings.Contains(g.Why, "Run `idea reject PLAN`") {
 		t.Fatalf("expected why to name revise-plan once a plan exists and nothing holds work, got %q", g.Why)
 	}
 }
 
 // TestGuidanceAdvisesAckOrRerunWhenRevisePlanIsUnavailable is review M5: once
-// a change set holds work, `idea revise-plan` refuses -- so the guidance
+// a change set holds work, `idea reject PLAN` refuses -- so the guidance
 // "why" for stale items must not send the user at that guaranteed refusal.
 // It should instead say to acknowledge the items or re-run the affected
 // tasks.
@@ -227,7 +227,7 @@ func TestGuidanceAdvisesAckOrRerunWhenRevisePlanIsUnavailable(t *testing.T) {
 	if len(g.StaleItems) == 0 {
 		t.Fatal("expected stale items after reopening the decision")
 	}
-	if strings.Contains(g.Why, "Run `idea revise-plan`") {
+	if strings.Contains(g.Why, "Run `idea reject PLAN`") {
 		t.Fatalf("guidance still points at revise-plan although a change set holds work: %q", g.Why)
 	}
 	if !strings.Contains(g.Why, "acknowledge") || !strings.Contains(g.Why, "re-run") {

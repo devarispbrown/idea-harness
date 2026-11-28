@@ -16,7 +16,7 @@ import (
 
 // The autopilot driver and its fix loop (milestone 10, S3, §4.3).
 //
-// DriveAutopilot is `idea next --until-human` running inside the engine: it
+// DriveAutopilot is `idea run --until-human` running inside the engine: it
 // asks NextAction what the initiative needs and does it, until the initiative
 // is done, failed, parked, or in someone else's hands. NextAction is the one
 // place that knows the order of the steps; under autopilot it answers with the
@@ -439,7 +439,7 @@ func (e *Engine) apReplan(ctx context.Context, initiativeID, act string) (*Drive
 	}
 	if st.Replans >= apReplans {
 		return &DriveResult{Outcome: DriveParked, Reason: ini.JudgmentReason,
-			Why: "the plan still has a defect after one automatic re-plan (" + act + "); `idea plan` and `idea reviews` show it"}, nil
+			Why: "the plan still has a defect after one automatic re-plan (" + act + "); `idea show plan` and `idea inbox --kind reviews` show it"}, nil
 	}
 	if _, err := e.apClaim(ctx, initiativeID, domain.InitiativeNeedsHumanJudgment); err != nil {
 		return nil, err

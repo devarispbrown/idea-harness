@@ -30,7 +30,7 @@ translates log rows into a small set of typed events and delivers each to Slack 
 | `verify.passed` / `verify.failed` | The initiative passed verification (complete), or a requirement's evidence failed. |
 | `run.failed` | The initiative failed, with its reason. |
 | `task.status_changed` | A plan task moved (Linear only by default). |
-| `outcome.drifted` | An observation moved an outcome metric into `off_track` or `regressed` (see [configuration.md](configuration.md#drift)). Slack only; a metric going `stale` is a function of the clock and is never evented — it shows in `idea status`, `idea next` and the Health page instead. |
+| `outcome.drifted` | An observation moved an outcome metric into `off_track` or `regressed` (see [configuration.md](configuration.md#drift)). Slack only; a metric going `stale` is a function of the clock and is never evented — it shows in `idea status` and the Health page instead. |
 | `initiative.budget_exceeded` | The initiative reached its spending cap and stopped before the next model or agent call, with "$spent of $cap (before <call>)" ([configuration.md](configuration.md#budget)). |
 | `autopilot.ready_for_review` / `escalated` / `paused` / `cap_hit` / `no_progress` | An autopilot run finished; parked on something a person decides; was interrupted by a daemon restart; hit a round, minute or dollar cap; or showed no state change for 15 minutes. Each carries the run report in one line and the inbox count; they are in the default list of Slack and email and of new push subscriptions. With autopilot on, `change_set.ready_for_review` is not sent to those three (see [configuration.md](configuration.md#notifications)). |
 | `eval.regressed` | A scheduled `idea eval` run regressed against its baseline, with the regressions ([configuration.md](configuration.md#automations)). Project-level: no initiative. |
@@ -130,22 +130,22 @@ running the daemon, and the message says so.
 
 | From Slack | Same as | Where |
 |---|---|---|
-| **Approve** / **Reject** buttons | `idea review CHG-n approve` / `reject` | On `change_set.ready_for_review` |
-| **Accept N recommendation(s)** | `idea accept-recommendations` | On `needs_judgment`, when open decisions have recommendations |
-| **Answer** (opens a dialog) | `idea answer <question> "<answer>"` | On `needs_judgment`, per open question (up to 5) |
+| **Approve** / **Reject** buttons | `idea approve CHG-n` / `idea reject CHG-n` | On `change_set.ready_for_review` |
+| **Accept N recommendation(s)** | `idea resolve --accept-all` | On `needs_judgment`, when open decisions have recommendations |
+| **Answer** (opens a dialog) | `idea resolve <question> "<answer>"` | On `needs_judgment`, per open question (up to 5) |
 | `/idea new <your idea>` | `idea new "<your idea>"` | Any channel the project posts to |
 | `/idea status` | `idea status` (the list) | Same |
 | `/idea approve <id>` | `idea approve` | Any channel the project posts to |
-| `/idea advance <id>` | `idea advance` | Same |
-| `/idea execute <id>` | `idea execute` | Same |
-| `/idea review <change-set> approve\|reject` | `idea review CHG-n approve\|reject` | Same |
-| `/idea apply <change-set>` | `idea apply CHG-n` | Same |
+| `/idea advance <id>` | `idea run` (one step) | Same |
+| `/idea execute <id>` | `idea run` (one step) | Same |
+| `/idea review <change-set> approve\|reject` | `idea approve CHG-n` / `idea reject CHG-n` | Same |
+| `/idea apply <change-set>` | `idea approve CHG-n --apply` | Same |
 
 Each action is sent through the daemon's own HTTP API handler — the same route, preconditions and
 gates the CLI reaches — so Slack can do nothing the CLI cannot. Approving a change set whose
 adversarial review never completed is refused from Slack exactly as at the terminal, with the same
 message. There is no Slack equivalent of `--accept-findings`: a review that refuses over blocking
-findings is resolved from the CLI with `idea review CHG-n approve --accept-findings`. `/idea apply`
+findings is resolved from the CLI with `idea approve CHG-n --accept-findings`. `/idea apply`
 writes into the working tree on the daemon's machine — the box where the code lives in the
 self-hosted setup, so the change is where you will see it.
 
@@ -156,6 +156,8 @@ of its open connections, and one connection per project would hand each project 
 other's clicks.
 
 ## Email
+
+> **Experimental.** Listed in `idea help` and Settings only with `experimental.channels: true` (or once configured); it works either way. Slack and web push are always available.
 
 `integrations.email` turns on SMTP notifications — the same events Slack posts, as plain-text
 email. Setup and per-provider snippets (Postmark, Resend, SES, SendGrid, Gmail, and Mailpit for
@@ -174,6 +176,8 @@ integrations:
 ```
 
 ## Telegram
+
+> **Experimental.** Listed in `idea help` and Settings only with `experimental.channels: true` (or once configured); it works either way. Slack and web push are always available.
 
 `integrations.telegram` turns on capture: the daemon long-polls the bot and turns each text
 message into a **draft** initiative in this project. The project is implicit — no `project` field.
@@ -227,7 +231,7 @@ When an initiative's execution plan is approved, the integration creates:
 - a **parent issue** for the initiative (unless the initiative came *from* a Linear issue, which
   then is the parent), and
 - one **sub-issue per task**: `TASK-n: <title>`, the task statement, the requirement codes it
-  implements, and its why-chain (the provenance `idea why task TASK-n` prints).
+  implements, and its why-chain (the provenance `idea trace task TASK-n` prints).
 
 Each issue is linked the moment it exists, so a retry after a partial failure creates only what is
 missing, and a re-approved plan picks up tasks a revision added. The issues then follow the work:

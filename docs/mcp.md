@@ -73,7 +73,7 @@ absolute path as the command. Diagnostics go to stderr; stdout carries protocol 
 
 The default line is drawn at the working tree, not at "writes". Answering a question, resolving a
 decision, approving a change set and running the verification gate record a judgment the daemon
-keeps — every one can be revisited (`idea reopen-decision`, a later review) and none changes a file
+keeps — every one can be revisited (`idea resolve --reopen`, a later review) and none changes a file
 in your repository. Applying or reverting a change set does change files, so a model can only do it
 when whoever configured the server opted in with `--allow-apply`. A tool outside the server's tier
 is absent from `tools/list`; calling it anyway returns an error that names the flag that enables it.
@@ -98,19 +98,19 @@ to the most recently created initiative — the same default every `idea` comman
 | --- | --- | --- |
 | `list_initiatives` | every initiative and its status | `idea status --json` |
 | `status` | one initiative: status, counts, next action, recommended move | `idea status` |
-| `next_step` | what the initiative waits on, and which tool or command moves it (never runs it) | `idea next` |
-| `show_prd` | the latest PRD as markdown; `kind` selects another artifact (`execution_plan`, `technical_design`, …) | `idea prd` |
-| `list_tasks` | the execution plan's tasks | `idea tasks` |
-| `list_findings` | review findings | `idea reviews` |
-| `list_questions` | questions, with the short ref `answer_question` accepts | `idea questions` |
-| `list_decisions` | decisions, with numbered options | `idea decisions` |
-| `why` / `impact` / `trace` | the product graph around a requirement, task, decision, artifact, assertion, context doc, objective, metric or change set — up to the objective a requirement serves, and on to the outcome metrics its change sets moved | `idea why` / `idea impact` / `idea trace` |
+| `next_step` | what the initiative waits on, and which tool or command moves it (never runs it) | `idea run` |
+| `show_prd` | the latest PRD as markdown; `kind` selects another artifact (`execution_plan`, `technical_design`, …) | `idea show prd` |
+| `list_tasks` | the execution plan's tasks | `idea show tasks` |
+| `list_findings` | review findings | `idea inbox --kind reviews` |
+| `list_questions` | questions, with the short ref `answer_question` accepts | `idea inbox --kind questions` |
+| `list_decisions` | decisions, with numbered options | `idea inbox --kind decisions` |
+| `why` / `impact` / `trace` | the product graph around a requirement, task, decision, artifact, assertion, context doc, objective, metric or change set — up to the objective a requirement serves, and on to the outcome metrics its change sets moved | `idea trace <type> <id>` |
 | `gaps` | what the Product Graph is missing or no longer holds — unimplemented or unverified requirements, untested criteria, stale evidence, unvalidated assumptions, invalidated decisions, orphans, stale artifacts, requirements serving no objective, unmeasured or unserved objectives, drifting metrics, verified requirements failing their objective — each with the command that closes it; `kind` filters (comma-separated) | `idea gaps` |
-| `list_objectives` | objectives (`OBJ-n`), how many requirements serve each and how many metrics measure it | `idea objectives` |
-| `list_metrics` | outcome metrics (`MET-n`) with their drift and its reasons, plus the "works but fails its objective" signals and objectives with no metric | `idea metrics` |
-| `changed` | the initiative's timeline | `idea changed` |
-| `list_change_sets` | change sets and their review/apply state | `idea changes` |
-| `show_change_set` | one change set and its redacted diff (patches over 100 KiB are truncated) | `idea change` |
+| `list_objectives` | objectives (`OBJ-n`), how many requirements serve each and how many metrics measure it | `idea objectives` (needs `experimental.outcomes`) |
+| `list_metrics` | outcome metrics (`MET-n`) with their drift and its reasons, plus the "works but fails its objective" signals and objectives with no metric | `idea metrics` (needs `experimental.outcomes`) |
+| `changed` | the initiative's timeline | `idea status --changed` |
+| `list_change_sets` | change sets and their review/apply state | `idea show change` |
+| `show_change_set` | one change set and its redacted diff (patches over 100 KiB are truncated) | `idea show change CHG-n` |
 | `get_operation` | a background operation's state, by the `operation_id` a tool returned | — |
 
 ### Judgment (default and `--allow-apply`)
@@ -118,21 +118,20 @@ to the most recently created initiative — the same default every `idea` comman
 | Tool | Does | CLI equivalent |
 | --- | --- | --- |
 | `new_initiative` | starts an initiative from an idea (`from` seeds an existing initiative's requirements); calls the model provider; returns an `operation_id` | `idea new --no-wait` |
-| `answer_question` | records an answer | `idea answer` |
+| `answer_question` | records an answer | `idea resolve <question> "<answer>"` |
 | `resolve_decision` | resolves a decision by option number or text | `idea resolve` |
-| `review_change_set` | `approve`, `reject`, `changes_requested`, or `rerun` (returns an `operation_id`); `accept_findings` with `approve` | `idea review` |
+| `review_change_set` | `approve`, `reject`, `changes_requested`, or `rerun` (returns an `operation_id`); `accept_findings` with `approve` | `idea approve CHG-n` / `idea reject CHG-n` |
 | `record_metric` | records a measured value for an outcome metric, as the human who measured it; returns its drift and how many change sets landed since the previous value | `idea metric record` |
 | `verify` | runs the verification gate and reports coverage | `idea verify [<req>]` |
 
 `record_metric` records a number someone observed — the description tells the agent never to
 estimate one. `idea metric measure` is not exposed: it runs project commands in the check sandbox,
-which is a person's call, like `execute`.
+which is a person's call, like `idea run`.
 
 `verify` runs the gate and records no evidence. `idea verify REQ-n --pass|--fail|--waive` records
 evidence as a person's word, so it stays something a person types.
 
-Two behaviours ride on these tools without a separate tool: `resolve_decision` (and
-`accept_recommendations`) append the resolution to the project's cross-initiative **memory**, which
+Two behaviours ride on these tools without a separate tool: `resolve_decision` appends the resolution to the project's cross-initiative **memory**, which
 later initiatives read as authoritative context; and `list_questions` marks a question
 `needs_clarification` when the model flagged it `[NEEDS CLARIFICATION]` instead of guessing —
 `approve` (the CLI `idea approve`, or the daemon endpoint) refuses while such a question is open.
@@ -141,15 +140,16 @@ later initiatives read as authoritative context; and `list_questions` marks a qu
 `idea new --from`: the source's live requirements seed the new initiative so the PRD revises them
 into an added/modified/removed delta.
 
-Not exposed: `advance`, `execute` and `next --until-human`, which spend model budget on design and
-implementation runs; `approve`/`revise` for the PRD and plan. `next_step` names the CLI command
-when one of those is what the initiative waits on.
+Not exposed: `idea run` (the design and implementation runs, which spend model budget, and the
+autopilot driver), `idea approve`/`idea reject` for the PRD and plan, and the autopilot surfaces
+(`idea inbox`, `idea resolve` for parked tasks and manual criteria, `idea release`). `next_step`
+names the CLI command when one of those is what the initiative waits on.
 
 ### Apply (`--allow-apply` only)
 
 | Tool | Does | CLI equivalent |
 | --- | --- | --- |
-| `apply_change_set` | applies an approved change set to the working tree; returns an `operation_id` | `idea apply` |
+| `apply_change_set` | applies an approved change set to the working tree; returns an `operation_id` | `idea approve CHG-n --apply` |
 | `revert_change_set` | rolls an applied change set back; returns an `operation_id` | `idea revert` |
 
 Long-running work returns an `operation_id` immediately rather than holding the call open; poll

@@ -91,7 +91,7 @@ func (e *Engine) releaseRoot(initiativeID string) (string, error) {
 		if merged {
 			return e.workspaceRoot, nil
 		}
-		return "", fmt.Errorf("%w: %s for %s is gone; run `idea execute` again to recreate it from the branch", ErrReleaseWorktreeMissing, git.ReleaseWorktreeDir+"/"+strings.TrimPrefix(ini.GitBranch, "idea/"), ini.GitBranch)
+		return "", fmt.Errorf("%w: %s for %s is gone; `idea release approve` re-adds it from the branch and merges a finished release, and `idea run` recreates it for one still being built", ErrReleaseWorktreeMissing, git.ReleaseWorktreeDir+"/"+strings.TrimPrefix(ini.GitBranch, "idea/"), ini.GitBranch)
 	}
 	if e.cfg.Autopilot.Enabled {
 		return "", fmt.Errorf("%w: autopilot is on and this initiative has none, so nothing is written into your checkout; set autopilot.enabled to false in harness.yaml to finish it there", ErrReleaseWorktreeMissing)
@@ -350,11 +350,52 @@ func (e *Engine) FinishAutopilot(ctx context.Context, initiativeID string) (*Rel
 // applied change set with no commit, and the merge itself refuses, as ever, on
 // a conflict or on uncommitted changes that git will not merge over.
 func (e *Engine) RetryAutopilotMerge(ctx context.Context, initiativeID string) (*ReleaseOutcome, error) {
+	if err := e.restoreReleaseWorktree(ctx, initiativeID); err != nil {
+		return nil, err
+	}
 	out, err := e.finishRelease(ctx, initiativeID, true)
 	if err == nil && out == nil {
 		return nil, fmt.Errorf("workflow: initiative %s has no release worktree to merge (already merged, or autopilot never ran on it)", initiativeID)
 	}
 	return out, err
+}
+
+// restoreReleaseWorktree re-adds the release worktree of an initiative whose
+// idea/<slug> branch exists, is not merged and has lost its worktree (removed
+// by hand, or by a crash), so an explicit merge can go on. The worktree is
+// made from that branch, never from HEAD, so no commit is lost or duplicated.
+// It does nothing when the worktree is there, the branch is merged or gone, or
+// the initiative has no release branch.
+func (e *Engine) restoreReleaseWorktree(ctx context.Context, initiativeID string) error {
+	if e.workspaceRoot == "" {
+		return nil
+	}
+	ini, err := e.db.GetInitiative(ctx, initiativeID)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(ini.GitBranch, "idea/") {
+		return nil
+	}
+	e.release.mu.Lock()
+	defer e.release.mu.Unlock()
+	if e.releaseDirFor(ini.GitBranch) != "" {
+		return nil
+	}
+	if release, merged := git.ReleaseBranchStatus(ctx, e.workspaceRoot, ini.GitBranch); !release || merged {
+		return nil
+	}
+	wt, err := git.AddReleaseWorktree(ctx, e.workspaceRoot, ini.GitBranch, git.WorktreeOptions{FromBranch: ini.GitBranch})
+	if err != nil {
+		return fmt.Errorf("workflow: re-add the release worktree for %s: %w", ini.GitBranch, err)
+	}
+	if wt.Branch != ini.GitBranch {
+		// The branch is checked out elsewhere, so git made a sibling branch;
+		// merging that would not be the release the initiative records.
+		return fmt.Errorf("workflow: %s is checked out somewhere else, so its worktree cannot be re-added; check out another branch there and run `idea release approve` again", ini.GitBranch)
+	}
+	e.recordAutopilot(ctx, initiativeID, fmt.Sprintf("release worktree re-added: %s on %s, from the branch", relTo(e.workspaceRoot, wt.Dir), wt.Branch))
+	return nil
 }
 
 // finishRelease runs finishReleaseInner and journals how the branch ended

@@ -190,7 +190,7 @@ export function autopilotNext(ap: AutopilotStatus | null | undefined): NextView 
     case "paused":
       return { action: ap.why || "Autopilot is paused.", command: "idea run --until-done" };
     case "failed":
-      return { action: ap.why || "Autopilot failed.", command: "idea retry" };
+      return { action: ap.why || "Autopilot failed.", command: "idea run --retry" };
     default:
       return null;
   }

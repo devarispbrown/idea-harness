@@ -11,10 +11,10 @@ import (
 	"testing"
 )
 
-// The reason an initiative parks is now load-bearing: `idea next` and
+// The reason an initiative parks is now load-bearing: `idea run` and
 // `idea status` both dispatch on it, and the wrong value names the wrong
 // command. Recording `plan_review` where the cause is actually unresolved
-// dependencies would tell the user to run `idea approve-plan`, which sets
+// dependencies would tell the user to run `idea approve PLAN`, which sets
 // plan_approved over a dependency graph known to be incomplete and leaves the
 // `plan_dependency` finding undisposed -- wedging the completion gate later.
 //
@@ -42,7 +42,7 @@ func TestUnresolvedDependenciesRecordTheDependencyReason(t *testing.T) {
 		}
 		if !strings.Contains(body, "JudgmentPlanDependencies") {
 			t.Errorf("%s: an unresolved-dependency branch records the wrong reason; "+
-				"anything but JudgmentPlanDependencies makes `idea next` offer approve-plan "+
+				"anything but JudgmentPlanDependencies makes `idea run` offer approve-plan "+
 				"for a plan whose dependency graph is known to be incomplete:\n%s",
 				fset.Position(ifs.Pos()), body)
 		}
@@ -88,7 +88,7 @@ func TestNoProducerParksWithoutARecordedReason(t *testing.T) {
 				for _, arg := range call.Args {
 					if mentions(arg, "InitiativeNeedsHumanJudgment") {
 						t.Errorf("%s: SetInitiativeStatus parks an initiative without recording why; "+
-							"use db.NeedsHumanJudgment so `idea next` can name a command",
+							"use db.NeedsHumanJudgment so `idea run` can name a command",
 							fset.Position(call.Pos()))
 					}
 				}

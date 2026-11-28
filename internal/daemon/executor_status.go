@@ -202,11 +202,11 @@ func (r *Runtime) executorStatus(pr *projectRuntime, kind string, selected bool)
 	modelHint := workflow.ImplementerModelSpec(pr.cfg.Harness, pr.registry)
 	switch {
 	case image == "" && kind == string(config.ExecutorACP):
-		st.Problem = fmt.Sprintf("acp has no default image; run: idea executors setup --kind acp --image <image> --acp-command <argv> --model %s --yes", modelHint)
+		st.Problem = fmt.Sprintf("acp has no default image; run: idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --yes", modelHint)
 	case kind == string(config.ExecutorACP) && selected && len(pr.cfg.Harness.Executor.ACP.Command) == 0:
-		st.Problem = fmt.Sprintf("acp needs executor.acp.command (the agent's argv inside %s); run: idea executors setup --kind acp --image %s --acp-command <argv> --yes", image, image)
+		st.Problem = fmt.Sprintf("acp needs executor.acp.command (the agent's argv inside %s); run: idea setup executor --kind acp --image %s --acp-command <argv> --yes", image, image)
 	case image == "":
-		st.Problem = fmt.Sprintf("%s has no default image; run: idea executors setup --kind %s --image <image> --model %s --yes",
+		st.Problem = fmt.Sprintf("%s has no default image; run: idea setup executor --kind %s --image <image> --model %s --yes",
 			kind, kind, modelHint)
 	default:
 		ims := r.images.state(image)
@@ -221,7 +221,7 @@ func (r *Runtime) executorStatus(pr *projectRuntime, kind string, selected bool)
 			st.Note = "Could not check the image just now (Docker answered slowly or unexpectedly); the run will report any problem."
 		case imageAbsent:
 			st.Note = fmt.Sprintf("Image %s is not pulled yet; the first run downloads it, which can take several minutes. "+
-				"To pull it now: idea executors setup --kind %s --model %s --yes", image, kind, modelHint)
+				"To pull it now: idea setup executor --kind %s --model %s --yes", image, kind, modelHint)
 		}
 	}
 
@@ -242,7 +242,7 @@ func (r *Runtime) executorStatus(pr *projectRuntime, kind string, selected bool)
 	// Known-incompatible / untested model, same table `idea executors setup`
 	// and Execute's preflight check (docs/agents.md, "Known executor/model
 	// compatibility"): a known-bad pairing blocks the Build page's run button
-	// exactly as it would block `idea execute`; an untested one is a Note, same
+	// exactly as it would block `idea run`; an untested one is a Note, same
 	// severity as "image not pulled yet" -- informational, not blocking.
 	if st.Problem == "" && modelHint != "" {
 		if compat := executor.CheckModelCompat(kind, modelHint); compat.Message != "" {
@@ -270,7 +270,7 @@ func (r *Runtime) openHandsStatus(pr *projectRuntime, selected bool) executorRea
 	}
 	switch {
 	case oh.URL == "":
-		st.Problem = "openhands needs executor.openhands.url, the Agent Server to run on; run: idea executors setup --kind openhands --url <agent-server-url> --yes"
+		st.Problem = "openhands needs executor.openhands.url, the Agent Server to run on; run: idea setup executor --kind openhands --url <agent-server-url> --yes"
 		return st
 	case config.ValidateOpenHandsURL(oh.URL) != nil:
 		st.Problem = config.ValidateOpenHandsURL(oh.URL).Error()

@@ -87,3 +87,108 @@ func TestVerifyConfirmPassingTestsFlag(t *testing.T) {
 		t.Fatalf("verify body = %q, want confirm_passing_tests", f.verifyBodies[0])
 	}
 }
+
+// TestRunNoteRidesFirstExecute pins `idea run --note`: with autopilot off, the
+// note goes in the body of the first execute the loop starts.
+func TestRunNoteRidesFirstExecute(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	var bodies []string
+	f.mux.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"state": "off"})
+		})
+	f.mux.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/next",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"action": "execute"})
+		})
+	f.mux.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/execute",
+		func(w http.ResponseWriter, r *http.Request) {
+			raw, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(raw))
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"operation_id": "", "executor_kind": "internal"})
+		})
+	if _, _, err := run(t, "run", "--note", "keep the diff small"); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 || !strings.Contains(bodies[0], `"note":"keep the diff small"`) {
+		t.Fatalf("execute bodies = %q, want one carrying the note", bodies)
+	}
+	if _, _, err := run(t, "run", "--model", "x/y"); err == nil {
+		t.Fatal("--model without --retry must be a usage error")
+	}
+}
+
+// runNoteDaemon is a fake daemon whose autopilot state and next action are
+// fixed, and which counts the execute and advance requests it gets.
+func runNoteDaemon(t *testing.T, apState, nextAction string) (execs, advances *int) {
+	t.Helper()
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	execs, advances = new(int), new(int)
+	f.mux.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"state": apState})
+		})
+	f.mux.HandleFunc("GET /api/v1/projects/{projectId}/initiatives/{id}/next",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"action": nextAction})
+		})
+	f.mux.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/execute",
+		func(w http.ResponseWriter, r *http.Request) {
+			*execs++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"operation_id": "", "executor_kind": "internal"})
+		})
+	f.mux.HandleFunc("POST /api/v1/projects/{projectId}/initiatives/{id}/advance",
+		func(w http.ResponseWriter, r *http.Request) {
+			*advances++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"operation_id": ""})
+		})
+	return execs, advances
+}
+
+// TestRunNoteRefusedUnderAutopilot: the driver starts the tasks, so a note on
+// `idea run` would be dropped; it is refused and nothing runs.
+func TestRunNoteRefusedUnderAutopilot(t *testing.T) {
+	execs, advances := runNoteDaemon(t, "running", "execute")
+	_, _, err := run(t, "run", "--note", "keep it small")
+	if err == nil || !strings.Contains(err.Error(), "idea steer current") {
+		t.Fatalf("err = %v, want a refusal naming idea steer current", err)
+	}
+	if *execs != 0 || *advances != 0 {
+		t.Fatalf("a refused run started work: %d execute, %d advance", *execs, *advances)
+	}
+}
+
+// TestRunNoteRefusedWhenNextStepIsNotATask: with autopilot off and the next
+// step an advance, the note has nowhere to go; refuse it rather than drop it.
+func TestRunNoteRefusedWhenNextStepIsNotATask(t *testing.T) {
+	execs, advances := runNoteDaemon(t, "off", "advance")
+	_, _, err := run(t, "run", "--note", "keep it small")
+	if err == nil || !strings.Contains(err.Error(), `"advance"`) || !strings.Contains(err.Error(), "--until-done") {
+		t.Fatalf("err = %v, want a refusal that names the advance step and --until-done", err)
+	}
+	if *execs != 0 || *advances != 0 {
+		t.Fatalf("a refused run started work: %d execute, %d advance", *execs, *advances)
+	}
+}
+
+// TestRunNoteUntilDoneRefusedAtAPersonStep: --until-done cannot reach a task
+// when the next step waits for a person.
+func TestRunNoteUntilDoneRefusedAtAPersonStep(t *testing.T) {
+	execs, _ := runNoteDaemon(t, "off", "approve_prd")
+	_, _, err := run(t, "run", "--until-done", "--note", "keep it small")
+	if err == nil || !strings.Contains(err.Error(), "waits for you") {
+		t.Fatalf("err = %v, want a refusal that says the step waits for you", err)
+	}
+	if *execs != 0 {
+		t.Fatalf("a refused run started %d execute(s)", *execs)
+	}
+}

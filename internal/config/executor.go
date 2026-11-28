@@ -362,7 +362,7 @@ func executorProblems(e ExecutorConfig, dotEnv map[string]string) []Problem {
 	if e.Kind == ExecutorACP {
 		if e.Image == "" {
 			problems = append(problems, Problem{Severity: SeverityError, Field: "harness.executor.image",
-				Message: "executor.kind is acp but executor.image is empty; there is no canonical ACP image -- run `idea executors setup --kind acp --image <image> --acp-command <argv>`"})
+				Message: "executor.kind is acp but executor.image is empty; there is no canonical ACP image -- run `idea setup executor --kind acp --image <image> --acp-command <argv>`"})
 		}
 		if len(e.ACP.Command) == 0 {
 			problems = append(problems, Problem{Severity: SeverityError, Field: "harness.executor.acp.command",
@@ -372,7 +372,7 @@ func executorProblems(e ExecutorConfig, dotEnv map[string]string) []Problem {
 	if e.Kind == ExecutorOpenHands {
 		if e.OpenHands.URL == "" {
 			problems = append(problems, Problem{Severity: SeverityError, Field: "harness.executor.openhands.url",
-				Message: "executor.kind is openhands but executor.openhands.url is empty; run `idea executors setup --kind openhands --url <agent-server-url>`"})
+				Message: "executor.kind is openhands but executor.openhands.url is empty; run `idea setup executor --kind openhands --url <agent-server-url>`"})
 		}
 		if e.OpenHands.EffectiveAgent() == "acp" && len(e.OpenHands.ACPCommand) == 0 {
 			problems = append(problems, Problem{Severity: SeverityError, Field: "harness.executor.openhands.acp_command",

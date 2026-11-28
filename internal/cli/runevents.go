@@ -84,7 +84,7 @@ func runTerminalStatus(s string) bool { return s == "succeeded" || s == "failed"
 // cmdRunEvents is `idea run events` (cmdRunCommand dispatches it).
 func cmdRunEvents(a cmdArgs, stdout, _ io.Writer) error {
 	if a.sub != "events" || len(a.positional) < 1 {
-		return usageErrorf("usage: idea run events <run-id|current> [<initiative>] [--follow] [--json]")
+		return usageErrorf("usage: idea watch --events <run-id|current> [<initiative>] [--follow] [--json]")
 	}
 	c, projectID, err := connect()
 	if err != nil {
@@ -216,7 +216,7 @@ func followRunEvents(c *client, projectID, runID string, after int64, p *runEven
 				err = errors.New("the stream kept closing")
 			}
 			return &cliError{kind: kindDaemonUnavailable, err: fmt.Errorf("lost the run's event stream after %d tries: %w", failures, err),
-				hint: "`idea run events " + runID + " --follow` resumes where this stopped"}
+				hint: "`idea watch --events " + runID + " --follow` resumes where this stopped"}
 		}
 		time.Sleep(backoff)
 		backoff = min(backoff*2, runFollowBackoffMax)
@@ -297,7 +297,7 @@ func cmdSteer(a cmdArgs, stdout, _ io.Writer) error {
 		return err
 	}
 	noLive := &cliError{kind: kindConflict, err: fmt.Errorf("run %s is not running, so there is no agent to steer", runID),
-		hint: "`idea execute --note \"<note>\"` sends the note with the task's next run"}
+		hint: "with autopilot off, `idea run --note \"<note>\"` sends the note with the next task it starts; under autopilot use `idea run --retry --note \"<note>\"` after a failure"}
 	if cur != nil && !cur.Live {
 		return noLive
 	}

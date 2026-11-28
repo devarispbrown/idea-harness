@@ -105,7 +105,7 @@ func TestReconcileRecordsWhyItFailed(t *testing.T) {
 		t.Fatalf("status = %q, want failed", ini.Status)
 	}
 	if ini.FailureReason == "" {
-		t.Fatal("the initiative failed with no recorded reason; `idea next` and `idea status` have nothing to name")
+		t.Fatal("the initiative failed with no recorded reason; `idea run` and `idea status` have nothing to name")
 	}
 	// Not just non-empty: the reason has to name the cause, or the assertion
 	// above passes for any placeholder string.
@@ -122,7 +122,7 @@ func TestReconcileRecordsWhyItFailed(t *testing.T) {
 // -- and because the write now carries a reason, it would overwrite a real one.
 // An initiative that failed on a provider 401 and picked up a stale
 // suggest_answers row would come back from a restart blaming the restart, and
-// `idea next` would report that as the cause.
+// `idea run` would report that as the cause.
 func TestReconcileLeavesANonRunningInitiativeAlone(t *testing.T) {
 	rt, ts, token := newTestServer(t)
 	projectID, iniID := newTestProjectInitiative(t, rt, ts, token)
@@ -172,7 +172,7 @@ func TestReconcileLeavesANonRunningInitiativeAlone(t *testing.T) {
 // All four JudgmentReasons share `needs_human_judgment`, so a status-only gate
 // let approve-plan accept a plan parked on `plan_dependencies` — where the
 // undisposed `plan_dependency` finding IS the guard keeping a dependency graph
-// known to be incomplete out of `complete`. `idea next` already refuses to offer
+// known to be incomplete out of `complete`. `idea run` already refuses to offer
 // it there; this is the API refusing to accept it.
 //
 // Synchronous, in the Runtime: raised inside the launched operation it would

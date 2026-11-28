@@ -49,7 +49,7 @@ func TestAMissingImageIsANoteNotABlocker(t *testing.T) {
 	if st.Problem != "" {
 		t.Errorf("a missing image blocks the run: %q", st.Problem)
 	}
-	if !strings.Contains(st.Note, "nousresearch/hermes-agent:v2026.5.16") || !strings.Contains(st.Note, "idea executors setup --kind hermes") {
+	if !strings.Contains(st.Note, "nousresearch/hermes-agent:v2026.5.16") || !strings.Contains(st.Note, "idea setup executor --kind hermes") {
 		t.Errorf("note does not name the image and the command: %q", st.Note)
 	}
 }
@@ -195,7 +195,7 @@ func TestExecutorStatusDoesNotBlockGPT41MiniNowThatContextLengthIsDeclared(t *te
 }
 
 // A known-incompatible model blocks the Build page's run button exactly as it
-// would block `idea execute` -- the table exists for a combination that turns
+// would block `idea run` -- the table exists for a combination that turns
 // out to be genuinely, unfixably incompatible (none are known as of this fix;
 // see internal/executor/compat.go).
 func TestExecutorStatusReportsAKnownIncompatibleModelAsAProblem(t *testing.T) {

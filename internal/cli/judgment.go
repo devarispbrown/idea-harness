@@ -250,7 +250,7 @@ func resolveQuestionRef(c *client, projectID, iniID, ref string) (string, error)
 	case 0:
 		return "", errorf(kindNotFound, "no question matching %q; `idea inbox --kind questions` lists them", ref)
 	default:
-		return "", usageErrorf("%q matches more than one question; use more of the id shown by `idea questions`", ref)
+		return "", usageErrorf("%q matches more than one question; use more of the id shown by `idea inbox --kind questions`", ref)
 	}
 }
 
@@ -296,7 +296,7 @@ func cmdQuestions(a cmdArgs, stdout, stderr io.Writer) error {
 // cmdAnswer answers an open question.
 func cmdAnswer(a cmdArgs, stdout, stderr io.Writer) error {
 	if len(a.positional) < 2 {
-		return usageErrorf(`usage: idea answer <question> "<answer>" [<initiative>]`)
+		return usageErrorf(`usage: idea resolve <question> "<answer>" [<initiative>]`)
 	}
 	ref, answer := a.positional[0], a.positional[1]
 	c, projectID, err := connect()
@@ -368,7 +368,7 @@ func resolveDecision(c *client, projectID, iniID, ref, resolution string) (cliDe
 	if len(target.Options) > 0 {
 		if n, convErr := strconv.Atoi(resolution); convErr == nil {
 			if n < 1 || n > len(target.Options) {
-				return cliDecision{}, "", usageErrorf("%s has %d option(s); %d is out of range -- `idea decisions --json` lists them",
+				return cliDecision{}, "", usageErrorf("%s has %d option(s); %d is out of range -- `idea inbox --kind decisions --json` lists them",
 					target.Code, len(target.Options), n)
 			}
 			resolved = target.Options[n-1]
@@ -385,7 +385,7 @@ func resolveDecision(c *client, projectID, iniID, ref, resolution string) (cliDe
 // which until now only the web UI could reach.
 func cmdReopenDecision(a cmdArgs, stdout, stderr io.Writer) error {
 	if len(a.positional) < 1 {
-		return usageErrorf("usage: idea reopen-decision <decision> [<initiative>]")
+		return usageErrorf("usage: idea resolve --reopen <decision> [<initiative>]")
 	}
 	ref := a.positional[0]
 	c, projectID, err := connect()

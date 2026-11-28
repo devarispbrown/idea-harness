@@ -44,7 +44,7 @@ Status values: `open`, `fixed <ref>`, `deferred <reason>`, `not reproduced`.
 | # | Gap | What is missing | Predicate | Status |
 |---|---|---|---|---|
 | G1 | Leaving `needs_human_judgment` from the CLI | Nothing documented it because nothing could do it | `absent:README.md:idea approve` | fixed 38329d5 |
-| G2 | `idea retry` is never explained | Both places describing an initiative going to `failed` omitted the recovery command; it appeared only in the generated command table | `absent:README.md:idea retry` | fixed audit-6 |
+| G2 | `idea retry` is never explained | Both places describing an initiative going to `failed` omitted the recovery command; it appeared only in the generated command table | `absent:README.md:idea run --retry` | fixed audit-6 |
 | G3 | Which initiative a bare command acts on | `resolveInitiative` silently targets the most recently created one — not the last touched, not one you selected | `absent:docs/cli.md:most recently` | fixed audit-6 |
 | G4 | `--json` response shapes | `cli.md` implied parity with the human form. `idea status --json` is the wire response — three fields — while the rendered form composes counts and guidance from other endpoints | `absent:docs/cli.md:the wire response, not the rendered view` | fixed audit-6 |
 | G7 | Nothing said to restart the daemon after upgrading | It is detached and outlives the binary, so the old version keeps serving while `idea version` reports the new one — and `idea doctor` affirmed health through it in both directions | `absent:README.md:outlives the binary` | fixed audit-6 |

@@ -264,9 +264,9 @@ func buildBlocks(ev integrations.Event, uiURL, mention string, items JudgmentIte
 		v.ChangeSet = ev.ChangeSetID
 		actions = append(actions,
 			withConfirm(button("Approve", ActionApproveChangeSet, v.encode(), "primary"),
-				"Approve "+ev.ChangeSetRef+"?", "Approves the change set exactly as `idea review "+ev.ChangeSetRef+" approve` would. Applying it is a separate step.", "Approve"),
+				"Approve "+ev.ChangeSetRef+"?", "Approves the change set exactly as `idea approve "+ev.ChangeSetRef+"` would. Applying it is a separate step.", "Approve"),
 			withConfirm(button("Reject", ActionRejectChangeSet, v.encode(), "danger"),
-				"Reject "+ev.ChangeSetRef+"?", "Rejects the change set exactly as `idea review "+ev.ChangeSetRef+" reject` would.", "Reject"),
+				"Reject "+ev.ChangeSetRef+"?", "Rejects the change set exactly as `idea reject "+ev.ChangeSetRef+"` would.", "Reject"),
 		)
 	case integrations.KindNeedsJudgment:
 		for i, q := range items.Questions {
@@ -283,7 +283,7 @@ func buildBlocks(ev integrations.Event, uiURL, mention string, items JudgmentIte
 		if items.DecisionsWithRecommendation > 0 {
 			actions = append(actions, withConfirm(
 				button(fmt.Sprintf("Accept %d recommendation(s)", items.DecisionsWithRecommendation), ActionAcceptRecommendations, val.encode(), "primary"),
-				"Accept recommendations?", "Resolves every open decision with its own recommendation, exactly as `idea accept-recommendations` would.", "Accept"))
+				"Accept recommendations?", "Resolves every open decision with its own recommendation, exactly as `idea resolve --accept-all` would.", "Accept"))
 		}
 	}
 	if uiURL != "" {

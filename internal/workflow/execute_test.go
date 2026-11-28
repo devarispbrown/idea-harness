@@ -1433,7 +1433,7 @@ func TestApproveDeniedByOpenBlockingFinding(t *testing.T) {
 // TestCheckCommandRecommendsARealHarnessKey ties the advice to the schema that
 // validates the file the advice is about.
 //
-// `idea reviews` printed `set tests_cmd in harness.yaml`, built by concatenating
+// `idea inbox --kind reviews` printed `set tests_cmd in harness.yaml`, built by concatenating
 // the finding category ("tests") with "_cmd". The field is `test_cmd`, so
 // following the recommendation literally made `idea config validate` exit 1
 // with `additional properties 'tests_cmd' not allowed`.

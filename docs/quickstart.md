@@ -30,8 +30,8 @@ it; `idea watch` follows a run live. Gates are opt-in (`prd_gate`, `plan_gate`, 
 in [configuration → autopilot](configuration.md#autopilot).
 
 The rest of this guide is the manual path, where you hold each gate yourself: use it in a folder
-that is not a git repository, or set `autopilot.enabled: false`. Old command names (`idea next`,
-`idea review`, `idea apply`, …) still work and print one line naming what replaced them.
+that is not a git repository, or set `autopilot.enabled: false` in `.idea-harness/harness.yaml`. A
+renamed command's old name still works; the [alias table](cli.md#deprecated-aliases) lists them.
 
 ## 1. Create a project
 
@@ -183,7 +183,7 @@ would show it moved (`MET-1`, …), the core **requirements** (`REQ-1`, `REQ-2`,
 measurable acceptance criteria and the objectives it serves, **decisions** (`DEC-1`, …) the team asks
 you to confirm, and any **open questions** and **review findings** still needing your judgment. The
 review checks that chain: a requirement serving no objective, or an objective nothing can measure, is
-a high finding (a PRD with no objectives at all gets one medium finding instead). `idea objectives` and `idea metrics` list them;
+a high finding (a PRD with no objectives at all gets one medium finding instead). `idea objectives` and `idea metrics` list them (both need `experimental.outcomes`);
 [configuration.md](configuration.md#drift) has the drift rules.
 
 > **On the no-key path, most of that is empty by construction.** The demo provider emits exactly
@@ -202,9 +202,10 @@ resolves a decision (by option number or free text), `idea resolve <question> "<
 question, `idea resolve <decision> --reopen` returns a resolved one to open, and
 `idea resolve --accept-all` resolves every open decision with its own recommendation in one call.
 `idea inbox --kind triage` ranks everything needing your judgment — open decisions, questions, and blocking
-findings — across all three. **Dispositioning an individual review finding is still a web-UI (or API)
-action, not a CLI one**: the only CLI disposition is `idea approve <CHG-n> --accept-findings`
-(step 4), which accepts a change set's reviewer findings together. Open `http://127.0.0.1:8787/` → the initiative's
+findings — across all three. **An individual review finding is dispositioned with
+`idea resolve <finding> <fixed|accepted_risk|not_applicable|duplicate|deferred|rejected|mitigate|not_a_secret>`**,
+and `idea approve <CHG-n> --accept-findings` (step 4) accepts a change set's reviewer findings
+together. Open `http://127.0.0.1:8787/` → the initiative's
 **Define** phase to accept a recommendation, pick another option, write your own, disposition a
 finding, or answer a question there instead; the PRD then revises. For a clean first run you can
 leave decisions and questions unresolved too: an undecided decision goes into the next revise
@@ -216,7 +217,7 @@ prompt carrying its recommendation rather than a resolution.
 idea run
 ```
 
-`advance` runs the M2 pipeline: architecture and design produce a **technical design**, a **design
+This step of `idea run` is the M2 pipeline: architecture and design produce a **technical design**, a **design
 spec**, and a **verification plan**, then those become a **dependency-ordered execution plan** —
 the ordered list of tasks the implementer will tackle one at a time.
 
@@ -226,8 +227,7 @@ idea show tasks     # list the tasks in dependency order (TASK-1, TASK-2, …; o
 ```
 
 Each task shows its priority, estimate, and statement. Order matters: a task that depends on
-another can't run first. Trace any node to its evidence with `idea trace task TASK-1` or
-`idea trace task TASK-1`.
+another can't run first. Trace any node to its evidence with `idea trace task TASK-1`.
 
 ## 4. Execute the first task (M3)
 
@@ -235,7 +235,7 @@ another can't run first. Trace any node to its evidence with `idea trace task TA
 idea run
 ```
 
-`execute` takes the next ready task and runs it, producing a **change set** — a content-addressed
+This time `idea run` takes the next ready task and runs it, producing a **change set** — a content-addressed
 patch. With no model configured yet, `executor.kind` (unset, so `auto`) falls back to the
 `internal` executor and `execute` prints a warning saying so: it is deterministic and hermetic (no
 model, no network), and it writes a placeholder file so the pipeline runs end to end. That's fine
@@ -398,7 +398,7 @@ Same commands, same gates, same graph — different content:
   `openai/gpt-5.6-luna`, before the review convergence rules
   ([`review.convergence`](configuration.md#review-convergence)) existed: the PRD review did not
   converge in 2 of 2 runs and the plan review raised blocking findings in 2 of 2, so the sequence
-  stopped twice for a human before it reached `idea review`. Those numbers describe the old loop and
+  stopped twice for a human before it reached `idea approve CHG-n`. Those numbers describe the old loop and
   need re-measuring with `idea eval --model <provider/model>`; the new rules have so far only been
   verified against the deterministic scripted provider. `idea new` and `idea run` each name the command that moves it on — `idea approve PRD`
   or `idea reject PRD` for the PRD, `idea approve PLAN` or `idea reject PLAN` for the plan — and you

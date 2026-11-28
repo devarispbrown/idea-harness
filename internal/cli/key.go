@@ -22,7 +22,7 @@ func cmdKey(a cmdArgs, stdout, stderr io.Writer) error {
 	switch a.sub {
 	case "set":
 		return keySet(a, stdout, stderr)
-	default: // "list" or bare `idea key`
+	default: // "list" or bare `idea setup key`
 		return keyList(a, stdout)
 	}
 }
@@ -47,7 +47,7 @@ func keyProvider(c *client, projectID, name string) (cliProvider, error) {
 func keySet(a cmdArgs, stdout, stderr io.Writer) error {
 	provider := a.arg(0)
 	if provider == "" {
-		return usageErrorf("usage: idea key set <provider> [--stdin]")
+		return usageErrorf("usage: idea setup key set <provider> [--stdin]")
 	}
 	c, projectID, err := connect()
 	if err != nil {

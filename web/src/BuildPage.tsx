@@ -658,7 +658,7 @@ export default function BuildPage({
         <section className="env-vars-card">
           <div className="env-vars-head">
             <h2 className="section-title">Required environment variables</h2>
-            <span className="muted">set these before the agent runs — idea env set &lt;NAME&gt;</span>
+            <span className="muted">set these before the agent runs — idea setup env set &lt;NAME&gt;</span>
           </div>
           {requiredEnvVars.map((v) => (
             <div key={v.name} className="env-var-row">

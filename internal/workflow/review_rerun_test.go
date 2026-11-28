@@ -200,7 +200,7 @@ func TestRerunChangeSetReviewRefusesWhenAlreadyCompleted(t *testing.T) {
 
 // TestExecuteRefusesToRepickTaskWithUnreviewedChangeSet is the other half of
 // defect #1's reported symptom: a task whose only change set never finished
-// its review stayed `proposed`, so `idea execute` re-picked it and spent
+// its review stayed `proposed`, so `idea run` re-picked it and spent
 // another implementer run producing a second change set while the first sat
 // there unreviewed.
 func TestExecuteRefusesToRepickTaskWithUnreviewedChangeSet(t *testing.T) {
@@ -227,7 +227,7 @@ func TestExecuteRefusesToRepickTaskWithUnreviewedChangeSet(t *testing.T) {
 }
 
 // TestExecutePreconditionCatchesUnreviewedPriorChangeSet is ICP re-run D5:
-// `idea execute` printed "✓ execute started" before this guard existed,
+// `idea run` printed "✓ execute started" before this guard existed,
 // because Execute is asynchronous and every one of its refusals -- including
 // this exact one, a task whose only change set never finished its
 // adversarial review -- ran only inside the launchOperation goroutine,

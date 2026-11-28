@@ -369,7 +369,7 @@ func (g *gapGraph) hasExecutionPlan() bool {
 }
 
 // workHeld reports whether any change set holds work -- the condition under
-// which `idea revise-plan` and `idea reopen-phase` refuse.
+// which `idea reject PLAN` and `idea reopen-phase` refuse.
 func (g *gapGraph) workHeld() bool {
 	for _, cs := range g.css {
 		if cs.Status.HoldsWork() {
@@ -393,7 +393,7 @@ func (g *gapGraph) canRevisePlan() bool {
 // once work is in flight.
 func (g *gapGraph) relinkNext(taskCode string) string {
 	if g.canRevisePlan() {
-		return "idea revise-plan"
+		return "idea reject PLAN"
 	}
 	return "link " + taskCode + " to a requirement on the Plan page (PATCH …/tasks/{taskId} requirement_ids)"
 }
@@ -566,10 +566,10 @@ func (g *gapGraph) unimplementedRequirements() []domain.Gap {
 				// fails a gate on an initiative that simply is not there yet.
 				gap.Severity = domain.SeverityLow
 				gap.Why = r.Code + " has no task yet: no execution plan has been generated"
-				gap.Next = "idea advance"
+				gap.Next = "idea run"
 			case g.canRevisePlan():
 				gap.Why = r.Code + " is in scope but no task in the plan implements it"
-				gap.Next = "idea revise-plan"
+				gap.Next = "idea reject PLAN"
 			default:
 				gap.Why = r.Code + " is in scope but no task in the plan implements it, and change sets already hold work so the plan cannot be regenerated"
 				gap.Next = "add a task implementing " + r.Code + " on the Plan page (POST …/tasks)"
@@ -601,18 +601,18 @@ func (g *gapGraph) unimplementedRequirements() []domain.Gap {
 		gap := domain.Gap{Kind: domain.GapUnimplementedRequirement, State: domain.GapStateNotApplied,
 			Severity: priorityTier(r.Priority), Nodes: nodes,
 			Why: fmt.Sprintf("%s is planned (%s) but no change set implementing it has been applied", r.Code, codes(nodes[1:]))}
-		gap.Next = "idea execute"
+		gap.Next = "idea run"
 		if pending != nil {
 			gap.Nodes = append(gap.Nodes, g.node("change_set", pending.ID))
 			switch pending.Status {
 			case domain.ChangeSetReviewRequired:
-				gap.Next = "idea review " + pending.HumanID + " approve"
+				gap.Next = "idea approve " + pending.HumanID
 			case domain.ChangeSetApproved, domain.ChangeSetReverted:
-				gap.Next = "idea apply " + pending.HumanID
+				gap.Next = "idea approve " + pending.HumanID + " --apply"
 			case domain.ChangeSetConflicted:
-				gap.Next = "idea change " + pending.HumanID
+				gap.Next = "idea show change " + pending.HumanID
 			case domain.ChangeSetChangesRequested:
-				gap.Next = "idea execute"
+				gap.Next = "idea run"
 			default:
 				gap.Next = "idea status (" + pending.HumanID + " is " + string(pending.Status) + ")"
 			}
@@ -665,7 +665,7 @@ func (g *gapGraph) verificationGaps() []domain.Gap {
 			out = append(out, domain.Gap{Kind: domain.GapUnverifiedRequirement, State: domain.GapStateNoCriteria,
 				Severity: domain.SeverityHigh, Nodes: []domain.GapNode{reqNode},
 				Why:  r.Code + " has no acceptance criteria, so no evidence can ever verify it and the completion gate cannot pass",
-				Next: "idea revise"})
+				Next: "idea reject PRD"})
 			continue
 		}
 
@@ -805,21 +805,21 @@ func (g *gapGraph) unvalidatedAssumptions() []domain.Gap {
 				gap.Severity = domain.SeverityMedium
 			}
 			gap.Why = fmt.Sprintf("%s %s was never validated%s", a.Type, ref, restsOn)
-			gap.Next = "idea assumption " + ref + " accept|dispute|retract"
+			gap.Next = "idea resolve " + ref + " accept|dispute|retract"
 		case domain.AssertionDisputed:
 			gap.State, gap.Severity = domain.GapStateDisputed, domain.SeverityLow
 			if len(deps) > 0 {
 				gap.Severity = domain.SeverityMedium
 			}
 			gap.Why = fmt.Sprintf("%s %s is disputed and unresolved%s", a.Type, ref, restsOn)
-			gap.Next = "idea assumption " + ref + " accept|retract"
+			gap.Next = "idea resolve " + ref + " accept|retract"
 		case domain.AssertionRetracted:
 			if len(deps) == 0 {
 				continue
 			}
 			gap.State, gap.Severity = domain.GapStateRefuted, domain.SeverityHigh
 			gap.Why = fmt.Sprintf("%s %s was retracted, yet %d live node(s) still rest on it (%s)", a.Type, ref, len(deps), codes(deps))
-			gap.Next = "idea impact " + deps[0].Type + " " + deps[0].Code
+			gap.Next = "idea trace " + deps[0].Type + " " + deps[0].Code
 		default:
 			continue
 		}
@@ -888,10 +888,10 @@ func (g *gapGraph) invalidatedDecisions() []domain.Gap {
 				// revise-plan clears task and change-set marks, never a
 				// requirement's (store.ClearStaleItemsForInitiative).
 				gap.Why = fmt.Sprintf("%s changed after %s were built on it; they are marked stale", d.Code, codes(nodes[1:]))
-				gap.Next = "idea revise-plan"
+				gap.Next = "idea reject PLAN"
 			default:
 				gap.Why = fmt.Sprintf("%s changed after %s were built on it; they are marked stale until re-checked and acknowledged", d.Code, codes(nodes[1:]))
-				gap.Next = "idea impact decision " + d.Code + ", then acknowledge each item (web UI stale banner, or POST …/stale/{staleId}/ack)"
+				gap.Next = "idea trace decision " + d.Code + ", then acknowledge each item (web UI stale banner, or POST …/stale/{staleId}/ack)"
 			}
 			out = append(out, gap)
 		}
@@ -926,7 +926,7 @@ func (g *gapGraph) invalidatedDecisions() []domain.Gap {
 			out = append(out, domain.Gap{Kind: domain.GapInvalidatedDecision, State: domain.GapStateRequirementRevised,
 				Severity: domain.SeverityMedium, Nodes: append([]domain.GapNode{decNode}, revised...), Dependents: deps,
 				Why:  fmt.Sprintf("%s was revised after %s was decided; the decision was made against text that no longer exists", codes(revised), d.Code),
-				Next: "idea reopen-decision " + d.Code})
+				Next: "idea resolve --reopen " + d.Code})
 		}
 
 		var basis []domain.GapNode
@@ -963,14 +963,14 @@ func (g *gapGraph) invalidatedDecisions() []domain.Gap {
 			out = append(out, domain.Gap{Kind: domain.GapInvalidatedDecision, State: domain.GapStateBasisRefuted,
 				Severity: domain.SeverityHigh, Nodes: append([]domain.GapNode{decNode}, basis...), Dependents: deps,
 				Why:  d.Code + "'s basis no longer holds: " + strings.Join(basisWhy, "; "),
-				Next: "idea reopen-decision " + d.Code})
+				Next: "idea resolve --reopen " + d.Code})
 		}
 
 		if len(citing) > 0 && liveCiting == 0 {
 			out = append(out, domain.Gap{Kind: domain.GapInvalidatedDecision, State: domain.GapStateRequirementsRemoved,
 				Severity: domain.SeverityLow, Nodes: append([]domain.GapNode{decNode}, citing...),
 				Why:  fmt.Sprintf("every requirement %s served (%s) has been removed or superseded; it no longer shapes anything live", d.Code, codes(citing)),
-				Next: "idea impact decision " + d.Code})
+				Next: "idea trace decision " + d.Code})
 		}
 	}
 	return out
@@ -1008,12 +1008,12 @@ func (g *gapGraph) orphans() []domain.Gap {
 		t, ok := g.taskByID[cs.TaskID]
 		switch {
 		case !ok:
-			next := "idea change " + cs.HumanID
+			next := "idea show change " + cs.HumanID
 			switch cs.Status {
 			case domain.ChangeSetApplied:
 				next = "idea revert " + cs.HumanID
 			case domain.ChangeSetReviewRequired:
-				next = "idea review " + cs.HumanID + " reject"
+				next = "idea reject " + cs.HumanID
 			}
 			out = append(out, domain.Gap{Kind: domain.GapOrphanChangeSet, State: domain.GapStateTaskMissing,
 				Severity: sev, Nodes: []domain.GapNode{node},
@@ -1043,7 +1043,7 @@ var artifactUpstreams = []struct {
 	{domain.ArtifactTechnicalDesign, []domain.ArtifactKind{domain.ArtifactPRD}, "idea reopen-phase architecture"},
 	{domain.ArtifactDesignSpec, []domain.ArtifactKind{domain.ArtifactPRD}, "idea reopen-phase product_design"},
 	{domain.ArtifactVerificationPlan, []domain.ArtifactKind{domain.ArtifactPRD}, "idea reopen-phase verification_design"},
-	{domain.ArtifactExecutionPlan, []domain.ArtifactKind{domain.ArtifactPRD, domain.ArtifactTechnicalDesign, domain.ArtifactDesignSpec, domain.ArtifactVerificationPlan}, "idea revise-plan"},
+	{domain.ArtifactExecutionPlan, []domain.ArtifactKind{domain.ArtifactPRD, domain.ArtifactTechnicalDesign, domain.ArtifactDesignSpec, domain.ArtifactVerificationPlan}, "idea reject PLAN"},
 }
 
 func (g *gapGraph) staleArtifacts() []domain.Gap {

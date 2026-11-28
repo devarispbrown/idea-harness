@@ -877,7 +877,7 @@ paths:
       description: |
         Live objectives, live metrics with drift, the "works but fails its objective" signals
         (a verified requirement whose objective has an off-track or regressed metric), the outcome
-        chain's gaps, and counts. The one shape `idea status`, `idea next`, the Health page and the
+        chain's gaps, and counts. The one shape `idea status`, `idea run`, the Health page and the
         MCP `outcomes` tool read.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
@@ -902,7 +902,7 @@ paths:
       description: |
         `action` is a machine-executable token from a closed set - `advance`, `execute`,
         `review <CHG-n>`, `apply <CHG-n>`, `verify`, `resolve <reason>`, `done`, `failed`, `wait` -
-        which `idea next` dispatches as the next CLI command. It walks the initiative's change
+        which `idea run` dispatches as the next CLI command. It walks the initiative's change
         sets, so it can name the specific one to act on.
 
         With `autopilot.enabled`, nothing waits on a person at a change set: `review <CHG-n>`
@@ -1010,6 +1010,10 @@ paths:
         reason. A cap that is still reached parks the run again at once and says so. Returns the
         status after the driver was started.
 
+        `400` for a body that is not valid JSON. `409` when `task` names a task that is not
+        parked, when the initiative is busy (an operation holds it: `ErrInitiativeBusy`), and in
+        the cases below.
+
         Refused with `409` when autopilot is off for the project, or the run is parked on
         something resuming cannot clear: the PRD or plan review (approve or revise it), or the
         measured-dollar budget (raise it).
@@ -1020,6 +1024,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AutopilotStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1044,7 +1049,8 @@ paths:
         With `pr: true`, pushes the branch and opens a pull request through the same code as
         `POST /initiatives/{id}/pr`; `pr_url` is set and the release is not merged.
 
-        `409` when the initiative has no release worktree (it was merged, discarded, or never ran
+        A branch that is already merged answers `200` with `merged: true` (nothing is merged
+        again). `409` when the initiative has no release branch (it was discarded, or never ran
         under autopilot), while a driver is still working on it, and for `pr: true` when the
         branch is already merged or has no commits the start branch lacks (the message says
         which).
@@ -1104,7 +1110,7 @@ paths:
         Aggregates what already exists: open decisions and questions, open blocking findings,
         parked tasks (with the `JudgmentReason`), criteria that need a person (`needs_manual`) and
         a release that waits for approval (`release_gate` is on, or the automatic merge was
-        skipped). Each item carries the `actions` that resolve it, which are calls the API already
+        skipped), plus change sets awaiting review (`kind: change_set`). Each item carries the `actions` that resolve it, which are calls the API already
         has; a client performs an action by sending `method` `path` with `body`.
 
         `?initiative=<id>` limits the list to one initiative. Oldest first. A failed initiative lists
@@ -1166,7 +1172,7 @@ paths:
         C1, wave 3 contract. Built from the event log and the change-set, decision and stale-mark
         tables, scoped to this initiative throughout — the bug this replaces let `GET .../changed`
         leak another initiative's counts, since the events table carries no `initiative_id` of its
-        own. Newest first. `idea changed` uses this endpoint.
+        own. Newest first. `idea status --changed` uses this endpoint.
       parameters:
         - name: since
           in: query
@@ -3218,7 +3224,7 @@ paths:
         Moves an assertion out of `candidate`: `accepted` (validated), `disputed` (contested, still
         unvalidated) or `retracted` (refuted). The only path that does -- framing and research record
         every assumption as a candidate -- and what closes an `unvalidated_assumption` gap
-        (`idea assumption <id> accept|dispute|retract`). A retracted assertion that live nodes still
+        (`idea resolve <id> accept|dispute|retract`). A retracted assertion that live nodes still
         rest on becomes an `unvalidated_assumption` gap in state `refuted`.
       requestBody:
         required: true
@@ -3980,7 +3986,7 @@ paths:
                 verdict:
                   type: string
                   description: |
-                    The wire vocabulary, which is not the CLI's: `idea review <id> approve` sends
+                    The wire vocabulary, which is not the CLI's: `idea approve <id>` sends
                     `approved`. A client that posts `approve` or `reject` gets a 400.
 
                     `rerun` (ICP re-run defect #1) is not a verdict the ChangeSet state machine
@@ -4089,12 +4095,12 @@ paths:
           description: |
             The change set cannot be applied from its current status, with the remedy named:
             `change set CHG-1 is already applied; \`idea revert CHG-1\` rolls it back`,
-            `change set CHG-1 is being applied; \`idea changes\` shows when it lands`,
-            `change set CHG-1 needs approval first: \`idea review CHG-1 approve\``,
+            `change set CHG-1 is being applied; \`idea show change\` shows when it lands`,
+            `change set CHG-1 needs approval first: \`idea approve CHG-1\``,
             `change set CHG-1 never finished its adversarial review: \`idea review CHG-1 rerun\`,
             then approve` (ICP re-run defect #1: its review never completed, so approve itself
             would also refuse it),
-            `change set CHG-1 was rejected; \`idea reviews\` shows why`, or
+            `change set CHG-1 was rejected; \`idea inbox --kind reviews\` shows why`, or
             `change set CHG-1 cannot be applied from status <status>`.
           content:
             application/json:
@@ -4216,7 +4222,7 @@ paths:
         works without knowing which project the operation belongs to.
 
         Poll until `status` leaves `pending`/`running`. A terminal `failed` carries no reason here -
-        the initiative's `failure_reason` and `idea logs` do.
+        the initiative's `failure_reason` and `idea watch --log` do.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "200":
@@ -4537,7 +4543,7 @@ paths:
                 max_parallel:
                   type: integer
                   minimum: 1
-                  description: "`execute.max_parallel`: how many independent ready tasks `idea execute` runs at once (unset: 1, serial)."
+                  description: "`execute.max_parallel`: how many independent ready tasks `idea run` runs at once (unset: 1, serial)."
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "200":
@@ -4582,7 +4588,7 @@ paths:
         operation of type `executor_smoke`, with exactly what a real run would use: the configured
         kind and image, the implementer's model and provider, and the daemon's own keys (its
         environment, then the project's `.env`). **It makes one small real model call.**
-        `idea executors setup --smoke` does the same from the CLI, in the CLI's environment.
+        `idea setup executor --smoke` does the same from the CLI, in the CLI's environment.
 
         The operation carries no `initiative_id`. It fails with the smoke's own error, which
         includes the agent's output (redacted). The latest result is reported as
@@ -4842,7 +4848,7 @@ paths:
         the project default. When the initiative is stopped at its cap (`needs_human_judgment`,
         `budget_exceeded`) and the new cap leaves room, it is returned to the status it was stopped
         from and `resumed` is true -- `plan_approved` or the earlier judgment for a build-phase
-        stop, `failed` (naming `idea retry`) for a stop in the design pipeline of a new initiative.
+        stop, `failed` (naming `idea run --retry`) for a stop in the design pipeline of a new initiative.
         The body is closed from this endpoint's first release: an undeclared field is a `400`.
       requestBody:
         required: true
@@ -6102,7 +6108,7 @@ components:
     InternalError:
       description: |
         A storage or filesystem failure: `internal error (correlation id: a1b2c3d4e5f6)`. The full
-        error is logged server-side under that id (`idea logs`), so driver text, constraint names
+        error is logged server-side under that id (`idea watch --log`), so driver text, constraint names
         and absolute state paths never reach the client. A **domain** error that a handler passed
         with status 500 keeps its own message instead - `writeErr` masks only storage failures.
       content:
@@ -7091,7 +7097,7 @@ components:
         initiative_id: { type: string }
         code:
           type: string
-          description: Initiative-scoped human code (ASM-n). What a PRD cites in a requirement's or decision's based_on, and what `idea assumption` accepts.
+          description: Initiative-scoped human code (ASM-n). What a PRD cites in a requirement's or decision's based_on, and what `idea resolve` accepts.
         type:
           type: string
           enum: [fact, assumption, hypothesis]
@@ -8137,7 +8143,7 @@ components:
             The requirements, tasks and change sets marked stale by a decision that was reopened or
             re-resolved after they were built on it (review A4 #5). Omitted when nothing is stale.
             When present, `why` also carries a sentence naming the count and the decision code, and
-            the recommended path (`idea revise-plan`, or acknowledge each item via
+            the recommended path (`idea reject PLAN`, or acknowledge each item via
             `POST .../stale/{staleId}/ack`).
         executor_resolution:
           type: object
@@ -8964,7 +8970,7 @@ components:
           description: |
             Information that does not block a run, e.g. "Image nousresearch/hermes-agent:v2026.5.16
             is not pulled yet; the first run downloads it, which can take several minutes. To pull
-            it now: idea executors setup --kind hermes --model <model> --yes".
+            it now: idea setup executor --kind hermes --model <model> --yes".
         last_smoke:
           type: object
           description: |

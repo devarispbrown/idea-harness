@@ -16,7 +16,7 @@ import (
 //
 // It used to re-run framing→research→PRD unconditionally, "from scratch",
 // every time (ICP walkthrough finding: a 503 mid-PRD-authoring, followed by
-// `idea retry`, re-asked framing's clarifying questions and re-ran research
+// `idea run --retry`, re-asked framing's clarifying questions and re-ran research
 // that had already succeeded). Framing does not consult existing
 // decisions/questions at all, so redoing it after the human had already
 // answered some of them looked, from the outside, like their answers were

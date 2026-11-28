@@ -16,7 +16,7 @@ import (
 // own guards -- including this one, a task whose only change set never
 // finished its adversarial review -- ran only inside the async
 // launchOperation goroutine, strictly AFTER this handler had already
-// answered 202 Accepted. `idea execute` printed "✓ execute started" and only
+// answered 202 Accepted. `idea run` printed "✓ execute started" and only
 // then, a moment later (a real founder-journey run measured under a
 // millisecond, at zero model cost), the operation failed in the background.
 //

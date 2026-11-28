@@ -19,7 +19,7 @@ conditions. Everything else is ordinary policy that a human may override.
 | `host_exec` | checkCommand | Build/test runs only inside the container sandbox; no `check.image` or an unavailable sandbox fails closed. |
 | `blob_digest_mismatch` | blob.Store.Get / checkPatchApplies | Stored content hash ≠ requested digest. |
 | `trust_deny` | Execute and ExecutePrecondition | The selected executor's engine-assigned trust tier (below) does not allow `write_file`. Refused before any spend with a `workflow.SystemDenyError` carrying the code. Every kind `selectExecutor` can build today maps to a tier that allows it, so no shipped configuration trips this: it is the fail-closed backstop for an executor kind added without a trust-tier mapping, which gets no tier at all (`executor.TrustUnassigned`) and may do nothing. |
-| `review_open_blocking` | ReviewChangeSet (approve) | An undisposed critical/high finding targets the change set; approve is denied. The adversarial review that raises these findings runs exactly once, inside `Execute` right after checks pass (ICP re-run defect A) — not again on `approve` — so a plain `approve` only ever evaluates findings already on the change set plus whatever a human has since dispositioned; it makes no model call. **Conditionally overridable — one of the two conditions above** (with `secret_sweep`'s `not_a_secret` disposition). `idea review <CHG-n> approve --accept-findings` signs off findings that carry no deny code — the adversarial reviewer's own judgment, which a human is entitled to overrule, as they already can on the PRD (`idea approve`) and the plan (`idea approve-plan`). A finding carrying any of the codes above is left untouched and still denies. For every code but `pii` the change set carrying it was already rejected, so no disposition reopens it; a `pii` finding blocks a change set that is still awaiting review, and only that finding's own human `accepted_risk` (or `fixed`) disposition clears it. A finding with NO deny code (a reviewer's own judgment call) resolves the block the same way whether a human disposition it `fixed`, `accepted_risk`, or `rejected` (`Finding.ResolvesBlocking`, ICP re-run defect #2) — `rejected` there means "the human judged this finding wrong," not a system deny, and used to deadlock approval permanently (`--accept-findings` kept failing and recommending itself). It is unaffected for a SYSTEM-set `rejected` — a failing build/test check, or a rejected change set's own findings closed via `rejected` (review M5) — which keeps blocking exactly as before: only fixing the underlying problem clears those. The gate is re-run after the sign-off, so what the accept declined to touch still blocks. |
+| `review_open_blocking` | ReviewChangeSet (approve) | An undisposed critical/high finding targets the change set; approve is denied. The adversarial review that raises these findings runs exactly once, inside `Execute` right after checks pass (ICP re-run defect A) — not again on `approve` — so a plain `approve` only ever evaluates findings already on the change set plus whatever a human has since dispositioned; it makes no model call. **Conditionally overridable — one of the two conditions above** (with `secret_sweep`'s `not_a_secret` disposition). `idea approve <CHG-n> --accept-findings` signs off findings that carry no deny code — the adversarial reviewer's own judgment, which a human is entitled to overrule, as they already can on the PRD (`idea approve`) and the plan (`idea approve PLAN`). A finding carrying any of the codes above is left untouched and still denies. For every code but `pii` the change set carrying it was already rejected, so no disposition reopens it; a `pii` finding blocks a change set that is still awaiting review, and only that finding's own human `accepted_risk` (or `fixed`) disposition clears it. A finding with NO deny code (a reviewer's own judgment call) resolves the block the same way whether a human disposition it `fixed`, `accepted_risk`, or `rejected` (`Finding.ResolvesBlocking`, ICP re-run defect #2) — `rejected` there means "the human judged this finding wrong," not a system deny, and used to deadlock approval permanently (`--accept-findings` kept failing and recommending itself). It is unaffected for a SYSTEM-set `rejected` — a failing build/test check, or a rejected change set's own findings closed via `rejected` (review M5) — which keeps blocking exactly as before: only fixing the underlying problem clears those. The gate is re-run after the sign-off, so what the accept declined to touch still blocks. |
 
 Each deny produces either a persisted `Finding` (with a machine-readable
 `Finding.Code`) or a fail-closed error mapped to the same `DenyCode`. Until the
@@ -44,7 +44,7 @@ workspace root.
 
 The false-positive policy is that this is **not a deny**: an initiative may
 legitimately be about CI. A plain `approve` is refused, and the human signs it
-off explicitly — `idea review <CHG-n> approve --accept-findings` records
+off explicitly — `idea approve <CHG-n> --accept-findings` records
 `accepted_risk` against it under the human actor, or the finding is
 dispositioned on its own. What it removes is the silent path: a workflow edit
 riding along in a change set about something else.
@@ -77,7 +77,7 @@ code, whose evidence lists each hit as `path:line: class (marker): line`
 (redacted, at most 50 lines, then "and N more"). It never rejects the change
 set — removing a test together with the feature it covers is legitimate — but
 a plain `approve` is refused with `review_open_blocking`, and
-`idea review <CHG-n> approve --accept-findings` (or a disposition of that
+`idea approve <CHG-n> --accept-findings` (or a disposition of that
 finding) signs it off as `accepted_risk` under the human actor. A test moved
 from one file to another in the same package and change set, or a renamed
 test file, is not `test_removed`. Each flagged line is redacted whole before
@@ -167,7 +167,7 @@ product copy discussing a billing feature as often as on code that actually hand
 catalog that actually detects credential *values* is `internal/security`'s pattern catalog above,
 not this vocabulary scan. `auth`/`secret`/`token`/`password` are kept because they at least
 correlate with code that plausibly touches credentials or an auth boundary, which is the judgment
-call this scan exists to prompt. This also means the initiative-level risk tier (`idea risk`) can
+call this scan exists to prompt. This also means the initiative-level risk tier (`idea gaps --risk`) can
 no longer be floored to `medium` by a payment/PII word alone, or to `high` by a bare URL — an
 accepted trade-off of the same tuning, not a separate decision.
 
@@ -377,6 +377,26 @@ What does not change is the principle above: **autopilot never approves past a s
   change set is applied only once a later one is clean. A task that cannot get there is parked, and
   the release is not merged.
 - **The caps are the brake.** Rounds, agent minutes and measured dollars; a cap parks the run.
+- **Acceptance-criterion `verify` commands are model output, so they run only in the no-network
+  check sandbox** (the table below), never on the host. With no `check.image` they do not run, and
+  the criteria stay `needs_manual` and a finding says nothing was run. A verify command added or
+  changed after the plan was approved is not run either.
+  A change set that deletes, skips or edits what a verify command runs is a verify tamper finding,
+  which goes back to the agent like any other fix.
+- **Nothing is written into your checkout.** The run works in a release worktree on `idea/<slug>`;
+  an operation that writes refuses (`release worktree missing`) when that worktree is gone, rather
+  than falling back to your checkout.
+- **Harness commits are unsigned.** `commit.gpgsign` and `tag.gpgsign` are forced off, and
+  repository hooks are disabled, for every commit and merge the harness makes, so an unattended run
+  never waits on a signing prompt. A run's commits therefore carry no signature, and the run report
+  says so.
+- **Auto-merge only merges.** `MergeRelease` does a `--no-ff` merge of `idea/<slug>` into the branch
+  that was checked out when the run started, and nothing else: it never forces, stashes, resets or
+  checks anything out. When the checkout moved, is mid-merge, rebase or cherry-pick, has staged
+  changes, would have uncommitted work overwritten, or the merge conflicts (the merge is aborted,
+  which restores the checkout), it records why and leaves your checkout as it found it. Auto-merge
+  does not run at all with `autopilot.auto_merge: false`, with `autopilot.release_gate: true`, or
+  while a task is parked; `idea release approve` is then the explicit merge.
 - **Criteria that need a person.** A requirement whose only open criteria are `needs_manual` counts
   as verified under autopilot, so the run can finish without one; they remain `needs_manual` in the
   coverage and the run report. That is autopilot's one relaxation of the verification gate.
@@ -528,7 +548,7 @@ So for `omp` and `hermes` specifically:
   killed or crashes mid-run leaves both behind; the next daemon start removes
   them before it starts any run, finding them by the agent home and by
   container label. If Docker cannot be reached at that moment, the record is
-  kept and the removal is retried at the following start. The `idea executors setup --smoke` container
+  kept and the removal is retried at the following start. The `idea setup executor --smoke` container
   is removed on Ctrl-C, but not if the CLI itself is killed.
 - **A loopback provider gets a route to the host.** When the configured base URL
   is a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`), which is Ollama by
@@ -559,7 +579,7 @@ So for `omp` and `hermes` specifically:
   with all of the above.
 
 **The default Hermes image is pinned by digest** (`repo:tag@sha256:…`), and the
-pulled image's `RepoDigests` must contain that digest or `idea executors setup`
+pulled image's `RepoDigests` must contain that digest or `idea setup executor`
 refuses it. That fixes the bytes, not their trustworthiness: there is still no
 signature verification.
 
@@ -861,7 +881,7 @@ page had was an unscoped generalisation, not a typo.
   before this handler existed and anything that reached the file as raw stderr
   rather than through `slog` (a panic trace). A secret that is neither
   pattern-shaped nor configured is not recognised by either pass, the same
-  limit the blob-store redactor has. `idea logs` reads the file directly, as the
+  limit the blob-store redactor has. `idea watch --log` reads the file directly, as the
   user who owns it, and does not re-redact.
 
 ## Defense in depth

@@ -11,7 +11,7 @@ import (
 )
 
 // reviewRequiredChangeSet drives an initiative to a change set awaiting review
-// -- the state `idea next` reports as `review CHG-1`.
+// -- the state `idea run` reports as `review CHG-1`.
 func reviewRequiredChangeSet(t *testing.T, rt *Runtime, ts *httptest.Server, token string) (projectID, iniID, csID string) {
 	t.Helper()
 	projectID, iniID = newTestProjectInitiative(t, rt, ts, token)
@@ -61,7 +61,7 @@ func blockingChangeSetReview(t *testing.T, rt *Runtime, ts *httptest.Server, tok
 // TestAcceptFindingsUnblocksAChangeSetTheReviewerWillNotPass is the acceptance
 // test for the third live-lock.
 //
-// `idea next` names `idea review CHG-1 approve`; that runs a fresh adversarial
+// `idea run` names `idea review CHG-1 approve`; that runs a fresh adversarial
 // review, and a model reviewer is not a fixed point. Worse, the first attempt
 // persists its findings, so every later attempt is refused by
 // denyReviewOpenBlocking BEFORE the review runs. `idea apply` answers "needs

@@ -193,7 +193,7 @@ func renderGaps(report cliGapReport, all bool, stdout io.Writer) {
 // what closes an unvalidated_assumption gap.
 func cmdAssumption(a cmdArgs, stdout, stderr io.Writer) error {
 	if len(a.positional) < 2 {
-		return usageErrorf("usage: idea assumption <ASM-n|id> accept|dispute|retract [<initiative>]")
+		return usageErrorf("usage: idea resolve <ASM-n|id> accept|dispute|retract [<initiative>]")
 	}
 	ref, verdict := a.positional[0], a.positional[1]
 	status := map[string]string{"accept": "accepted", "dispute": "disputed", "retract": "retracted"}[verdict]

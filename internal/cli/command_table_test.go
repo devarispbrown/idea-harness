@@ -126,9 +126,9 @@ func TestPlanKeepsItsJSONPointer(t *testing.T) {
 	f.seedInitiative()
 	_, _, err := run(t, "plan", "--json")
 	if err == nil {
-		t.Fatal("idea plan --json: want an error, got nil")
+		t.Fatal("idea show plan --json: want an error, got nil")
 	}
-	if !strings.Contains(err.Error(), "idea tasks --json") {
+	if !strings.Contains(err.Error(), "idea show tasks --json") {
 		t.Errorf("plan --json must point somewhere better, got: %v", err)
 	}
 }

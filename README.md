@@ -82,30 +82,29 @@ idea init
 idea new "<idea>" --autopilot
 ```
 
-That is the whole run. This is the output of a plain `idea init` and `idea new --autopilot` on the demo provider (no key, about two minutes), unedited:
+That is the whole run. This is the output of `idea new --autopilot` on the demo provider (no key,
+about two minutes), pasted from a real run in a fresh git repository:
 
 ```text
-✓ initiative started 78c5340349d898366450a409f1a5bc78
+✓ initiative started 1d428c5bf78fd5a92d5b6dc0d347ce72
 demo mode — synthetic output. Configure a model with: idea setup model set <provider/model>
 working… (--no-wait returns immediately; idea watch follows it)
 ✓ reviewed PRD ready — autopilot is building it
-autopilot is running; Ctrl-C only stops watching (idea cancel stops the run)
-branch idea/a-shared-shopping-list (from main)
-TASK-1  Implement A shared shopping… ✓ applied  CHG-1
-running: autopilot is driving the release
-merged: merged idea/a-shared-shopping-list into main
+branch idea/a-small-recipe-sharing-cli (from main)
+TASK-1  Implement A small recipe sh… ✓ applied  CHG-1
+merged: merged idea/a-small-recipe-sharing-cli into main
 
 Run report
 DEMO — the demo provider wrote this; the output is synthetic. Configure a model with `idea setup model set <provider/model>`.
-state    merged — merged idea/a-shared-shopping-list into main
+state    merged — merged idea/a-small-recipe-sharing-cli into main
 
 Requirements
-  REQ-1   ◐ needs you  Deliver: A shared shopping list
+  REQ-1   ◐ needs you  Deliver: A small recipe sharing CLI
       AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied
       AC-2 ◐ manual: delivered outcome 1 matching the described idea (synthetic demo: a person judges whether the idea was delivered)
 
 Commits  (harness commits are unsigned: commit.gpgsign=false)
-  63ed9fea  TASK-1 (CHG-1)
+  7e782a79  TASK-1 (CHG-1)
 
 Parked
   nothing
@@ -121,7 +120,7 @@ Spend
   1 of 3 rounds, 0 of 60 minutes
 
 Merge
-  ✓ merged idea/a-shared-shopping-list into main (e17e91414ddda84c30d0a820f8bb24cc8f3bf217)
+  ✓ merged idea/a-small-recipe-sharing-cli into main (8023c59ec410efae957f7bbbc1f43db096b23044)
 
 2 item(s) need you — idea inbox
 DEMO — synthetic output
@@ -139,19 +138,25 @@ project has no `check.image`, so a criterion's `verify` command is skipped and t
 for a person. With a `check.image` set in `harness.yaml` (or a toolchain the harness detects), the
 criterion that has a `verify` command becomes machine-checked and shows `✓ <command> (exit 0)`.
 
-**What stops it.** Only a **hard stop**: a credential in the change set, an escape from the
-workspace, a command that would run on your machine, or a corrupt blob. Autopilot never approves
-past a hard deny. A **cap** stops the whole run: `idea init` writes `max_rounds_per_task: 3`,
-`max_release_minutes: 60` and a measured-spend cap of `$20`, so a runaway costs a bounded amount
-(the dollar cap sees only spend the agent reports; the minute cap works for every agent). Raise a
-cap with one config edit and the run resumes. Gates are opt-in: `prd_gate`, `plan_gate` and
-`release_gate` bring back a stop for you, and `auto_merge: false` leaves the finished branch for
-`idea release approve` (or `--pr`).
+**What stops it.** A **hard stop** parks a task at once, with no fix round: a credential in the
+change set or a check's output, an escape from the workspace, a command that would run on your
+machine, or a corrupt blob. Autopilot never approves past a hard deny. A task that still fails
+after `max_rounds_per_task` agent runs (3) is parked as `fix_rounds_exhausted`; the tasks that do
+not depend on it go on. A **cap** parks the whole run: `max_release_minutes` (60 agent minutes) or
+`max_rounds_per_release` (default `3 × tasks`, at most 30), and the `$20` per-initiative budget, which counts
+only spend the agent reports (the minute cap works for every agent). Raise a cap and the run
+resumes with its rounds kept. Gates are opt-in: `prd_gate`, `plan_gate` and `release_gate` bring
+back a stop for you, and `auto_merge: false` leaves the finished branch for `idea release approve`
+(or `--pr`). Auto-merge never forces, stashes or resets: if it cannot merge cleanly it skips and
+says why in the report.
 
 **What you do.** `idea watch` follows a run live. `idea inbox` lists anything that needs you, each
 with its command, and `idea resolve <id>` clears it. `idea release show` prints the report again.
 Everything, with the defaults and the reasons:
 [configuration → autopilot](docs/configuration.md#autopilot).
+
+**Turning autopilot off.** Set `autopilot.enabled: false` in `.idea-harness/harness.yaml`. The
+project then runs the manual loop below, and the UI gives Build and Verify their buttons back.
 
 **Without autopilot** (a folder that is not a git repository, or `autopilot.enabled: false`), you
 decide each gate:
@@ -167,24 +172,23 @@ idea run                               # → "✓ initiative complete"
 
 `idea run` always takes the next automatic step and stops where a person has to decide, printing
 the command to run next. `idea new` waits for the run it starts (`--no-wait` returns at once).
-`idea status` shows where things stand. The old command names (`idea next`, `idea review`,
-`idea apply`, …) still work and print one line naming what replaced them; `idea help` lists the
-26 current commands.
+`idea status` shows where things stand. `idea help` lists the 26 commands; a renamed command's old
+name still works and prints one line naming its replacement ([alias table](docs/cli.md#deprecated-aliases)).
 
 **With a real model:**
 
-1. Set the key: `idea key set <provider>` (prompts, writes `.env`, reloads — never shown, no shell
+1. Set the key: `idea setup key set <provider>` (prompts, writes `.env`, reloads — never shown, no shell
    history). Or export it **before** `idea init`: `export OPENAI_API_KEY=sk-…`. The daemon reads the
    environment once, when it starts, so an exported key set after `idea init` needs `idea daemon stop`
    to be seen. `idea doctor` asks the **daemon** whether it has the key, so it catches this.
-2. Pick a model: `idea model set anthropic/claude-sonnet-5`. Only set a model whose key you have.
+2. Pick a model: `idea setup model set anthropic/claude-sonnet-5`. Only set a model whose key you have.
 3. With Docker running too, `idea run` uses a real coding agent automatically.
 
 A real model's reviewer can push back, so the loop may stop earlier and ask you to `idea approve
 PRD` or `idea reject PRD`. If `idea approve CHG-1` refuses because of reviewer findings, `idea
 inbox --kind reviews` lists them and `idea approve CHG-1 --accept-findings` signs them off.
 Requirement codes may not start at `REQ-1`; `idea status` lists the live ones. If an initiative
-fails, `idea run --retry` re-runs the phase that failed (`idea retry`, its old name, still does the same).
+fails, `idea run --retry` re-runs the phase that failed.
 
 If a *change set* is what's stuck instead — a review that never finished, a secret-sweep
 rejection, a revert that refuses — see [`docs/failure-modes.md`](docs/failure-modes.md):
@@ -225,8 +229,12 @@ for every shortcut.
 5. **Verify:** mark each requirement **Pass** or **Fail** with evidence, and see the quality
    scorecard.
 
-**Needs you** collects every open decision, question and review finding across initiatives,
-highest impact first. **Settings** is where you set the model, providers, coding agent, git,
+**Inbox** collects every open decision, question, blocking finding, parked task, manual criterion
+and finished release across initiatives, each with the buttons that resolve it (the same items as
+`idea inbox`). With autopilot on, **Build** and **Verify** are read-only progress views: the tasks
+by wave with "round N of M", the commits, the evidence per criterion; only a parked task keeps its
+buttons. **Release** shows the run report and the diff, with **Merge**, **Open PR** and **Discard** for a branch the
+run left for you. **Settings** is where you set the model, providers, coding agent, git,
 review rigor, spending caps and integrations, so you don't need to edit YAML.
 
 **From your phone.** Push notifications and Slack work out of the box. Signing a phone in to the
@@ -259,7 +267,7 @@ idea status --changed           # what changed since you last looked
 `idea revert CHG-1` restores the exact previous files. Revert works on files, not git history. For
 a git commit per change set as well, set `git_commit: true` in `.idea-harness/harness.yaml`.
 
-**Coding agents.** By default (`auto`), `idea execute` runs the pinned Hermes agent when Docker
+**Coding agents.** By default (`auto`), `idea run` runs the pinned Hermes agent when Docker
 is running and the model's key is set. Otherwise it writes a clearly labelled placeholder instead
 of real code. Choose another agent with `idea setup executor`; see [`docs/agents.md`](docs/agents.md).
 Tasks run one at a time per initiative, in dependency order.

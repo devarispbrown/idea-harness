@@ -23,7 +23,7 @@ const (
 	StageChangeSet    Stage = "change_set"    // a change set was produced
 	StageApplied      Stage = "applied"       // every change set applied
 	StageVerified     Stage = "verified"      // the verification gate passed
-	StageComplete     Stage = "complete"      // `idea next` answers done
+	StageComplete     Stage = "complete"      // `idea run` answers done
 )
 
 var stageOrder = []Stage{StageNone, StagePRD, StagePRDApproved, StagePlanApproved, StageChangeSet, StageApplied, StageVerified, StageComplete}

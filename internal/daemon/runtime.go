@@ -761,7 +761,7 @@ func (r *Runtime) failOperationAfterPanic(opID string, p any) {
 		// trailing log line, say. Rewriting a succeeded operation to failed is
 		// bad; rewriting only the initiative is worse, because it leaves
 		// operation=succeeded with initiative=failed and sends a user to
-		// `idea retry` on a run that actually worked, re-running the whole
+		// `idea run --retry` on a run that actually worked, re-running the whole
 		// pipeline and spending real model budget.
 		//
 		// So the initiative release happens only when this call is the one that
@@ -785,7 +785,7 @@ func (r *Runtime) failOperationAfterPanic(opID string, p any) {
 		// FailInitiative ran unconditionally here regardless of operation
 		// type; if some OTHER, unrelated operation legitimately held the
 		// initiative `running` at that exact moment, this overwrote that
-		// live claim with `failed` -- the user then ran `idea retry`, and a
+		// live claim with `failed` -- the user then ran `idea run --retry`, and a
 		// second pipeline started concurrently with the first, which kept
 		// running to completion none the wiser. FailInitiative's own CAS
 		// (status must be `running`) is defense-in-depth for the same
@@ -849,7 +849,7 @@ func (r *Runtime) failOperation(opID, initiativeID, logMsg string, opCtx context
 	// than the double-click race the claim closes, introduced by closing it.
 	//
 	// `failed` is the right resting state for both: it is honest about the work
-	// not completing, and `idea retry` runs from exactly there.
+	// not completing, and `idea run --retry` runs from exactly there.
 	if failInitiative && (status == domain.OperationFailed || status == domain.OperationCancelled) {
 		// Redacted like the operation's own error: both are shown in the UI,
 		// and a provider error can echo request material.
@@ -1133,7 +1133,7 @@ func (r *Runtime) ApproveInitiative(ctx context.Context, projectID, initiativeID
 	for _, q := range questions {
 		if q.Status == domain.QuestionOpen && q.NeedsClarification {
 			return "", preconditionf(
-				"approve refused: %q is flagged [NEEDS CLARIFICATION] and still open — answer it (`idea answer`) or revise the PRD",
+				"approve refused: %q is flagged [NEEDS CLARIFICATION] and still open — answer it (`idea resolve`) or revise the PRD",
 				q.Question)
 		}
 	}
@@ -1142,7 +1142,7 @@ func (r *Runtime) ApproveInitiative(ctx context.Context, projectID, initiativeID
 			ini, gerr := pr.db.GetInitiative(ctx, initiativeID)
 			if gerr == nil {
 				return "", preconditionf(
-					"approve accepts a PRD that is waiting on your judgment (initiative is %s); `idea next` names the step this initiative is actually ready for",
+					"approve accepts a PRD that is waiting on your judgment (initiative is %s); `idea status` names the step this initiative is actually ready for",
 					ini.Status)
 			}
 			return "", preconditionf("initiative is not in a state that can be approved")
@@ -1228,7 +1228,7 @@ func (r *Runtime) AdvanceInitiative(ctx context.Context, projectID, initiativeID
 		return "", preconditionf("initiative is already running")
 	}
 	if ini.Status != domain.InitiativeApproved {
-		return "", preconditionf("advance requires an approved PRD (initiative is %s); `idea next` names the step this initiative is actually ready for", ini.Status)
+		return "", preconditionf("advance requires an approved PRD (initiative is %s); `idea status` names the step this initiative is actually ready for", ini.Status)
 	}
 	// Claim the initiative atomically. The read-only check above gives the
 	// specific message; this is what actually excludes a second request --
@@ -1313,7 +1313,7 @@ func (r *Runtime) ExecuteInitiativeFreshWithNote(ctx context.Context, projectID,
 	// engine.NextReadyTask is documented lock-free precisely so a poll-driven
 	// UI can call it on every refresh) with Execute itself (which holds the
 	// engine mutex across a model call and a container run). The read alone
-	// costs nothing to do here, and NOT doing it is what let `idea execute`
+	// costs nothing to do here, and NOT doing it is what let `idea run`
 	// print "✓ execute started" and then fail in the background with "no
 	// ready tasks" on a plan with nothing left to run -- a fully deterministic
 	// outcome, not a narrow race, e.g. right after reverting the change set
@@ -1329,7 +1329,7 @@ func (r *Runtime) ExecuteInitiativeFreshWithNote(ctx context.Context, projectID,
 	// would have been a fourth spelling of the same precondition.
 	if ini.Status != domain.InitiativePlanApproved && ini.Status != domain.InitiativeNeedsHumanJudgment {
 		return "", preconditionf(
-			"execute requires an approved plan (initiative is %s); `idea next` names the step this initiative is actually ready for",
+			"execute requires an approved plan (initiative is %s); `idea status` names the step this initiative is actually ready for",
 			ini.Status)
 	}
 	if reason := workflow.PlanNotReadyForExecution(ini); reason != "" {
@@ -1396,7 +1396,7 @@ func (r *Runtime) ExecuteInitiativeFreshWithNote(ctx context.Context, projectID,
 	// the claim is released for them as a side effect. Execute's closure wrote
 	// only the operation status on success and passed failInitiative=false on
 	// error, so after the claim was introduced a *successful* execute left the
-	// initiative running forever -- `idea next` answered "workflow running"
+	// initiative running forever -- `idea run` answered "workflow running"
 	// indefinitely and every later command answered "already running".
 	//
 	// scripts/smoke.sh and the audit journey both missed it because they revert
@@ -1593,7 +1593,7 @@ func (r *Runtime) RevertChangeSetInitiative(ctx context.Context, projectID, init
 		// by setting plan_approved itself -- so the initiative is no longer
 		// wherever it was before the claim. Writing priorStatus back here
 		// reverted from `complete` to `complete`: files rolled back, change set
-		// `reverted`, requirement unverified, and `idea next` still reporting
+		// `reverted`, requirement unverified, and `idea run` still reporting
 		// the initiative finished. Releasing to the status the engine chose is
 		// idempotent with what it just wrote, and still guarantees the claim is
 		// released even if the engine's own write failed (it discards its
@@ -1742,7 +1742,7 @@ func (r *Runtime) RetryInitiativeWithNote(ctx context.Context, projectID, initia
 		return "", preconditionf("initiative is already running")
 	}
 	if ini.Status != domain.InitiativeFailed {
-		return "", preconditionf("retry requires a failed initiative (initiative is %s); `idea next` names the step this initiative is actually ready for", ini.Status)
+		return "", preconditionf("retry requires a failed initiative (initiative is %s); `idea status` names the step this initiative is actually ready for", ini.Status)
 	}
 	// Claim the initiative atomically. The read-only check above gives the
 	// specific message; this is what actually excludes a second request --
@@ -1913,7 +1913,7 @@ func (r *Runtime) RevisePlanInitiativeWithNote(ctx context.Context, projectID, i
 		return "", preconditionf("initiative is running; wait for it to finish")
 	}
 	if ini.Status != domain.InitiativePlanApproved && ini.Status != domain.InitiativeNeedsHumanJudgment {
-		return "", preconditionf("no plan to revise (initiative is %s, so no execution plan exists yet); `idea next` names the step this initiative is actually ready for", ini.Status)
+		return "", preconditionf("no plan to revise (initiative is %s, so no execution plan exists yet); `idea status` names the step this initiative is actually ready for", ini.Status)
 	}
 	// The change-set guard, which lived only in Engine.RevisePlan -- and that
 	// runs inside the launched operation, returning InitiativeFailed, so the
@@ -1934,7 +1934,7 @@ func (r *Runtime) RevisePlanInitiativeWithNote(ctx context.Context, projectID, i
 	// to exactly the old behaviour, with the engine check as the backstop.
 	//
 	// The message names the route that does exist. With a change set present and
-	// the initiative parked on plan_review, `idea next` offers revise-plan and
+	// the initiative parked on plan_review, `idea run` offers revise-plan and
 	// approve-plan and BOTH are now refused (deferred.md, audit 6 / J1: the
 	// change-set walk in NextAction sits under plan_approved only). Saying
 	// nothing there is how J1 survived a round.
@@ -1942,8 +1942,8 @@ func (r *Runtime) RevisePlanInitiativeWithNote(ctx context.Context, projectID, i
 		return "", err
 	} else if changeSetsHoldingWork(cses) > 0 {
 		return "", preconditionf("cannot revise a plan that already has change sets; " +
-			"`idea changes` lists them, and `idea review <CHG-n> approve` — or " +
-			"`--accept-findings` if the reviewer blocks — then `idea apply` is the way on")
+			"`idea show change` lists them, and `idea approve <CHG-n>` — or " +
+			"`--accept-findings` if the reviewer blocks — then `idea approve CHG-n --apply` is the way on")
 	}
 	// Claim the initiative atomically. The read-only check above gives the
 	// specific message; this is what actually excludes a second request --
@@ -2102,7 +2102,7 @@ func (r *Runtime) RunVerificationGateConfirmingTests(ctx context.Context, projec
 	// Evidence is recorded BEFORE the failed check, and that ordering is the
 	// point. A human's pass/fail/waive on a requirement is a judgment about that
 	// requirement, not about the workflow, and refusing it because a later stage
-	// failed strands work with no way back: `idea retry` -- the escape named
+	// failed strands work with no way back: `idea run --retry` -- the escape named
 	// below -- calls SupersedeRequirements before re-running framing, so it
 	// regenerates the whole set and takes any evidence with it. The first version
 	// of this fix gated both and a commit review caught the over-reach.
@@ -2127,7 +2127,7 @@ func (r *Runtime) RunVerificationGateConfirmingTests(ctx context.Context, projec
 	// fact; store.CompleteInitiative guards on the same predicate.
 	if ini.Status == domain.InitiativeFailed || ini.FailureReason != "" {
 		return "", nil, confirmResult, preconditionf(
-			"the verification gate does not run on a failed initiative; `idea retry` re-runs it")
+			"the verification gate does not run on a failed initiative; `idea run --retry` re-runs it")
 	}
 	if err := pr.engine.VerifyInitiative(ctx, initiativeID); err != nil {
 		// The engine cannot build a *PreconditionError -- internal/daemon imports
@@ -2280,13 +2280,13 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 		return "", preconditionf("this plan is already approved")
 	}
 	if ini.Status != domain.InitiativeNeedsHumanJudgment {
-		return "", preconditionf("no plan to approve (initiative is %s, so no plan is waiting on your judgment); `idea next` names the step this initiative is actually ready for", ini.Status)
+		return "", preconditionf("no plan to approve (initiative is %s, so no plan is waiting on your judgment); `idea status` names the step this initiative is actually ready for", ini.Status)
 	}
 	// The reason, not just the status. All four JudgmentReasons share one, so a
 	// status-only gate let this accept a plan parked on `plan_dependencies` --
 	// where the undisposed `plan_dependency` finding IS the guard keeping a
 	// dependency graph known to be incomplete out of `complete`. Approving there
-	// dispositioned the guard and shipped the incomplete graph. `idea next`
+	// dispositioned the guard and shipped the incomplete graph. `idea run`
 	// already refuses to offer approve-plan in that state; this is the API
 	// refusing to accept it. Empty is allowed for initiatives parked before the
 	// reason was recorded.
@@ -2296,7 +2296,7 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 		return "", preconditionf("this initiative stopped at its spending cap; raise the cap with `idea budget %s --set <usd>` first", initiativeID)
 	default:
 		return "", preconditionf("approve-plan accepts a plan whose review raised findings; "+
-			"this initiative is waiting on %s, which only `idea revise-plan` resolves", ini.JudgmentReason)
+			"this initiative is waiting on %s, which only `idea reject PLAN` resolves", ini.JudgmentReason)
 	}
 	// Matching RevisePlan and ReopenPhase. Without it a plan-level command swept
 	// the findings of an initiative that was already building, including a
@@ -2310,7 +2310,7 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 	// accept a dependency cycle: detectCycle's own finding says "the plan cannot
 	// be scheduled", and nextReadyTask will never yield a task whose
 	// predecessors can never apply. Approving one would trade audit 7's
-	// live-lock for a Build that no command can advance -- `idea next` answers
+	// live-lock for a Build that no command can advance -- `idea run` answers
 	// "verify" forever and only revise-plan recovers, which it will not name.
 	//
 	// critical ONLY, deliberately. deterministicPlanChecks also emits a `high`
@@ -2327,7 +2327,7 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 		return "", err
 	} else if blocked {
 		return "", preconditionf("this plan has a structural defect a human cannot sign off " +
-			"(see `idea reviews`); `idea revise-plan` regenerates it")
+			"(see `idea inbox --kind reviews`); `idea reject PLAN` regenerates it")
 	}
 	// Claim the initiative atomically. The read-only check above gives the
 	// specific message; this is what actually excludes a second request --
@@ -2386,7 +2386,7 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 // but the CLI reported a timeout error on every single invocation of a
 // brand-new command, because it was still blocked waiting for the response
 // when its own client gave up. It now returns an operation id immediately,
-// the same shape `idea apply`/`idea execute` use, so `idea review <id> rerun`
+// the same shape `idea apply`/`idea run` use, so `idea review <id> rerun`
 // can be waited on/watched/cancelled like any other long-running action
 // instead of racing a fixed client timeout against a model call.
 //
@@ -2410,10 +2410,10 @@ func (r *Runtime) RerunChangeSetReviewInitiative(ctx context.Context, projectID,
 		return "", fmt.Errorf("change set %q does not belong to initiative %q", changeSetID, initiativeID)
 	}
 	if cs.Status != domain.ChangeSetReviewRequired {
-		return "", preconditionf("cannot rerun review for %s: it is %s, not awaiting review; `idea changes` shows its current state", cs.HumanID, cs.Status)
+		return "", preconditionf("cannot rerun review for %s: it is %s, not awaiting review; `idea show change` shows its current state", cs.HumanID, cs.Status)
 	}
 	if cs.ReviewCompleted() {
-		return "", preconditionf("%s already has a completed review; nothing to rerun -- `idea review %s approve` or `reject` instead", cs.HumanID, cs.HumanID)
+		return "", preconditionf("%s already has a completed review; nothing to rerun -- `idea approve %s` or `reject` instead", cs.HumanID, cs.HumanID)
 	}
 	ini, err := pr.db.GetInitiative(ctx, initiativeID)
 	if err != nil {
@@ -2565,15 +2565,15 @@ func (r *Runtime) reconcileStaleOperations(ctx context.Context, pr *projectRunti
 			// transition that deliberately leaves failure_reason alone
 			// (store/repo.go:195), so an initiative failed by a daemon restart
 			// mid-operation ended up `failed` with an empty reason -- `idea
-			// status` reported a failure it could not explain, and `idea next`
+			// status` reported a failure it could not explain, and `idea run`
 			// had nothing to name.
 			//
 			// The guard above is what makes writing the reason safe. Unguarded,
 			// this overwrites a *real* reason with this generic one: a failed
 			// initiative carrying "openai: status 401: ..." plus a stale
 			// suggest_answers row would come back from a restart blaming the
-			// restart, and `idea next` would report that as the cause and send
-			// the user to `idea retry` against a 401 it no longer mentioned.
+			// restart, and `idea run` would report that as the cause and send
+			// the user to `idea run --retry` against a 401 it no longer mentioned.
 			// WithoutCancel: EnsureProject runs this sweep on the first request
 			// that touches a project, so ctx is that request's. A client that
 			// hangs up mid-reconcile would otherwise leave the very rows this
@@ -2791,17 +2791,17 @@ func buildRegistry(cfg config.Config, log *slog.Logger, dotEnv map[string]string
 //
 // A blocking finding on a change set used to be unclearable by anything the CLI
 // could do, which is why that sharing was a hazard rather than a nuisance. It is
-// clearable now: `idea review <CHG-n> approve --accept-findings` signs off the
+// clearable now: `idea approve <CHG-n> --accept-findings` signs off the
 // reviewer's own findings. A finding carrying a deny code still is not.
 func demoProvider(h config.HarnessConfig) *model.FakeProvider {
 	fp := model.NewFakeProvider()
 	// Clamped to max_cycles. The queue is safe only while it drains on M1's
 	// review calls; a surplus entry outlives them and lands on the plan review,
-	// or -- via `idea execute`, which the API accepts from a plan-blocked
+	// or -- via `idea run`, which the API accepts from a plan-blocked
 	// initiative -- on the change-set review, where it parks the initiative on a
 	// review the run did not intend to block. That is the exact state this
 	// design chose a queue over a flag to avoid, so it is enforced rather than
-	// trusted. (It is no longer unrecoverable: `idea review <CHG-n> approve
+	// trusted. (It is no longer unrecoverable: `idea approve <CHG-n>
 	// --accept-findings` clears the reviewer's own findings, as the comment
 	// above demoProvider says. This sentence used to claim otherwise and
 	// survived the fix that made it false.)
@@ -2923,7 +2923,7 @@ func defaultProviderName(cfg config.Config) string {
 // unfinished operation to explain it.
 //
 // `failed` rather than a guessed previous status: the work genuinely did not
-// finish, and `idea retry` runs from there, so the initiative is recoverable by
+// finish, and `idea run --retry` runs from there, so the initiative is recoverable by
 // a documented command instead of a database edit.
 func (r *Runtime) releaseOrphanedClaims(ctx context.Context, pr *projectRuntime) {
 	inis, err := pr.db.ListInitiatives(ctx)

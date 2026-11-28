@@ -455,7 +455,7 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 		fmt.Fprintln(w, ok("✓ nothing needs you"))
 	}
 	if st.Merge != nil && !st.Merge.Merged && st.Branch != "" {
-		fmt.Fprintln(w, muted("next: ")+bold("idea release approve")+muted("  (merge, or --pr for a pull request; idea release discard removes it)"))
+		fmt.Fprintln(w, muted("next: ")+bold("idea release approve")+muted("  (merge, or --pr for a pull request)"))
 	}
 	if r.Demo {
 		fmt.Fprintln(w, warn("DEMO")+muted(" — synthetic output"))
@@ -496,17 +496,17 @@ func cmdWithExit(cmd string, exit *int, fallback string) string {
 
 // Commands ---------------------------------------------------------------------------
 
-// cmdRunCommand is `idea run [--until-done]`; `run events …` is cmdRun's old job.
+// cmdRunCommand is `idea run [--until-done] [--note <text>]`; `run events …` is cmdRun's old job.
 func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 	if a.sub == "events" {
 		return cmdRunEvents(a, stdout, stderr)
 	}
 	if !a.has("--retry") {
-		if a.has("--model") || a.has("--note") {
-			return usageErrorf("--model and --note go with --retry: idea run --retry [--model <provider/model>] [--note <text>]")
+		if a.value("--model") != "" {
+			return usageErrorf("--model goes with --retry: idea run --retry [--model <provider/model>] [--note <text>]")
 		}
 		if len(a.positional) > 0 {
-			return usageErrorf("usage: idea run [--until-done] | idea run --retry [--model <provider/model>] [--note <text>] | idea run events <run-id|current> [<initiative>] [--follow] [--json]")
+			return usageErrorf("usage: idea run [--until-done] [--note <text>] | idea run --retry [--model <provider/model>] [--note <text>] | idea watch --events <run-id|current> [<initiative>] [--follow] [--json]")
 		}
 	}
 	c, projectID, err := connect()
@@ -534,10 +534,29 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		return nil
 	}
+	if a.value("--note") != "" && st.State != "off" {
+		return usageErrorf("--note steers the next task `idea run` starts, and under autopilot the driver starts them: use `idea steer current \"<note>\"` on a live run, or `idea run --retry --note` after a failure")
+	}
 	if st.State == "off" {
 		// Autopilot off: the same loop `idea next` has, stopping at a person.
-		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), stdout, stderr); err != nil {
+		// --note rides the first task it starts, so it is refused up front
+		// when nothing the loop can do next starts one.
+		note := a.value("--note")
+		if note != "" {
+			step, err := nextAction(c, projectID, iniID)
+			if err != nil {
+				return err
+			}
+			if err := checkRunNote(step.Action, a.has("--until-done")); err != nil {
+				return err
+			}
+		}
+		noteUsed := false
+		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), note, &noteUsed, stdout, stderr); err != nil {
 			return err
+		}
+		if note != "" && !noteUsed {
+			fmt.Fprintln(stderr, warn("the --note was not used:")+" the loop stopped for you before it started a task; run `idea run --note \"<text>\"` again once it reaches one")
 		}
 		if step, err := nextAction(c, projectID, iniID); err == nil && step.Action == "done" {
 			if st, err = apStatusFor(c, projectID, iniID); err == nil {
@@ -862,4 +881,22 @@ func cmdRelease(a cmdArgs, stdout, _ io.Writer) error {
 		return nil
 	}
 	return usageErrorf("usage: idea release show|approve [--pr]|discard [<initiative>]")
+}
+
+// checkRunNote refuses `idea run --note` when the note could not reach a task:
+// the next step is not one that leads to an execute. Without --until-done the
+// single step has to be the execute itself; with it, advance and verify steps
+// run first, but a step that waits for a person ends the loop with the note
+// unused.
+func checkRunNote(action string, untilDone bool) error {
+	switch {
+	case action == "execute":
+		return nil
+	case untilDone && (action == "advance" || action == "verify"):
+		return nil
+	case untilDone:
+		return usageErrorf("--note steers the next task `idea run` starts, and the next step is %q, which waits for you before any task: do that step, then run `idea run --until-done --note \"<text>\"`", action)
+	default:
+		return usageErrorf("--note steers the next task `idea run` starts, and the next step is %q, not a task: add --until-done to go on to the task, or run `idea run` first", action)
+	}
 }

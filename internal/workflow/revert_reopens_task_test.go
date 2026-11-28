@@ -10,7 +10,7 @@ import (
 // TestRevertChangeSetReopensItsTask is ICP re-run defect E: after reverting
 // CHG-3, TASK-2 (the task it implemented) stayed `done` forever. Guidance said
 // "re-run the affected tasks", but nextReadyTask only ever considers
-// ready/proposed tasks, so `idea execute` printed "✓ execute started" and then
+// ready/proposed tasks, so `idea run` printed "✓ execute started" and then
 // failed "no ready tasks ... (dependencies not satisfied)" with no way back.
 // Reverting must return the task to a runnable state so a subsequent execute
 // re-picks it.
@@ -40,7 +40,7 @@ func TestRevertChangeSetReopensItsTask(t *testing.T) {
 		t.Fatalf("expected the task reopened to proposed after revert, got %q", after.Status)
 	}
 
-	// `idea execute` (nextReadyTask) must now re-pick this exact task instead
+	// `idea run` (nextReadyTask) must now re-pick this exact task instead
 	// of failing "no ready tasks" -- the actual reported symptom.
 	next, err := eng.Execute(ctx, iniID)
 	if err != nil {

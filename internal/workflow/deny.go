@@ -110,7 +110,7 @@ func (e *Engine) recordSuppressionFindings(ctx context.Context, cs *domain.Chang
 				"check command changed, is not evidence the code works.",
 			Recommendation: fmt.Sprintf("Read the flagged lines. If the agent hid a failure, reject and run the task again "+
 				"with a note to fix the cause instead. If the change is intended (for example, the feature the test covered "+
-				"was removed), approve with `idea review %s approve --accept-findings` to sign this off -- intended removals only.", cs.HumanID),
+				"was removed), approve with `idea approve %s --accept-findings` to sign this off -- intended removals only.", cs.HumanID),
 		}); err != nil {
 			return err
 		}
@@ -217,7 +217,7 @@ func (e *Engine) redactEvidence(s string) string {
 // The false-positive policy: an initiative may legitimately be about CI, so
 // this is not a deny and carries no DenyCode. It is a high-severity finding,
 // so a plain `approve` is refused and the change set cannot be applied until a
-// human signs it off -- with `idea review <CHG-n> approve --accept-findings`,
+// human signs it off -- with `idea approve <CHG-n> --accept-findings`,
 // which records accepted_risk against this finding under the human actor, or
 // by dispositioning it individually. What it rules out is the silent path: a
 // workflow edit riding along in a change set about something else, approved
@@ -244,7 +244,7 @@ func (e *Engine) recordProtectedPathFinding(ctx context.Context, cs *domain.Chan
 		Impact: "Once merged, these run without anyone invoking them -- on CI runners (usually with " +
 			"repository secrets in scope), in a git hook on the next commit, or when the folder is opened.",
 		Recommendation: fmt.Sprintf("Read these files in the diff. If the task is meant to change them, approve with "+
-			"`idea review %s approve --accept-findings` to sign this off explicitly; if not, reject and run the task "+
+			"`idea approve %s --accept-findings` to sign this off explicitly; if not, reject and run the task "+
 			"again with a note telling the agent to leave them alone.", cs.HumanID),
 	})
 }

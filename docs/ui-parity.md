@@ -52,7 +52,7 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `setup model` | ui | `#/settings` — Models: current default, provider list, live model list, Add provider | `--role` (per-role model) has no UI control |
 | `setup key` | partial | `#/settings` — Providers: each provider's key variable and set/unset | CLI-only: `setup key set` prompts for the key and writes it to `.env` |
 | `setup env` | partial | `#/i/<id>/build` — "Required environment variables" card lists the plan's declared vars | CLI-only: `setup env set` prompts and writes to `.env` |
-| `setup executor` | partial | `#/settings` — Executor profile (see `executors setup`) | pulling the image is CLI-only |
+| `setup executor` | partial | `#/settings` — Executor profile (see `setup executor`) | pulling the image is CLI-only |
 | `ui` | cli-only | CLI-only: prints the web UI's address, starting the daemon first if it is not running | |
 | `key set` | cli-only | CLI-only: prompts for the key and writes it to `.env`; Settings → Providers shows set/unset but does not write it | |
 | `key list` | ui | `#/settings` — Providers: each provider's key variable and set/unset | |
@@ -135,9 +135,9 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `eval` | partial | `#/automations` — Scheduled eval: model, per-run cost cap, interval, Run now, history with cost and regressions | ad-hoc flags (`--policy`, `--harness`, `--keep`, scripted runs) are CLI-only |
 | `version` | ui | `#/i/<id>/health` — daemon version in the Health footer | |
 | `help` | cli-only | CLI-only: the CLI's own command list | |
-| `run` | cli-only | CLI-only: follows the autopilot driver to the end and prints the run report; the web UI's Build and Verify pages show the same progress read-only (milestone 10, slice S5) | |
-| `inbox` | cli-only | CLI-only: the web Inbox page of milestone 10, slice S5 is its counterpart; the same list is `GET /inbox` | |
-| `release show` | cli-only | CLI-only: the web Release page of milestone 10, slice S5 is its counterpart; the same report is in `GET /initiatives/{id}/autopilot` | |
-| `release approve` | cli-only | CLI-only: the web Release page of milestone 10, slice S5 is its counterpart; `POST /initiatives/{id}/release/approve` | |
-| `release discard` | cli-only | CLI-only: the web Release page of milestone 10, slice S5 is its counterpart; `POST /initiatives/{id}/release/discard` | |
+| `run` | partial | `#/i/<id>/build` and `#/i/<id>/verify` — the autopilot's progress, rounds and caps, read-only | the UI never starts or retries a run: `run`, `run --until-done`, `run --retry` and `run --note` are CLI-only |
+| `inbox` | ui | `#/inbox` — every open human item across the project, each with the buttons that resolve it (`GET /inbox`) | `--kind` has no UI control |
+| `release show` | ui | `#/i/<id>/release` — the run report: requirements and evidence, commits, hotspots, spend, merge outcome (`GET /initiatives/{id}/autopilot`) | |
+| `release approve` | ui | `#/i/<id>/release` — Merge and Open PR (`POST /initiatives/{id}/release/approve`) | |
+| `release discard` | ui | `#/i/<id>/release` — Discard, behind a confirmation (`POST /initiatives/{id}/release/discard`) | |
 <!-- ui-parity:end -->

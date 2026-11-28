@@ -32,7 +32,7 @@ var asyncEntryPoints = map[string]entryPoint{
 	"StartInitiativeWithDocs": {false,
 		"does not claim: the initiative is created running, so there is no prior state to take. " +
 			"It does write a terminal status on the error paths between CreateInitiative and " +
-			"launchOperation — a half-created row is marked failed so `idea retry` can reach it — " +
+			"launchOperation — a half-created row is marked failed so `idea run --retry` can reach it — " +
 			"but that is not a release of a claim it never took"},
 	"AdvanceInitiative": {true,
 		"workflow/advance.go sets a terminal status on success; failOperation on error"},
@@ -64,7 +64,7 @@ var asyncEntryPoints = map[string]entryPoint{
 // It exists because of what the previous round shipped: the initiative claim was
 // added to seven entry points, and six released only as a side effect of their
 // engine call reaching a terminal status. Execute's did not, so a successful
-// `idea execute` stranded the initiative forever — and every gate stayed green,
+// `idea run` stranded the initiative forever — and every gate stayed green,
 // because smoke.sh and the audit journey both revert afterwards and
 // RevertChangeSet resets the status one step after the bug corrupts it.
 //
@@ -116,7 +116,7 @@ func TestEveryAsyncEntryPointIsInTheClaimTable(t *testing.T) {
 			t.Errorf("%s launches a background operation and is not in asyncEntryPoints.\n"+
 				"Add it, and record how its initiative claim is released — a claim with no "+
 				"release strands the initiative permanently, which is how a successful "+
-				"`idea execute` shipped broken.", name)
+				"`idea run` shipped broken.", name)
 		}
 	}
 	// The load-bearing half of each row, checked rather than read. The table
@@ -263,7 +263,7 @@ var errBoom = errors.New("boom")
 // A panic can happen after the goroutine's own terminal write — in a trailing
 // log line. The obvious patch (gate the operation write, leave the initiative
 // release alone) produces operation=succeeded with initiative=failed: a
-// self-contradictory record that sends a user to `idea retry` on a run that
+// self-contradictory record that sends a user to `idea run --retry` on a run that
 // actually worked, re-running the whole pipeline for nothing.
 //
 // Both writes are gated on the same outcome, so a late panic changes neither.
@@ -301,7 +301,7 @@ func TestPanicAfterSuccessLeavesTheRecordAlone(t *testing.T) {
 	}
 	if ini.Status == domain.InitiativeFailed {
 		t.Error("a late panic failed an initiative whose operation succeeded; " +
-			"the user is sent to `idea retry` on a run that worked")
+			"the user is sent to `idea run --retry` on a run that worked")
 	}
 }
 

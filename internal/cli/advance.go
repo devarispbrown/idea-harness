@@ -110,7 +110,7 @@ func cmdPlan(a cmdArgs, stdout, stderr io.Writer) error {
 	// plan declares --json in its spec so dispatch accepts it and this message
 	// is what the user gets, rather than the parser's generic "unknown flag".
 	if a.has("--json") {
-		return usageErrorf("--json is not supported for plan (the execution plan is a markdown artifact); use `idea tasks --json`")
+		return usageErrorf("--json is not supported for plan (the execution plan is a markdown artifact); use `idea show tasks --json`")
 	}
 	return cmdExport(cmdArgs{positional: append([]string{"execution_plan"}, a.positional...)}, stdout, stderr)
 }

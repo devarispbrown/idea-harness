@@ -125,7 +125,7 @@ func (e *Engine) ApprovePlan(ctx context.Context, initiativeID string) (domain.I
 	// other call errors, since this is inside the operation -- what the order
 	// decides is which inconsistency survives into that failed state.
 	// Disposition-first leaves a human's accepted_risk signature on a plan that
-	// was never approved: visible in `idea reviews`, and recoverable.
+	// was never approved: visible in `idea inbox --kind reviews`, and recoverable.
 	// Status-first would show a plan_approved the human never got. The
 	// precedent is runReviewLoop's convergence path (engine.go), which
 	// dispositions and then writes the status.

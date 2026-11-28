@@ -29,6 +29,13 @@ make vet       # go vet ./...
 make embed-web # rebuild web/dist and copy into internal/web/dist
 ```
 
+The race detector is not part of `make test` or `make ci`. When you run it on the workflow engine,
+raise the timeout past `go test`'s 10-minute default.
+
+```bash
+go test -race -timeout 25m ./internal/workflow/
+```
+
 Go toolchain requires a workspace-local module cache in the sandboxed environment; the scripts
 honor `GOPATH`/`GOCACHE`/`GOMODCACHE` relative to the repo (the Makefile does not set them).
 

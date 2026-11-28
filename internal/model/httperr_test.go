@@ -102,7 +102,7 @@ func TestModelNotFoundErrorNamesTheModelAndHowToFixIt(t *testing.T) {
 			if !strings.Contains(msg, "404") {
 				t.Errorf("error does not carry the status: %v", err)
 			}
-			if !strings.Contains(msg, "idea model set") {
+			if !strings.Contains(msg, "idea setup model set") {
 				t.Errorf("error does not say how to change the model: %v", err)
 			}
 			if !strings.Contains(msg, "not available to your project") {

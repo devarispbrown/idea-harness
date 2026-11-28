@@ -658,7 +658,7 @@ func changeSetFailureWhy(cs domain.ChangeSet) (action, why string) {
 	case domain.ChangeSetRejected:
 		return "Resolve " + cs.HumanID, fmt.Sprintf(
 			"%s was rejected -- a check or the review found a problem it would not pass. "+
-				"`idea reviews` shows why; once it is addressed, run the task again.", cs.HumanID)
+				"`idea inbox --kind reviews` shows why; once it is addressed, run the task again.", cs.HumanID)
 	case domain.ChangeSetChangesRequested:
 		return "Address requested changes on " + cs.HumanID, fmt.Sprintf(
 			"%s needs changes before it can be applied. Run the task again to produce a new change set.", cs.HumanID)
@@ -716,11 +716,11 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 		switch ini.JudgmentReason {
 		case domain.JudgmentPlanDependencies:
 			return Guidance{Action: "Regenerate the execution plan",
-				Why:      "The plan has tasks whose dependencies were never satisfied; approving it would lock in an incomplete graph. Run `idea revise-plan`.",
+				Why:      "The plan has tasks whose dependencies were never satisfied; approving it would lock in an incomplete graph. Run `idea reject PLAN`.",
 				Affected: []string{"Execution Plan"}}
 		case domain.JudgmentPlanReview:
 			return Guidance{Action: "Resolve blocking plan-review findings",
-				Why:      "The plan review did not converge. `idea reviews` lists the findings; `idea revise-plan` regenerates the plan, and `idea approve-plan` accepts it as it stands.",
+				Why:      "The plan review did not converge. `idea inbox --kind reviews` lists the findings; `idea reject PLAN` regenerates the plan, and `idea approve PLAN` accepts it as it stands.",
 				Affected: []string{"Execution Plan", "Review"}}
 		case domain.JudgmentVerification:
 			return Guidance{Action: "Re-record verification evidence",
@@ -732,7 +732,7 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 				Affected: []string{"Budget"}}
 		}
 		return Guidance{Action: "Resolve blocking review findings",
-			Why:      "Adversarial review did not converge; the PRD is paused for your judgment. `idea reviews` lists the findings; `idea approve` accepts the PRD, `idea revise` regenerates it.",
+			Why:      "Adversarial review did not converge; the PRD is paused for your judgment. `idea inbox --kind reviews` lists the findings; `idea approve` accepts the PRD, `idea reject PRD` regenerates it.",
 			Affected: []string{"Product Definition", "Review"}}
 	case domain.InitiativeApproved:
 		return Guidance{Action: "Proceed to design & execution plan",
@@ -761,13 +761,13 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 					Affected: []string{"Execution Plan", cs.HumanID}}
 			}
 			return Guidance{Action: "Review " + cs.HumanID, Why: fmt.Sprintf(
-				"%s is awaiting your review before it can be applied. `idea reviews` shows its findings; "+
-					"`idea review %s approve` approves it.", cs.HumanID, cs.HumanID),
+				"%s is awaiting your review before it can be applied. `idea inbox --kind reviews` shows its findings; "+
+					"`idea approve %s` approves it.", cs.HumanID, cs.HumanID),
 				Affected: []string{"Execution Plan", cs.HumanID}}
 		}
 		if cs, ok := latestChangeSetWithStatus(recentChangeSets, domain.ChangeSetApproved); ok {
 			return Guidance{Action: "Apply " + cs.HumanID, Why: fmt.Sprintf(
-				"%s is approved and ready to apply. Run `idea apply %s`.", cs.HumanID, cs.HumanID),
+				"%s is approved and ready to apply. Run `idea approve %s --apply`.", cs.HumanID, cs.HumanID),
 				Affected: []string{"Execution Plan", cs.HumanID}}
 		}
 		// Review C6: never say "ready to build" over a change set that was
@@ -813,19 +813,19 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 
 	if openDecisions > 0 {
 		// Names the commands that actually resolve this, not just the fact
-		// that something is open: `idea decisions` lists them, `idea resolve`
+		// that something is open: `idea inbox --kind decisions` lists them, `idea resolve`
 		// answers one (by option number or free text), and
 		// `idea accept-recommendations` answers every one with its own
 		// recommendation in a single call.
 		return Guidance{Action: "Resolve open decisions", Why: fmt.Sprintf(
-			"%d decision(s) need your judgment before proceeding. `idea decisions` lists them; "+
-				`idea resolve <decision> <option#>|"<resolution>"`+" resolves one; `idea accept-recommendations` accepts them all.",
+			"%d decision(s) need your judgment before proceeding. `idea inbox --kind decisions` lists them; "+
+				`idea resolve <decision> <option#>|"<resolution>"`+" resolves one; `idea resolve --accept-all` accepts them all.",
 			openDecisions), Affected: []string{"Product Definition"}}
 	}
 	if openQuestions > 0 {
 		return Guidance{Action: "Resolve open questions", Why: fmt.Sprintf(
-			`%d open question(s) reduce uncertainty about the product. `+"`idea questions`"+` lists them; `+
-				`idea answer <question> "<answer>"`+` answers one.`,
+			`%d open question(s) reduce uncertainty about the product. `+"`idea inbox --kind questions`"+` lists them; `+
+				`idea resolve <question> "<answer>"`+` answers one.`,
 			openQuestions), Affected: []string{"Product Definition"}}
 	}
 	return Guidance{Action: "Workflow in progress", Why: "The workflow is running — follow it with `idea watch`.", Affected: []string{"Workflow"}}
