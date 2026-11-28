@@ -396,10 +396,62 @@ func (e *Engine) runPlanner(ctx context.Context, initiativeID string, task domai
 	// one. This is deliberately the only addition this defect makes to the
 	// brief; it does not touch the rest of runPlanner's assembly above.
 	b.WriteString(checkCommandsBriefNote(e.cfg, e.rootFor(initiativeID)))
+	b.WriteString(e.criteriaBriefSection(ctx, task))
 	// Deterministic like its neighbour: the rule the suppression finding
 	// (deny.go, recordSuppressionFindings) enforces after the run.
 	b.WriteString(testIntegrityBriefNote())
 	return b.String(), nil
+}
+
+// criteriaOwnershipSentence is the rule the brief states about the acceptance
+// criteria a task implements: the task owns everything they need.
+const criteriaOwnershipSentence = "This task is done only when these verify commands pass. Write or change whatever they need, " +
+	"including tests, even if another task in the plan also covers tests."
+
+const (
+	criteriaBriefMax  = 4 << 10 // most the criteria section adds to a brief
+	criteriaBriefLine = 300     // bytes kept of one criterion line or command
+)
+
+// criteriaBriefSection lists the acceptance criteria of the requirements the
+// task implements, each with its verify command, and says the task owns making
+// them pass. Deterministic and orchestrator-authored, like the other notes: a
+// second real-model run parked a task because its agent left "the tests" to a
+// sibling task while its own criterion ran a test that did not exist. The
+// command is the frozen one when the plan was approved, i.e. what will run.
+func (e *Engine) criteriaBriefSection(ctx context.Context, task domain.Task) string {
+	cs := &domain.ChangeSet{InitiativeID: task.InitiativeID, TaskID: task.ID}
+	entries, _, err := e.verifyEntries(ctx, cs)
+	if err != nil || len(entries) == 0 {
+		return ""
+	}
+	reqs, err := e.implementedRequirements(ctx, cs)
+	if err != nil {
+		return ""
+	}
+	byCode := map[string]domain.Requirement{}
+	for _, r := range reqs {
+		byCode[r.Code] = r
+	}
+	var b strings.Builder
+	b.WriteString("\nAcceptance criteria this task must satisfy (the harness runs each verify command in the sandbox after your change):\n")
+	for _, en := range entries {
+		line := fmt.Sprintf("- %s criterion %d", en.Requirement, en.Index+1)
+		if r, ok := byCode[en.Requirement]; ok && en.Index < len(r.AcceptanceCriteria) {
+			ac := r.AcceptanceCriteria[en.Index]
+			if what := strings.TrimSpace(ac.Metric + " " + ac.Target); what != "" {
+				line += " (" + oneLine(what, criteriaBriefLine) + ")"
+			}
+		}
+		line += ": verify `" + oneLine(en.Command, criteriaBriefLine) + "`\n"
+		b.WriteString(e.redact(line))
+		if b.Len() > criteriaBriefMax {
+			b.WriteString("- ... more criteria were omitted\n")
+			break
+		}
+	}
+	b.WriteString(criteriaOwnershipSentence + "\n")
+	return b.String()
 }
 
 // testIntegrityBriefNote tells the implementer to fix a failing check's cause

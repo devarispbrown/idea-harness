@@ -111,6 +111,10 @@ func (e *Engine) priorCheckFeedback(ctx context.Context, prior []domain.ChangeSe
 	extra := ""
 	if cfg.Autopilot.Enabled {
 		extra = e.autopilotBriefSection(ctx, latest, findings)
+	} else if v := strings.TrimRight(e.failedVerifySection(ctx, latest), "\n"); v != "" {
+		// A failed verify command is the reason the task came back whether or
+		// not autopilot is on (autopilot's section above already carries it).
+		extra = v
 	}
 	if len(sections) == 0 && extra == "" {
 		return checkFeedback{}
