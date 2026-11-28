@@ -379,10 +379,23 @@ What does not change is the principle above: **autopilot never approves past a s
 - **The caps are the brake.** Rounds, agent minutes and measured dollars; a cap parks the run.
 - **Acceptance-criterion `verify` commands are model output, so they run only in the no-network
   check sandbox** (the table below), never on the host. With no `check.image` they do not run, and
-  the criteria stay `needs_manual` and a finding says nothing was run. A verify command added or
+  the criteria stay `needs_manual`, a finding says nothing was run, and the criterion reads
+  `verify skipped: no toolchain detected; set check.image` in the run report and the inbox. A verify command added or
   changed after the plan was approved is not run either.
   A change set that deletes, skips or edits what a verify command runs is a verify tamper finding,
   which goes back to the agent like any other fix.
+  A verify command that starts with `go test` must also have run a test: the harness reads
+  `go test -json` events to tell a pass from a filter that matched nothing. When later segments
+  follow (`go test ... && go run ./cmd/check`), the leading `go test` prints a random per-run
+  marker when it ends, and only events before it count, so code a later segment runs cannot print
+  a fake pass; if the marker is missing the criterion fails. Only `&&`, `||`, `;` and newline are
+  fenced. A pipe (`go test ... | cmd`) cannot be, because the piped-to command reads the marker and
+  controls all output, so a verify command that pipes `go test` fails with "go test is piped into
+  another command"; run `go test` on its own or join the next command with `&&`. A `go test`
+  whose output is redirected (`> out.txt`, alone or ahead of a later segment) fails the same way, and so
+  does any later segment with a lone `&`. The fence separates `go test` from later segments only:
+  the test binary is the agent's code too, so it is no defence against a test that lies about
+  itself (the `verify_hollow` review check and the tamper findings cover that).
 - **Nothing is written into your checkout.** The run works in a release worktree on `idea/<slug>`;
   an operation that writes refuses (`release worktree missing`) when that worktree is gone, rather
   than falling back to your checkout.

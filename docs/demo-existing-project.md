@@ -97,7 +97,7 @@ state    merged — merged idea/tiered-pricing-volume-discounts-above-10 into fe
 
 Requirements
   REQ-1   ◐ needs you  Deliver: Add tiered pricing: volume discounts above 10k calls
-      AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied
+      AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied (verify skipped: no toolchain detected; set check.image)
       AC-2 ◐ manual: delivered outcome 1 matching the described idea (synthetic demo: a person judges whether the idea was delivered)
 
 Commits  (harness commits are unsigned: commit.gpgsign=false)
@@ -143,7 +143,7 @@ git status --short
 ```
 
 ```text
-*   b62f8a1 Merge idea/tiered-pricing-volume-discounts-above-10: tiered pricing: volume discounts above 10k calls
+*   b62f8a1 Merge idea/tiered-pricing-volume-discounts-above-10: Add tiered pricing: volume discounts above 10k calls
 |\
 | * 9cf1a2b TASK-1: Implement Add tiered pricing: volume discounts above 10k calls [REQ-1] (CHG-1)
 |/
@@ -172,7 +172,7 @@ idea inbox
 
 ```text
 2 item(s) need you
-  manual:REQ-1#0  REQ-1 needs you: placeholder file written 1 hello.txt exists after the change set is applied
+  manual:REQ-1#0  REQ-1 needs you: placeholder file written 1 hello.txt exists after the change set is applied (verify skipped: no toolchain detected; set check.image)
       idea resolve manual:REQ-1#0 <1 Mark all criteria of REQ-1 verified | 2 Mark REQ-1 failed>
   manual:REQ-1#1  REQ-1 needs you: delivered outcome 1 matching the described idea
       idea resolve manual:REQ-1#1 <1 Mark all criteria of REQ-1 verified | 2 Mark REQ-1 failed>

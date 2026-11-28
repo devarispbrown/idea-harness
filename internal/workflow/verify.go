@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/store"
@@ -34,6 +35,7 @@ func (e *Engine) recordAutomatedEvidence(ctx context.Context, cs *domain.ChangeS
 	if err != nil {
 		return err
 	}
+	skipNote := e.verifySkipNote(cs.InitiativeID)
 	for _, req := range reqs {
 		for i := range req.AcceptanceCriteria {
 			key := domain.CriterionKey(req.ID, i)
@@ -66,6 +68,12 @@ func (e *Engine) recordAutomatedEvidence(ctx context.Context, cs *domain.ChangeS
 					ev.EvidenceDigest = resultsDigest
 				}
 				// A pass of a command no plan approval froze stays needs_manual.
+			} else if skipNote != "" && req.AcceptanceCriteria[i].MachineCheckable() {
+				// The command was never run because the sandbox has no image. Say
+				// so in the evidence, so the run report, the inbox and
+				// `idea release show` can tell this from a criterion that is
+				// manual by nature.
+				ev.Note = skipNote
 			}
 			if err := e.db.CreateVerificationEvidence(ctx, ev); err != nil {
 				return err
@@ -73,6 +81,48 @@ func (e *Engine) recordAutomatedEvidence(ctx context.Context, cs *domain.ChangeS
 		}
 	}
 	return nil
+}
+
+// verifySkipPrefix starts the evidence note, and the manual reason shown to a
+// person, of a criterion whose verify command was not run for want of a sandbox
+// image.
+const verifySkipPrefix = "verify skipped: "
+
+// verifySkipNote is the exact, actionable reason verify commands were not run
+// ("" when the project has an image to run them in). It is stored as the note of
+// the criterion's needs_manual evidence.
+func (e *Engine) verifySkipNote(initiativeID string) string {
+	if e.cfg.Check.Image != "" {
+		return ""
+	}
+	derived, evidence := detectToolchainImage(e.rootFor(initiativeID))
+	if derived != "" {
+		return ""
+	}
+	if strings.HasPrefix(evidence, "ambiguous toolchain") {
+		return verifySkipPrefix + evidence + "; set check.image"
+	}
+	return verifySkipPrefix + "no toolchain detected; set check.image"
+}
+
+// verifySkipNotes maps the key of each of r's criteria whose newest evidence
+// records a skipped verify command to that reason.
+func (e *Engine) verifySkipNotes(ctx context.Context, r domain.Requirement) map[string]string {
+	evs, err := e.db.ListEvidenceByRequirement(ctx, r.ID)
+	if err != nil {
+		return nil
+	}
+	latest := map[string]domain.VerificationEvidence{}
+	for _, ev := range evs { // oldest first
+		latest[ev.CriterionKey] = ev
+	}
+	out := map[string]string{}
+	for k, ev := range latest {
+		if ev.Status == domain.VerificationNeedsManual && strings.HasPrefix(ev.Note, verifySkipPrefix) {
+			out[k] = ev.Note
+		}
+	}
+	return out
 }
 
 // Coverage is a per-requirement verification-coverage summary (§70).

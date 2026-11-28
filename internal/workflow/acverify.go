@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -447,24 +448,60 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 	for _, v := range entries {
 		var rc checkRaw
 		desc := fmt.Sprintf("acceptance criterion %s verify passes", v.label())
-		runCmd, goJSON := v.Command, false
+		runCmd, goJSON, fence, unfenceable := v.Command, false, "", false
 		if j, ok := injectGoTestJSON(v.Command); ok {
 			// test2json gives an exact per-test result, which is what lets a
 			// filter that matched nothing (exit 0, nothing run) be told from a pass.
-			// Later segments of a compound command (`&& grep ...`) print into the
-			// same stream; the parser skips any line that is not an event.
 			runCmd, goJSON = j, true
+			// Later segments of a compound command (`&& go run ./cmd/check`)
+			// print into the same stream, and the code they run is the agent's:
+			// it could print lines shaped like test2json events. The leading
+			// go test is fenced with a per-run random marker, and only events
+			// before it are trusted.
+			fenced, marker, how := fenceGoTestJSON(j)
+			switch how {
+			case fenceSet:
+				runCmd, fence = fenced, marker
+			case fenceUnsafe:
+				unfenceable = true
+			}
 		}
 		f := e.checkCommand(ctx, cs, workRoot, "acceptance", "check.image", desc, runCmd, detectedCommand{}, &rc)
 		header := "criterion: " + v.Key + "\nrequirement: " + v.label() + "\ncommand: " + e.redactEvidence(v.Command) + "\n"
 		noTests := ""
 		output := rc.Output
 		if rc.Ran {
-			if goJSON {
+			events, trusted := splitGoTestFence(rc.Output, fence)
+			switch {
+			case fence != "" && trusted:
+				// Only go test's own stream is decoded as events. What later
+				// segments printed is shown and swept as plain text, so a line
+				// they forged cannot read as a test result in the evidence.
+				_, rest, _ := strings.Cut(rc.Output, fence+"\n")
+				output = goTestDisplay(events) + rest
+			case goJSON:
 				output = goTestDisplay(rc.Output)
 			}
 			if f.Severity == domain.SeverityObservation {
-				noTests = noTestsRan(v.Command, rc.Output, goJSON)
+				if unfenceable {
+					// A later segment that reads go test's stream (a pipe)
+					// controls all of the output: nothing in it is go test's for sure.
+					noTests = "no tests ran: go test is piped into another command, so its result cannot be confirmed; " +
+						"run go test on its own or join the next command with &&"
+				} else if goJSON && trusted && !gotest.LooksLikeJSON(events) {
+					// go test -json exited 0 yet printed no event (before the
+					// marker, when fenced): its stdout went somewhere else
+					// (> out.txt, >&2), so nothing shows a test ran, and whatever
+					// a later segment prints cannot stand in for it.
+					noTests = "no tests ran: go test's output was redirected, so its result cannot be confirmed; " +
+						"let go test print to stdout"
+				} else if fence != "" && !trusted {
+					// The group always prints the marker before the next
+					// operator runs; without it the stream cannot be told apart.
+					noTests = "no tests ran: the go test output could not be told apart from the rest of the command's"
+				} else {
+					noTests = noTestsRan(v.Command, events, goJSON)
+				}
 			}
 			exitLine := fmt.Sprintf("exit code %d", rc.ExitCode)
 			if strings.Contains(f.Evidence, "timed out after") {
@@ -547,12 +584,99 @@ func somethingPassed(output string) bool {
 	return false
 }
 
+// goTestFencePrefix starts the marker fenceGoTestJSON prints after the leading
+// go test of a compound verify command.
+const goTestFencePrefix = "IDEA_HARNESS_GO_TEST_END_"
+
+// fenceHow says what fenceGoTestJSON did with a command.
+type fenceHow int
+
+const (
+	// fenceNone: a single command, nothing after go test to fence off.
+	fenceNone fenceHow = iota
+	// fenceSet: the leading go test now prints the marker when it ends.
+	fenceSet
+	// fenceUnsafe: go test is followed by something that cannot be fenced
+	// (a pipe, whose next command reads the marker), so its stream must
+	// not be trusted at all.
+	fenceUnsafe
+)
+
+// fenceGoTestJSON wraps the leading go test segment of a compound command so
+// it prints a random marker line when it ends, keeping its exit status for the
+// operator that follows: `go test X -json && rest` becomes
+// `{ go test X -json; rc=$?; printf '%s\n' MARKER; (exit $rc); } && rest`.
+// Only stdout before the marker is go test's own stream; the marker is new per
+// run, so code a later segment runs cannot have known it when it was written.
+// Only the sequencing operators && || ; and newline are fenced, all of which
+// run the next command after the group has printed its marker, and only when
+// no later segment has anything scanShell refuses (a lone & would background
+// the group). Anything else (a pipe, or an operator scanShell learns later)
+// is fenceUnsafe. The fence separates go test from later segments only: the
+// test binary itself is the agent's code too, and the marker is not hidden
+// from it, so this is no boundary against a test that lies about itself
+// (verify_hollow and the tamper findings are).
+func fenceGoTestJSON(cmd string) (string, string, fenceHow) {
+	idx, ok := scanShell(cmd)
+	if !ok || idx < 0 {
+		return cmd, "", fenceNone
+	}
+	rest := cmd[idx:]
+	switch {
+	case strings.HasPrefix(rest, "&&"), strings.HasPrefix(rest, "||"),
+		strings.HasPrefix(rest, ";"), strings.HasPrefix(rest, "\n"):
+	default:
+		return cmd, "", fenceUnsafe
+	}
+	// Every later segment must be free of what scanShell refuses, a lone &
+	// above all: `{ group; } && true & forge` backgrounds the whole group,
+	// so the forged line can print before the marker.
+	for tail := rest; tail != ""; {
+		n := 1
+		if strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||") {
+			n = 2
+		}
+		tail = tail[n:]
+		j, ok := scanShell(tail)
+		if !ok {
+			return cmd, "", fenceUnsafe
+		}
+		if j < 0 {
+			break
+		}
+		tail = tail[j:]
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return cmd, "", fenceUnsafe
+	}
+	marker := goTestFencePrefix + hex.EncodeToString(b[:])
+	seg := strings.TrimRight(cmd[:idx], " \t")
+	return "{ " + seg + "; __ih_rc=$?; printf '%s\\n' '" + marker + "'; (exit $__ih_rc); } " + rest, marker, fenceSet
+}
+
+// splitGoTestFence returns the part of out that go test itself printed and
+// whether it can be trusted as go test's: all of out when there is no fence,
+// the text before the marker when the marker is there, and ("", false) when a
+// fence was set but its marker never came out.
+func splitGoTestFence(out, fence string) (string, bool) {
+	if fence == "" {
+		return out, true
+	}
+	before, _, found := strings.Cut(out, fence+"\n")
+	if !found {
+		return "", false
+	}
+	return before, true
+}
+
 // noTestsRan says why a command that exited 0 did not actually run a test, or "".
 // A criterion whose test the implementer never wrote is the default way for a
 // verify to "pass": go test -run matching nothing exits 0.
 func noTestsRan(cmd, output string, goJSON bool) string {
-	// The stream is not there when the command's own redirect took it
-	// (go test ./... > out.txt): the text check is all there is.
+	// Without -json (a command that is not a simple go test at the front)
+	// the text check is all there is. A redirected -json stream is failed
+	// by the caller before this is reached.
 	if !goJSON || !gotest.LooksLikeJSON(output) {
 		if noTestsRe.MatchString(output) && !somethingPassed(output) {
 			return "no tests ran: the output says no tests were found or run"

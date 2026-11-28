@@ -123,6 +123,7 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 			latest[ev.CriterionKey] = ev
 		}
 		rr := ReportRequirement{Code: r.Code, Title: oneLine(r.Statement, 100), Criteria: []ReportCriterion{}}
+		skipped := e.verifySkipNotes(ctx, r)
 		failed, needsYou := r.Status == domain.RequirementFailed, false
 		pass := 0
 		for i, ac := range r.AcceptanceCriteria {
@@ -151,6 +152,9 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 			default:
 				rc.Status = "needs_you"
 				needsYou = true
+				if rc.ManualReason == "" && rc.Command != "" {
+					rc.ManualReason = skipped[key]
+				}
 			}
 			if has && rc.Command != "" {
 				if m := exitCodeRe.FindStringSubmatch(ev.Note); m != nil {

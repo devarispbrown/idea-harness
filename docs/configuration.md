@@ -268,7 +268,10 @@ requirement the change set's task implements:
   `needs_manual` for a person;
 - with no `check.image` and no detectable toolchain, the commands are **not run** (and never run on
   the host): an advisory finding says so and the criteria stay `needs_manual`. Unlike build and
-  tests, this does not reject the change set;
+  tests, this does not reject the change set. The run report, `idea release show`, `idea inbox`
+  and the report API's `manual_reason` carry the exact reason, `verify skipped: no toolchain
+  detected; set check.image` (or `verify skipped: ambiguous toolchain: more than one recognized: <markers>; set
+  check.image` when more than one toolchain is detected);
 - the commands are **frozen at plan approval** (the commands and a digest of them are recorded, in
   the harness database); the check phase runs the frozen ones, and a requirement edited afterwards
   gets an advisory finding;

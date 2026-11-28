@@ -212,6 +212,31 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`idea init` run twice in one folder no longer makes a second project.** Every init registered a
+  fresh project id for the same directory, so the folder ended up with several registry rows and a
+  different id each time. Registration is now idempotent by folder: the path is made absolute,
+  cleaned and symlink-resolved, an existing project for it is returned (its name kept), and only a new
+  folder gets a new id. Duplicate rows already in `global.db` are deliberately left in place, not
+  deleted and not covered by a unique index: each id owns its own per-project state under
+  `projects/<id>/`, which a registry-only migration cannot inspect, so removing a row could orphan
+  initiatives. Lookup resolves such a folder to its oldest row.
+- **A later segment of a compound verify command can no longer fake a test run.** For
+  `go test -run TestX ./... && go run ./cmd/check`, the "no tests ran" check read every
+  test2json-shaped line in the combined output, so code run by the trailing segment (the agent's)
+  could print a pass for a TestX that does not exist. The leading `go test` is now fenced with a
+  random marker printed when it ends (its exit status kept for the operator that follows), and only
+  events before the marker count, and decoded evidence shows only those. If the marker is missing the criterion
+  fails. Only `&&`, `||`, `;` and newline are fenced. A pipe (`go test ... | cmd`) cannot be, since
+  the piped-to command reads the marker, so a verify command that pipes `go test` now fails with
+  "go test is piped into another command". A `go test` whose output is redirected (`> out.txt`,
+  alone or before `&& cat out.txt`) and a later segment with a lone `&` also fail. A single `go test` is unchanged.
+- **The auto-merge commit subject keeps the idea's leading verb.** The release merge was titled
+  from the UI short title, which drops "add", "build", "create", "implement" and "make", so
+  "Add a Reverse(s string) string function..." merged as "Merge idea/<slug>: a Reverse(s
+  string)...". The subject now comes from `domain.CommitSubject`, which drops only first-person
+  and politeness lead-ins ("I want to", "please", "let's"), keeps the verb, capitalizes it and
+  trims at a word boundary. The short title shown in the UI is unchanged. Per-task commits use the
+  task title and were not affected.
 - **A task that is already satisfied no longer parks an autopilot run.** In a third real-model run
   TASK-1 implemented REQ-1 with its tests and all three criteria passed, but the planner also made
   TASK-2, "Independently verify and harden", which changed nothing. The no-op change set counted as
