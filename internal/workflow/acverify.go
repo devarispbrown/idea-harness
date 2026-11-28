@@ -488,6 +488,12 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 					// controls all of the output: nothing in it is go test's for sure.
 					noTests = "no tests ran: go test is piped into another command, so its result cannot be confirmed; " +
 						"run go test on its own or join the next command with &&"
+				} else if fence != "" && trusted && !gotest.LooksLikeJSON(events) {
+					// go test exited 0 yet printed no event before the marker: its
+					// stdout went somewhere else (> out.txt, >&2), and whatever a
+					// later segment prints cannot stand in for it.
+					noTests = "no tests ran: go test's output was redirected, so its result cannot be confirmed; " +
+						"let go test print to stdout"
 				} else if fence != "" && !trusted {
 					// The group always prints the marker before the next
 					// operator runs; without it the stream cannot be told apart.
@@ -602,8 +608,13 @@ const (
 // Only stdout before the marker is go test's own stream; the marker is new per
 // run, so code a later segment runs cannot have known it when it was written.
 // Only the sequencing operators && || ; and newline are fenced, all of which
-// run the next command after the group has printed its marker. Anything else
-// (a pipe, or an operator scanShell learns later) is fenceUnsafe.
+// run the next command after the group has printed its marker, and only when
+// no later segment has anything scanShell refuses (a lone & would background
+// the group). Anything else (a pipe, or an operator scanShell learns later)
+// is fenceUnsafe. The fence separates go test from later segments only: the
+// test binary itself is the agent's code too, and the marker is not hidden
+// from it, so this is no boundary against a test that lies about itself
+// (verify_hollow and the tamper findings are).
 func fenceGoTestJSON(cmd string) (string, string, fenceHow) {
 	idx, ok := scanShell(cmd)
 	if !ok || idx < 0 {
@@ -615,6 +626,24 @@ func fenceGoTestJSON(cmd string) (string, string, fenceHow) {
 		strings.HasPrefix(rest, ";"), strings.HasPrefix(rest, "\n"):
 	default:
 		return cmd, "", fenceUnsafe
+	}
+	// Every later segment must be free of what scanShell refuses, a lone &
+	// above all: `{ group; } && true & forge` backgrounds the whole group,
+	// so the forged line can print before the marker.
+	for tail := rest; tail != ""; {
+		n := 1
+		if strings.HasPrefix(tail, "&&") || strings.HasPrefix(tail, "||") {
+			n = 2
+		}
+		tail = tail[n:]
+		j, ok := scanShell(tail)
+		if !ok {
+			return cmd, "", fenceUnsafe
+		}
+		if j < 0 {
+			break
+		}
+		tail = tail[j:]
 	}
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

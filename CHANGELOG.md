@@ -228,7 +228,8 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   events before the marker count, and decoded evidence shows only those. If the marker is missing the criterion
   fails. Only `&&`, `||`, `;` and newline are fenced. A pipe (`go test ... | cmd`) cannot be, since
   the piped-to command reads the marker, so a verify command that pipes `go test` now fails with
-  "go test is piped into another command". A single `go test` is unchanged.
+  "go test is piped into another command". A redirected leading `go test` (`> out.txt && cat
+  out.txt`) and a later segment with a lone `&` also fail. A single `go test` is unchanged.
 - **The auto-merge commit subject keeps the idea's leading verb.** The release merge was titled
   from the UI short title, which drops "add", "build", "create", "implement" and "make", so
   "Add a Reverse(s string) string function..." merged as "Merge idea/<slug>: a Reverse(s

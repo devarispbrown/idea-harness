@@ -42,7 +42,7 @@ func NormalizeRootPath(p string) string {
 // is not registered.
 func (db *DB) FindProjectByRoot(ctx context.Context, rootPath string) (ProjectRecord, bool, error) {
 	want := NormalizeRootPath(rootPath)
-	all, err := db.ListProjects(ctx) // ORDER BY created_at ASC
+	all, err := db.ListProjects(ctx) // ORDER BY created_at, rowid
 	if err != nil {
 		return ProjectRecord{}, false, err
 	}
@@ -90,7 +90,7 @@ func (db *DB) RegisterProject(ctx context.Context, name, rootPath, projectID str
 
 // ListProjects returns all registered projects.
 func (db *DB) ListProjects(ctx context.Context) ([]ProjectRecord, error) {
-	rows, err := db.SQL().QueryContext(ctx, `SELECT id, name, root_path, project_id, created_at, updated_at FROM projects ORDER BY created_at ASC`)
+	rows, err := db.SQL().QueryContext(ctx, `SELECT id, name, root_path, project_id, created_at, updated_at FROM projects ORDER BY created_at ASC, rowid ASC`)
 	if err != nil {
 		return nil, err
 	}

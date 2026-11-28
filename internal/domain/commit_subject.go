@@ -21,13 +21,14 @@ var subjectLeadIns = []string{
 // trimmed at a word boundary. Same input, same output. Returns "" for blank
 // input. GenerateShortTitle remains the UI label.
 func CommitSubject(idea string) string {
-	s := strings.TrimSpace(idea)
+	s := strings.TrimSpace(strings.ReplaceAll(idea, "’", "'"))
 	for {
 		lower := strings.ToLower(s)
 		stripped := false
 		for _, lead := range subjectLeadIns {
-			if strings.HasPrefix(lower, lead) {
-				s = strings.TrimSpace(s[len(lead):])
+			bare := strings.TrimSuffix(lead, " ")
+			if strings.HasPrefix(lower, lead) || strings.HasPrefix(lower, bare+", ") {
+				s = strings.TrimLeft(strings.TrimSpace(s[len(bare):]), ", ")
 				stripped = true
 				break
 			}
@@ -42,7 +43,8 @@ func CommitSubject(idea string) string {
 	}
 	out := TrimToWordBoundary(clause, 60)
 	r := []rune(out)
-	if len(r) > 0 {
+	// Leave names like iOS or eBay alone: their second letter is upper case.
+	if len(r) > 0 && (len(r) == 1 || !unicode.IsUpper(r[1])) {
 		r[0] = unicode.ToUpper(r[0])
 	}
 	return string(r)

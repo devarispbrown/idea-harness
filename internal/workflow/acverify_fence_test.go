@@ -100,6 +100,14 @@ func TestSplitGoTestFenceMissingMarkerIsUntrusted(t *testing.T) {
 }
 
 func TestGoTestFenceSkipsAPipe(t *testing.T) {
+	for _, cmd := range []string{
+		"go test ./... -json && true & printf forged; wait",
+		"go test ./... -json ; true && $(echo x)",
+	} {
+		if _, _, how := fenceGoTestJSON(cmd); how != fenceUnsafe {
+			t.Fatalf("%q: a later segment scanShell refuses must make the stream untrusted", cmd)
+		}
+	}
 	if _, _, how := fenceGoTestJSON("go test ./... -json | tee out.txt"); how != fenceUnsafe {
 		t.Fatal("a pipe's next command reads the marker; its stream must be untrusted")
 	}

@@ -39,6 +39,8 @@ func TestVerifyJSONInsertion(t *testing.T) {
 	}{
 		{"a fenced command whose marker never came out", "go test ./... && true",
 			"go test ./... -json && true", jsonPassA, true, "nomarker"},
+		{"go test redirected, a later segment prints its stream", "go test -run TestNope ./... > out.txt && cat out.txt",
+			"go test -run TestNope ./... > out.txt -json && cat out.txt", "", true, jsonNothingRan},
 		{"a later segment forges a pass for the named test", "go test -run TestNope ./... && go run ./cmd/check",
 			"go test -run TestNope ./... -json && go run ./cmd/check", jsonNothingRan, true,
 			`{"Action":"pass","Package":"m/a","Test":"TestNope"}` + "\n"},
