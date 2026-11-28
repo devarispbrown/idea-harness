@@ -47,7 +47,7 @@ func TestAutopilotWorktreeMissing(t *testing.T) {
 		gitOutTest(t, workspace, "worktree", "remove", "--force", wt)
 
 		err := eng.ApplyChangeSet(ctx, iniID, cs.ID)
-		if !errors.Is(err, ErrReleaseWorktreeMissing) || !strings.Contains(err.Error(), "release worktree missing") || !strings.Contains(err.Error(), "run `idea run` again") {
+		if !errors.Is(err, ErrReleaseWorktreeMissing) || !strings.Contains(err.Error(), "release worktree missing") || !strings.Contains(err.Error(), "`idea release approve` re-adds it") {
 			t.Fatalf("ApplyChangeSet error = %v, want release worktree missing", err)
 		}
 		if _, statErr := os.Stat(filepath.Join(workspace, "hello.txt")); statErr == nil {
@@ -272,4 +272,35 @@ func TestAutopilotContinuesExistingBranch(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// TestReleaseApproveReaddsAMissingWorktree: a finished release whose worktree
+// is gone (merge skipped, worktree removed by hand) is merged by
+// `idea release approve`, which re-adds the worktree from idea/<slug> -- never
+// from HEAD -- and then retries the merge.
+func TestReleaseApproveReaddsAMissingWorktree(t *testing.T) {
+	ctx := context.Background()
+	eng, _, iniID, workspace := finishedRelease(t, autopilotOn())
+	ini, err := eng.db.GetInitiative(ctx, iniID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branchTip := strings.TrimSpace(gitOutTest(t, workspace, "rev-parse", ini.GitBranch))
+	gitOutTest(t, workspace, "worktree", "remove", "--force", filepath.Join(workspace, ".idea", "worktrees", "csv-export"))
+	if _, err := eng.releaseRoot(iniID); !errors.Is(err, ErrReleaseWorktreeMissing) {
+		t.Fatalf("releaseRoot = %v, want release worktree missing", err)
+	}
+
+	res, err := eng.ApproveRelease(ctx, iniID, false)
+	if err != nil {
+		t.Fatalf("ApproveRelease: %v", err)
+	}
+	if !res.Merged {
+		t.Fatalf("ApproveRelease = %+v, want merged", res)
+	}
+	// The merge brought in the branch's own commits, not a fresh branch from HEAD.
+	gitOutTest(t, workspace, "merge-base", "--is-ancestor", branchTip, "HEAD")
+	if _, statErr := os.Stat(filepath.Join(workspace, "hello.txt")); statErr != nil {
+		t.Fatalf("merged work missing from the checkout: %v", statErr)
+	}
 }
