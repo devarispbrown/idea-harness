@@ -143,7 +143,7 @@ git status --short
 ```
 
 ```text
-*   b62f8a1 Merge idea/tiered-pricing-volume-discounts-above-10: tiered pricing: volume discounts above 10k calls
+*   b62f8a1 Merge idea/tiered-pricing-volume-discounts-above-10: Add tiered pricing: volume discounts above 10k calls
 |\
 | * 9cf1a2b TASK-1: Implement Add tiered pricing: volume discounts above 10k calls [REQ-1] (CHG-1)
 |/

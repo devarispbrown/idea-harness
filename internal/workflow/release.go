@@ -470,9 +470,14 @@ func (e *Engine) finishReleaseInner(ctx context.Context, initiativeID string, ex
 	if e.alreadyMerged(ctx, out) {
 		out.Merged = true
 	} else {
-		title := ini.ShortTitle
+		// A git subject keeps the idea's leading verb ("Add ..."); ShortTitle
+		// drops it because it is a UI label.
+		title := domain.CommitSubject(ini.Description)
 		if title == "" {
-			title = ini.Title
+			title = domain.CommitSubject(ini.Title)
+		}
+		if title == "" {
+			title = ini.ShortTitle
 		}
 		msg := fmt.Sprintf("Merge %s: %s", out.Branch, sanitizeCommitTitle(title))
 		res, err := git.MergeRelease(ctx, e.workspaceRoot, out.Branch, out.StartBranch, msg)
