@@ -1010,6 +1010,10 @@ paths:
         reason. A cap that is still reached parks the run again at once and says so. Returns the
         status after the driver was started.
 
+        `400` for a body that is not valid JSON. `409` when `task` names a task that is not
+        parked, when the initiative is busy (an operation holds it: `ErrInitiativeBusy`), and in
+        the cases below.
+
         Refused with `409` when autopilot is off for the project, or the run is parked on
         something resuming cannot clear: the PRD or plan review (approve or revise it), or the
         measured-dollar budget (raise it).
@@ -1020,6 +1024,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AutopilotStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1044,7 +1049,8 @@ paths:
         With `pr: true`, pushes the branch and opens a pull request through the same code as
         `POST /initiatives/{id}/pr`; `pr_url` is set and the release is not merged.
 
-        `409` when the initiative has no release worktree (it was merged, discarded, or never ran
+        A branch that is already merged answers `200` with `merged: true` (nothing is merged
+        again). `409` when the initiative has no release branch (it was discarded, or never ran
         under autopilot), while a driver is still working on it, and for `pr: true` when the
         branch is already merged or has no commits the start branch lacks (the message says
         which).
@@ -1104,7 +1110,7 @@ paths:
         Aggregates what already exists: open decisions and questions, open blocking findings,
         parked tasks (with the `JudgmentReason`), criteria that need a person (`needs_manual`) and
         a release that waits for approval (`release_gate` is on, or the automatic merge was
-        skipped). Each item carries the `actions` that resolve it, which are calls the API already
+        skipped), plus change sets awaiting review (`kind: change_set`). Each item carries the `actions` that resolve it, which are calls the API already
         has; a client performs an action by sending `method` `path` with `body`.
 
         `?initiative=<id>` limits the list to one initiative. Oldest first. A failed initiative lists

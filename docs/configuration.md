@@ -1121,8 +1121,9 @@ apply, revert, commits and the product graph. Autopilot never commits in your ow
 - Dependencies that git ignores (`node_modules`, a virtualenv) are not in a fresh worktree. Install
   them with the existing `verify.setup.prepare` step.
 - If the worktree is removed behind the harness's back, apply, revert and restore refuse with
-  "release worktree missing" rather than write into your checkout; `idea run` recreates it from
-  the initiative's branch. Enabling autopilot on an initiative that already has an `idea/<slug>`
+  "release worktree missing" rather than write into your checkout; `idea release approve` re-adds it
+  from the initiative's branch and merges a finished release, and `idea run` recreates it for one
+  still being built. Enabling autopilot on an initiative that already has an `idea/<slug>`
   branch (from `git.branch_per_initiative`) continues that branch in the worktree, or, when it is
   checked out in your checkout, starts `idea/<slug>-2` from its tip.
 - Harness commits and merges are **unsigned**: `commit.gpgsign` and `tag.gpgsign` are forced off for

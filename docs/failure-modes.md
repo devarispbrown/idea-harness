@@ -305,7 +305,8 @@ one, the earlier failure is not repeated.
 | nothing at all | The change set was rejected for blast radius or a secret in its own content, so no check ran; or a check could not run (no `check.image`, Docker unavailable). |
 
 **Recovery:** run the task again. If the failure is not yours to fix, say so in the note:
-`idea run --note "the tests already fail on main; leave them"`.
+`idea run --note "the tests already fail on main; leave them"` (autopilot off; under autopilot,
+`idea run --retry --note "…"` after a failure, or `idea steer current "…"` while a run is live).
 
 ## 7. Autopilot stopped, parked a task, or did not merge
 
@@ -327,9 +328,10 @@ in your checkout has been touched, because autopilot writes only into the releas
 | `budget_exceeded` | The measured-dollar cap (`budget`) is spent. Autopilot cannot be resumed past it (`ErrNotResumable`). | Raise the cap (`idea budget --set <usd>`); the run resumes by itself. |
 | any other reason (`prd_review`, `plan_review`, `plan_dependencies`, `verification`) | The run is waiting on a judgment autopilot does not make. | `idea inbox` says what to decide; resolve it, then `idea run`. |
 
-A resume request on a run that is not parked, or whose parked task is unknown, is refused with
-`409` (`POST …/autopilot/resume`, see [api.md](api.md)); one while an operation holds the initiative
-is `409` busy.
+`POST …/autopilot/resume` (see [api.md](api.md)) with a task that is not parked is refused with
+`409`, as is a run waiting on a judgment autopilot does not make or on the spent dollar budget, and
+a request while an operation holds the initiative (`409` busy). With no task named it answers `200`
+and starts the driver, whether or not anything was parked.
 
 **The merge was skipped.** The run finished (`complete`), but `idea/<slug>` was not merged into the
 branch it started from. `idea release show` and `idea status` give the reason, and the commits stay
@@ -345,21 +347,25 @@ on the branch. The reasons the code records:
   in your checkout: …`, `merging idea/<slug> into Y would conflict`: put your checkout back on the
   start branch and clean (commit or stash your own changes), then `idea release approve`. A
   conflicting merge is aborted and leaves your checkout as it was; resolve it with `git merge idea/<slug>`
-  yourself, or discard the work with `idea release discard`.
+  yourself, or open a pull request with `idea release approve --pr`. `idea release discard` refuses an
+  unmerged branch; to throw the work away, delete the branch with `git branch -D idea/<slug>`.
 - `the release started on a detached HEAD, so there is no branch to merge into`: merge the branch by
   hand, or `idea release approve --pr`.
 
-`idea release discard` removes the release worktree and deletes its branch, and refuses while the
-branch is not merged (merged work stays in your branch).
+`idea release discard` is for a branch that is already merged: it removes the release worktree and
+deletes the branch, and refuses while the branch has commits its start branch lacks (the error says
+to merge it, open a pull request, or `git branch -D idea/<slug>` if you want them gone).
 
 **A missing release worktree.** If `.idea/worktrees/<slug>` was deleted by hand, anything that
 writes to the release (apply, revert, restore) refuses instead of falling back to your checkout:
 
 ```
-release worktree missing: .idea/worktrees/csv-export for idea/csv-export is gone; run `idea run` again to recreate it from the branch
+release worktree missing: .idea/worktrees/csv-export for idea/csv-export is gone; `idea release approve` re-adds it from the branch and merges a finished release, and `idea run` recreates it for one still being built
 ```
 
-`idea run` recreates the worktree from the existing branch, so the commits are kept. The other
+`idea release approve` re-adds the worktree from the existing `idea/<slug>` branch (never from
+HEAD, so the commits are kept) and retries the merge; for an initiative still being built, `idea
+run` recreates it the same way. The other
 refusal, `release worktree missing: autopilot is on and this initiative has none, so nothing is
 written into your checkout`, means the initiative was started with autopilot off; either set
 `autopilot.enabled: false` in `harness.yaml` to finish it in your checkout, as before, or start a

@@ -183,7 +183,7 @@ would show it moved (`MET-1`, …), the core **requirements** (`REQ-1`, `REQ-2`,
 measurable acceptance criteria and the objectives it serves, **decisions** (`DEC-1`, …) the team asks
 you to confirm, and any **open questions** and **review findings** still needing your judgment. The
 review checks that chain: a requirement serving no objective, or an objective nothing can measure, is
-a high finding (a PRD with no objectives at all gets one medium finding instead). `idea objectives` and `idea metrics` list them;
+a high finding (a PRD with no objectives at all gets one medium finding instead). `idea objectives` and `idea metrics` list them (both need `experimental.outcomes`);
 [configuration.md](configuration.md#drift) has the drift rules.
 
 > **On the no-key path, most of that is empty by construction.** The demo provider emits exactly
@@ -398,7 +398,7 @@ Same commands, same gates, same graph — different content:
   `openai/gpt-5.6-luna`, before the review convergence rules
   ([`review.convergence`](configuration.md#review-convergence)) existed: the PRD review did not
   converge in 2 of 2 runs and the plan review raised blocking findings in 2 of 2, so the sequence
-  stopped twice for a human before it reached `idea review`. Those numbers describe the old loop and
+  stopped twice for a human before it reached `idea approve CHG-n`. Those numbers describe the old loop and
   need re-measuring with `idea eval --model <provider/model>`; the new rules have so far only been
   verified against the deterministic scripted provider. `idea new` and `idea run` each name the command that moves it on — `idea approve PRD`
   or `idea reject PRD` for the PRD, `idea approve PLAN` or `idea reject PLAN` for the plan — and you

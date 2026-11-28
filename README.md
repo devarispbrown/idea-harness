@@ -143,7 +143,7 @@ change set or a check's output, an escape from the workspace, a command that wou
 machine, or a corrupt blob. Autopilot never approves past a hard deny. A task that still fails
 after `max_rounds_per_task` agent runs (3) is parked as `fix_rounds_exhausted`; the tasks that do
 not depend on it go on. A **cap** parks the whole run: `max_release_minutes` (60 agent minutes) or
-`max_rounds_per_release` (default `3 × tasks`), and the `$20` per-initiative budget, which counts
+`max_rounds_per_release` (default `3 × tasks`, at most 30), and the `$20` per-initiative budget, which counts
 only spend the agent reports (the minute cap works for every agent). Raise a cap and the run
 resumes with its rounds kept. Gates are opt-in: `prd_gate`, `plan_gate` and `release_gate` bring
 back a stop for you, and `auto_merge: false` leaves the finished branch for `idea release approve`

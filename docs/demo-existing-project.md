@@ -196,8 +196,8 @@ idea release discard
 `git revert` removes `hello.txt` again and leaves `src/billing.py` as it was. `idea release
 discard` removes the leftover `idea/<slug>` branch and its worktree; it refuses while the branch
 is not merged. If you had set `auto_merge: false`, the run would stop at `idea release show`, and
-`idea release approve` (or `idea release approve --pr` for a pull request) merges it, or
-`idea release discard` throws the branch away with nothing merged.
+`idea release approve` (or `idea release approve --pr` for a pull request) merges it. To throw an unmerged branch away, delete it yourself with
+`git branch -D idea/<slug>`: `idea release discard` refuses a branch with unmerged commits.
 
 ### The manual path on an existing repository
 
