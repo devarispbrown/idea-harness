@@ -100,7 +100,7 @@ state    merged — merged idea/a-small-recipe-sharing-cli into main
 
 Requirements
   REQ-1   ◐ needs you  Deliver: A small recipe sharing CLI
-      AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied
+      AC-1 ◐ manual: placeholder file written 1 hello.txt exists after the change set is applied (verify skipped: no toolchain detected; set check.image)
       AC-2 ◐ manual: delivered outcome 1 matching the described idea (synthetic demo: a person judges whether the idea was delivered)
 
 Commits  (harness commits are unsigned: commit.gpgsign=false)
@@ -134,8 +134,10 @@ and how, what is still waiting for you (a criterion only a person can judge), th
 spend and what could not be measured.
 
 The two `◐ manual` criteria above are why the demo run ends with "2 item(s) need you": a default
-project has no `check.image`, so a criterion's `verify` command is skipped and the criterion stays
-for a person. With a `check.image` set in `harness.yaml` (or a toolchain the harness detects), the
+project has no `check.image` and no toolchain the harness can detect, so a criterion's `verify`
+command is skipped and the criterion stays for a person. The report says so in the line itself:
+`verify skipped: no toolchain detected; set check.image`. The demo does not set an image because
+running the command needs a container image, which a no-key, offline first run does not have. With a `check.image` set in `harness.yaml` (or a toolchain the harness detects), the
 criterion that has a `verify` command becomes machine-checked and shows `✓ <command> (exit 0)`.
 
 **What stops it.** A **hard stop** parks a task at once, with no fix round: a credential in the

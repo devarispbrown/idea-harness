@@ -379,7 +379,8 @@ What does not change is the principle above: **autopilot never approves past a s
 - **The caps are the brake.** Rounds, agent minutes and measured dollars; a cap parks the run.
 - **Acceptance-criterion `verify` commands are model output, so they run only in the no-network
   check sandbox** (the table below), never on the host. With no `check.image` they do not run, and
-  the criteria stay `needs_manual` and a finding says nothing was run. A verify command added or
+  the criteria stay `needs_manual`, a finding says nothing was run, and the criterion reads
+  `verify skipped: no toolchain detected; set check.image` in the run report and the inbox. A verify command added or
   changed after the plan was approved is not run either.
   A change set that deletes, skips or edits what a verify command runs is a verify tamper finding,
   which goes back to the agent like any other fix.

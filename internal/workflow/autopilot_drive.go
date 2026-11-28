@@ -1143,13 +1143,18 @@ func (e *Engine) reportBaseFrom(ctx context.Context, initiativeID string, entrie
 		if err != nil {
 			return nil, err
 		}
+		skipped := e.verifySkipNotes(ctx, r)
 		for i, ac := range r.AcceptanceCriteria {
 			key := domain.CriterionKey(r.ID, i)
 			if manual[key] && !passed[key] {
+				reason := ac.ManualReason
+				if reason == "" && ac.MachineCheckable() {
+					reason = skipped[key]
+				}
 				rep.ManualCriteria = append(rep.ManualCriteria, ManualCriterion{
 					Requirement: r.Code, Key: key,
 					Text:         strings.TrimSpace(ac.Metric + " " + ac.Target + " " + ac.Condition),
-					ManualReason: ac.ManualReason,
+					ManualReason: reason,
 				})
 			}
 		}
