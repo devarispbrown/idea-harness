@@ -212,6 +212,19 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A task now owns everything its acceptance criteria need, tests included.** A second real-model
+  autopilot run planned "implement Reverse" and "add Reverse unit coverage" as two tasks while
+  Reverse's own criterion ran `go test -run '^TestReverse$'`. The first task's agent left tests to
+  the second ("Did not modify the dependent test"), the criterion failed with "no tests ran" in both
+  rounds, and the task parked as `fix_rounds_exhausted`. The implementation brief now lists the
+  verify command of every criterion of the requirements the task implements and states that the
+  task is done only when they pass, whatever they need, even if another task also covers tests. A
+  fix round repeats the rule and names each failing command with its exit code and output, with or
+  without autopilot (it was autopilot-only). Both go through the existing redaction and size caps.
+  The `engineering_lead` contract (1.2.0) and the `product_manager` contract (1.5.0) now say a
+  requirement's verify commands must be satisfiable by the tasks that implement it, and plan review
+  gains an advisory `verify_test_missing` finding for a `-run` pattern that no test in the
+  repository matches and no implementing task mentions. It never blocks approval.
 - **A compound verify command no longer fails with `grep: invalid option -- 'j'`.** The harness
   appended ` -json` to the end of any verify or `test_cmd` string that began with `go test`, so
   `go test ./... && grep -q x .` ran `grep -q x . -json`, failed with exit 2 in every round and

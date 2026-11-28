@@ -307,6 +307,20 @@ func (e *Engine) autopilotBriefSection(ctx context.Context, latest domain.Change
 		b.WriteString("\n")
 	}
 
+	b.WriteString(e.failedVerifySection(ctx, latest))
+	out := b.String()
+	if len(out) > apBriefMax {
+		out = out[:apBriefMax] + "\n... (cut)\n"
+	}
+	return strings.TrimRight(out, "\n")
+}
+
+// failedVerifySection lists the acceptance criteria whose verify command ran
+// and failed on the change set, each with its command, exit code and output
+// tail, and says whose job it is to make them pass. "" when none failed. It is
+// part of the fix-round brief with or without autopilot.
+func (e *Engine) failedVerifySection(ctx context.Context, latest domain.ChangeSet) string {
+	var b strings.Builder
 	results, _, err := e.verifyResultsFor(ctx, latest.ID)
 	if err == nil {
 		keys := make([]string, 0, len(results))
@@ -327,11 +341,10 @@ func (e *Engine) autopilotBriefSection(ctx context.Context, latest domain.Change
 			}
 		}
 	}
-	out := b.String()
-	if len(out) > apBriefMax {
-		out = out[:apBriefMax] + "\n... (cut)\n"
+	if b.Len() > 0 {
+		b.WriteString(criteriaOwnershipSentence + "\n")
 	}
-	return strings.TrimRight(out, "\n")
+	return b.String()
 }
 
 // criterionLabel turns a criterion key ("<requirement id>:<index>") into
