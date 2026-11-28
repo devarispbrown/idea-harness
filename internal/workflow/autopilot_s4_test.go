@@ -358,6 +358,14 @@ func TestAutopilotInbox(t *testing.T) {
 	if res := f.drive(); res.Outcome != DriveParked {
 		t.Fatalf("outcome = %s (%s)", res.Outcome, res.Why)
 	}
+	// Autopilot took the decision (its recommendation names one option); a
+	// person reopens it, which is what puts it back in the inbox.
+	if got := decisionByID(t, f, dec.ID); got.ResolvedBy != store.ActorAutopilot {
+		t.Fatalf("decision = %+v, want resolved by autopilot", got)
+	}
+	if err := f.db.ReopenDecision(ctx, dec.ID, store.HumanActor); err != nil {
+		t.Fatal(err)
+	}
 
 	items, err := f.eng.Inbox(ctx, f.iniID)
 	if err != nil {
