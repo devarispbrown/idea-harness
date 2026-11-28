@@ -966,6 +966,10 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 			})
 		}
 
+		if f, ok := reviewOnlyTaskFinding(t); ok {
+			out = append(out, f)
+		}
+
 		combined := t.Title + " " + t.Statement
 		for _, code := range supersededCodes {
 			if mentionsCode(combined, code) {

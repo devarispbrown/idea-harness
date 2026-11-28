@@ -42,6 +42,10 @@ const (
 	apEvResumed = "autopilot.resumed"
 	apEvDone    = "autopilot.finished"
 	apEvDecided = "autopilot.decided" // an open question or decision autopilot answered
+	// apEvSatisfied: a task whose change set was a NoOp, with every requirement
+	// it implements already satisfied, was marked done with nothing to change.
+	// It is also what lets the task's dependents run (taskDependenciesApplied).
+	apEvSatisfied = "autopilot.satisfied"
 
 	// Events the run emits for what reads them (the notification bus, the web
 	// UI's event stream) rather than for its own bookkeeping. The first four
@@ -55,9 +59,10 @@ const (
 	apEvMergeSkip  = "autopilot.merge_skipped"
 	apEvComplete   = "autopilot.complete"
 
-	apOutcomeApplied = "applied"
-	apOutcomeFix     = "fix"
-	apOutcomeParked  = "parked"
+	apOutcomeApplied   = "applied"
+	apOutcomeFix       = "fix"
+	apOutcomeParked    = "parked"
+	apOutcomeSatisfied = "satisfied"
 
 	// apMaxSteps bounds one DriveAutopilot call. Every step either changes the
 	// initiative or ends the call; this is the backstop for one that does not.
@@ -165,9 +170,11 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 }
 
 type apTaskState struct {
-	Code       string
-	Rounds     int
-	Parked     bool
+	Code   string
+	Rounds int
+	Parked bool
+	// Satisfied: autopilot closed the task as satisfied with nothing to change.
+	Satisfied  bool
 	Last       []string // signals of the last round that failed; nil after a success
 	ParkReason domain.JudgmentReason
 	ParkWhy    string
@@ -221,6 +228,11 @@ func apFold(entries []apEntry) apState {
 			} else {
 				t.Last = en.Rec.Signals
 			}
+		case apEvSatisfied:
+			if en.Rec.TaskID != "" {
+				t := task(en.Rec)
+				t.Satisfied, t.Last = true, nil
+			}
 		case apEvPark:
 			if en.Rec.TaskID == "" {
 				st.RunPark = en.Rec.Reason
@@ -234,7 +246,7 @@ func apFold(entries []apEntry) apState {
 				continue
 			}
 			t := task(en.Rec)
-			t.Parked, t.Rounds, t.Last, t.Limit = false, 0, nil, en.Rec.Round
+			t.Parked, t.Satisfied, t.Rounds, t.Last, t.Limit = false, false, 0, nil, en.Rec.Round
 		case apEvReplan:
 			st.Replans++
 		case apEvPaused:
@@ -637,6 +649,12 @@ func (e *Engine) apSettleOne(ctx context.Context, initiativeID string, task doma
 		return e.apParkTask(ctx, initiativeID, task, cs, a.Park, a.Why, a.Signals)
 	}
 
+	if ok, why, err := e.apSatisfiedNoOp(ctx, cs, a); err != nil {
+		return err
+	} else if ok {
+		return e.apMarkSatisfied(ctx, initiativeID, task, cs, why)
+	}
+
 	signals := append([]string(nil), a.Signals...)
 	if a.Clean && cs.Status == domain.ChangeSetReviewRequired {
 		if err := e.db.TransitionChangeSet(ctx, cs.ID, domain.ChangeSetReviewRequired, domain.ChangeSetApproved, store.ActorAutopilot); err != nil {
@@ -963,6 +981,13 @@ type AutopilotDecided struct {
 	Chosen string `json:"chosen"`
 }
 
+// AutopilotSatisfied is one task closed as satisfied with nothing to change.
+type AutopilotSatisfied struct {
+	Task      string `json:"task"`
+	ChangeSet string `json:"change_set,omitempty"`
+	Why       string `json:"why"`
+}
+
 // AutopilotReport is what a run did, from the journal and the run records: the
 // data the run report (S4) prints.
 type AutopilotReport struct {
@@ -1000,6 +1025,9 @@ type AutopilotReport struct {
 	// Decided is what autopilot answered on its own (open questions and
 	// decisions), in the order it did, so a person can audit it.
 	Decided []AutopilotDecided `json:"decided"`
+	// Satisfied are the tasks autopilot closed with nothing to change because
+	// the requirements they implement were already satisfied.
+	Satisfied []AutopilotSatisfied `json:"satisfied"`
 	// InboxCount is how many open items wait for a person.
 	InboxCount int `json:"inbox_count"`
 	// Demo is true on the demo provider: the output is synthetic.
@@ -1059,7 +1087,11 @@ func (e *Engine) reportBaseFrom(ctx context.Context, initiativeID string, entrie
 		rep.Parked = []ParkedTask{}
 	}
 	rep.Decided = []AutopilotDecided{}
+	rep.Satisfied = []AutopilotSatisfied{}
 	for _, en := range entries {
+		if en.Type == apEvSatisfied {
+			rep.Satisfied = append(rep.Satisfied, AutopilotSatisfied{Task: en.Rec.Task, ChangeSet: en.Rec.ChangeSet, Why: en.Rec.Why})
+		}
 		if en.Type == apEvDecided {
 			rep.Decided = append(rep.Decided, AutopilotDecided{Kind: en.Rec.Kind, Item: en.Rec.Item, Chosen: en.Rec.Chosen})
 		}

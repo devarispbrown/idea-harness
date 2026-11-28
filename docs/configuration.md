@@ -1161,7 +1161,11 @@ what was verified and with which command and exit code or manual reason, the com
 commits are unsigned), parked tasks with their reasons, the hotspots (open suppression and tamper
 findings, files that run automatically; the test-count delta is not measured), the spend (measured
 dollars and the agent minutes whose cost was not reported) against the caps, how the branch ended,
-and the inbox count. On the demo provider it says `DEMO`. With a flag on a project whose autopilot
+and the inbox count. A task whose change set changed nothing because every requirement it
+implements already passes its machine criteria is closed as satisfied (journal event
+`autopilot.satisfied`, listed in the report as "Satisfied, nothing to change") instead of being
+sent back; see [failure-modes.md](failure-modes.md#3-a-no-op-change-set--zero-files-changed).
+On the demo provider it says `DEMO`. With a flag on a project whose autopilot
 is off, `idea new --autopilot` writes `autopilot.enabled: true` and the default caps first, and
 says so in one line; outside a git repository with a commit it refuses, because autopilot works
 in a worktree.

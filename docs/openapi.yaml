@@ -6265,6 +6265,16 @@ components:
               item: { type: string, description: "The decision code (DEC-n) or the question's text." }
               chosen: { type: string, description: The option or answer recorded as autopilot. }
             required: [kind, item, chosen]
+        satisfied:
+          type: array
+          description: Tasks autopilot closed with nothing to change, because their change set was a NoOp and every requirement they implement was already satisfied.
+          items:
+            type: object
+            properties:
+              task: { type: string }
+              change_set: { type: string }
+              why: { type: string }
+            required: [task, why]
         max_rounds_per_task: { type: integer }
         max_rounds: { type: integer }
         max_minutes: { type: integer }

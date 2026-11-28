@@ -31,8 +31,8 @@ func apTestReport() map[string]any {
 				{"key": "r:1", "text": "looks right in Safari", "status": "needs_you", "command": "", "exit_code": nil, "manual_reason": "needs a browser"},
 			},
 		}},
-		"hotspots": map[string]any{"suppression": []string{"CHG-1 suppression: adds //nolint"}, "tamper": []string{}, "protected_paths": []string{}, "test_count_delta": nil},
-		"merge":    map[string]any{"merged": false, "skipped_reason": "autopilot.release_gate is on, so the release waits for approval", "merge_sha": ""},
+		"hotspots":    map[string]any{"suppression": []string{"CHG-1 suppression: adds //nolint"}, "tamper": []string{}, "protected_paths": []string{}, "test_count_delta": nil},
+		"merge":       map[string]any{"merged": false, "skipped_reason": "autopilot.release_gate is on, so the release waits for approval", "merge_sha": ""},
 		"inbox_count": 2, "demo": true, "commits_unsigned": true, "summary": "DEMO; 0 of 1 requirements verified",
 	}
 }

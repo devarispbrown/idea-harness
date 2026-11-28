@@ -42,6 +42,14 @@ type apFix struct {
 	agent func(title string, n int, workRoot string)
 
 	tasks map[string]*domain.Task
+
+	// alias makes the placeholder agent write what another task's run wrote
+	// (it names its file after the task title), so a task whose work is already
+	// in the release comes back as a NoOp change set.
+	alias map[string]string
+	// critFail makes the fake sandbox fail a criterion's verify command for
+	// the named task title.
+	critFail func(title string) bool
 }
 
 type apExec struct {
@@ -56,6 +64,9 @@ func (x *apExec) Start(ctx context.Context, req executor.Request) (executor.Atte
 	x.fix.cur = req.TaskTitle
 	x.fix.briefs[req.TaskTitle] = append(x.fix.briefs[req.TaskTitle], req.Brief)
 	x.fix.mu.Unlock()
+	if a, ok := x.fix.alias[req.TaskTitle]; ok {
+		req.TaskTitle = a
+	}
 	att, err := x.Executor.Start(ctx, req)
 	if err == nil && x.fix.agent != nil {
 		x.fix.agent(req.TaskTitle, n, req.WorkRoot)
@@ -80,6 +91,10 @@ func (f *apFix) sandboxAnswer(failTests string) func(string) (string, int) {
 				return failTests, 1
 			}
 			return goPass, 0
+		case strings.HasPrefix(cmd, "check-crit"):
+			if f.critFail != nil && f.critFail(title) {
+				return "criterion failed", 1
+			}
 		}
 		return "", 0
 	}
@@ -89,6 +104,13 @@ func (f *apFix) sandboxAnswer(failTests string) func(string) (string, int) {
 // the titles it depends on), all implementing one requirement whose only
 // criterion needs a person.
 func newAPFix(t *testing.T, ap config.AutopilotConfig, titles []string, deps map[string][]string) *apFix {
+	t.Helper()
+	return newAPFixCriteria(t, ap, titles, deps, []domain.AcceptanceCriterion{{Metric: "look", Target: "right", Condition: "to a person",
+		VerifyKind: domain.VerifyManual, ManualReason: "needs a person"}})
+}
+
+// newAPFixCriteria is newAPFix with the requirement's acceptance criteria given.
+func newAPFixCriteria(t *testing.T, ap config.AutopilotConfig, titles []string, deps map[string][]string, acs []domain.AcceptanceCriterion) *apFix {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
@@ -127,8 +149,7 @@ func newAPFix(t *testing.T, ap config.AutopilotConfig, titles []string, deps map
 	f.iniID = ini.ID
 	req := &domain.Requirement{
 		InitiativeID: ini.ID, Statement: "Export invoices", Priority: domain.PriorityMust, Status: domain.RequirementApproved,
-		AcceptanceCriteria: []domain.AcceptanceCriterion{{Metric: "look", Target: "right", Condition: "to a person",
-			VerifyKind: domain.VerifyManual, ManualReason: "needs a person"}},
+		AcceptanceCriteria: acs,
 	}
 	if err := db.CreateRequirement(ctx, req); err != nil {
 		t.Fatal(err)

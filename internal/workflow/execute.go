@@ -291,6 +291,14 @@ func (e *Engine) taskDependenciesApplied(ctx context.Context, initiativeID, task
 			return false, err
 		}
 		if !applied {
+			// An applied NoOp never implements a task, but autopilot may have
+			// closed the task as satisfied (autopilot.satisfied): its
+			// requirements were already met, so its dependents may run.
+			if applied, err = e.apTaskSatisfied(ctx, initiativeID, edge.ToID); err != nil {
+				return false, err
+			}
+		}
+		if !applied {
 			return false, nil
 		}
 	}
