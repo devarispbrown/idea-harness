@@ -1173,7 +1173,8 @@ decision whose recommendation names exactly one of its options (the match `idea 
 uses) is resolved as `autopilot`, including ones raised during planning or execution. A decision
 with no options, no recommendation, or a recommendation that matches no option (or several) stays
 open in the inbox and the run goes on. `prd_gate` keeps decisions a person's until the PRD is
-approved, and `plan_gate` until the plan is. The run report lists every question and decision
+approved, and `plan_gate` until the plan is (`prd_gate` likewise holds the open questions until the
+PRD is approved). A decision a person reopened is never answered by autopilot again. The run report lists every question and decision
 autopilot answered under "Decided by autopilot" (`decided` in the API), so you can audit them. `idea run` and `idea watch` only ever start the driver; they never unpark a
 task. A parked task is resumed by `idea resolve parked:TASK-n` or the UI's resume, recorded as a
 person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped.

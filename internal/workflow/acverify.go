@@ -448,10 +448,12 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 		var rc checkRaw
 		desc := fmt.Sprintf("acceptance criterion %s verify passes", v.label())
 		runCmd, goJSON := v.Command, false
-		if isGoTestCommand(v.Command) && !strings.Contains(v.Command, "-json") {
+		if j, ok := injectGoTestJSON(v.Command); ok {
 			// test2json gives an exact per-test result, which is what lets a
 			// filter that matched nothing (exit 0, nothing run) be told from a pass.
-			runCmd, goJSON = v.Command+" -json", true
+			// Later segments of a compound command (`&& grep ...`) print into the
+			// same stream; the parser skips any line that is not an event.
+			runCmd, goJSON = j, true
 		}
 		f := e.checkCommand(ctx, cs, workRoot, "acceptance", "check.image", desc, runCmd, detectedCommand{}, &rc)
 		header := "criterion: " + v.Key + "\nrequirement: " + v.label() + "\ncommand: " + e.redactEvidence(v.Command) + "\n"
@@ -528,15 +530,37 @@ func (e *Engine) verifyTail(out string) string {
 
 var noTestsRe = regexp.MustCompile(`(?i)no tests? (to run|found|ran|were found|collected)|collected 0 items|ran 0 tests|0 tests? (found|ran)|no test files`)
 
+// somethingPassed is text evidence that a test ran and passed: a go package
+// line (`ok  \tpkg`) or a verbose `--- PASS`. `?   pkg [no test files]` for one
+// package next to an `ok` for another is a pass, not "no tests ran". An `ok`
+// line that itself says `[no tests to run]` (what -run matching nothing prints)
+// is not evidence.
+func somethingPassed(output string) bool {
+	for _, l := range strings.Split(output, "\n") {
+		if strings.Contains(l, "--- PASS") {
+			return true
+		}
+		if len(l) > 2 && l[:2] == "ok" && (l[2] == ' ' || l[2] == '\t') && !strings.Contains(l, "[no tests to run]") {
+			return true
+		}
+	}
+	return false
+}
+
 // noTestsRan says why a command that exited 0 did not actually run a test, or "".
 // A criterion whose test the implementer never wrote is the default way for a
 // verify to "pass": go test -run matching nothing exits 0.
 func noTestsRan(cmd, output string, goJSON bool) string {
-	if !goJSON {
-		if noTestsRe.MatchString(output) {
+	// The stream is not there when the command's own redirect took it
+	// (go test ./... > out.txt): the text check is all there is.
+	if !goJSON || !gotest.LooksLikeJSON(output) {
+		if noTestsRe.MatchString(output) && !somethingPassed(output) {
 			return "no tests ran: the output says no tests were found or run"
 		}
 		return ""
+	}
+	if seg, ok := leadingShellSegment(cmd); ok {
+		cmd = seg // a later segment's own -run is not go test's
 	}
 	pattern, hasRun := goRunPattern(cmd)
 	var re *regexp.Regexp

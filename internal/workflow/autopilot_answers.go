@@ -26,7 +26,7 @@ func (e *Engine) apAnswerQuestions(ctx context.Context, initiativeID string) {
 // model call that failed is not repeated for the same questions on each step.
 // It is a no-op, with no model call, when no question is open.
 func (e *Engine) apAnswerQuestionsOnce(ctx context.Context, initiativeID string, tried map[string]bool) {
-	if e.snapshotConfig().cfg.Autopilot.PRDGate {
+	if ini, err := e.db.GetInitiative(ctx, initiativeID); err != nil || e.apQuestionsHeld(ini) {
 		return
 	}
 	blobs := e.snapshotConfig().blobs
@@ -81,10 +81,28 @@ func (e *Engine) apAnswerQuestionsOnce(ctx context.Context, initiativeID string,
 // is not. After both the run is executing and nobody is waiting to look.
 func (e *Engine) apDecisionsHeld(ini domain.Initiative) bool {
 	ap := e.snapshotConfig().cfg.Autopilot
-	judging := ini.Status == domain.InitiativeNeedsHumanJudgment
-	prdPhase := ini.Status == domain.InitiativeDraft || (judging && ini.JudgmentReason == domain.JudgmentPRDReview)
-	planPhase := ini.Status == domain.InitiativeApproved || (judging && ini.JudgmentReason == domain.JudgmentPlanReview)
-	return (ap.PRDGate && prdPhase) || (ap.PlanGate && planPhase)
+	return (ap.PRDGate && apPRDPhase(ini)) || (ap.PlanGate && apPlanPhase(ini))
+}
+
+// apQuestionsHeld is the same rule for the PRD's open questions: with
+// prd_gate they are a person's until the PRD is approved, then autopilot's.
+func (e *Engine) apQuestionsHeld(ini domain.Initiative) bool {
+	return e.snapshotConfig().cfg.Autopilot.PRDGate && apPRDPhase(ini)
+}
+
+func apPRDPhase(ini domain.Initiative) bool {
+	return ini.Status == domain.InitiativeDraft ||
+		(ini.Status == domain.InitiativeNeedsHumanJudgment && ini.JudgmentReason == domain.JudgmentPRDReview)
+}
+
+// apPlanPhase is the planning phase: the PRD is approved, the plan is not. A
+// plan that parked on its dependencies is still the plan awaiting a person.
+func apPlanPhase(ini domain.Initiative) bool {
+	if ini.Status == domain.InitiativeApproved {
+		return true
+	}
+	return ini.Status == domain.InitiativeNeedsHumanJudgment &&
+		(ini.JudgmentReason == domain.JudgmentPlanReview || ini.JudgmentReason == domain.JudgmentPlanDependencies)
 }
 
 // apResolveDecisions is autopilot taking the decisions the model raised and
@@ -103,8 +121,20 @@ func (e *Engine) apResolveDecisions(ctx context.Context, initiativeID string) {
 	if err != nil {
 		return
 	}
+	// A decision a person reopened is theirs: ReopenDecision keeps the
+	// recommendation, so without this the next step would answer it again.
+	// Who reopened it is the actor of its decision.reopened event.
+	var taken map[string]bool
 	for _, d := range decs {
 		if d.Status != domain.DecisionOpen || len(d.Options) == 0 || strings.TrimSpace(d.Recommendation) == "" {
+			continue
+		}
+		if taken == nil {
+			if taken, err = e.db.DecisionsReopenedBy(ctx, initiativeID, store.ActorAutopilot); err != nil {
+				return // cannot tell whose it is; leave them all
+			}
+		}
+		if taken[d.ID] {
 			continue
 		}
 		chosen, ok, _ := MatchRecommendationOption(d.Options, d.Recommendation)
