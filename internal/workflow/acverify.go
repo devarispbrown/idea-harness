@@ -448,8 +448,12 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 	for _, v := range entries {
 		var rc checkRaw
 		desc := fmt.Sprintf("acceptance criterion %s verify passes", v.label())
-		runCmd, goJSON, fence, unfenceable := v.Command, false, "", false
-		if j, ok := injectGoTestJSON(v.Command); ok {
+		// A command saved with Windows line endings would otherwise run with a
+		// stray \r on each line, and scanShell would read the \r as an
+		// operator the fence cannot keep apart.
+		cmdText := strings.ReplaceAll(v.Command, "\r\n", "\n")
+		runCmd, goJSON, fence, unfenceable := cmdText, false, "", false
+		if j, ok := injectGoTestJSON(cmdText); ok {
 			// test2json gives an exact per-test result, which is what lets a
 			// filter that matched nothing (exit 0, nothing run) be told from a pass.
 			runCmd, goJSON = j, true
@@ -500,7 +504,7 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 					// operator runs; without it the stream cannot be told apart.
 					noTests = "no tests ran: the go test output could not be told apart from the rest of the command's"
 				} else {
-					noTests = noTestsRan(v.Command, events, goJSON)
+					noTests = noTestsRan(cmdText, events, goJSON)
 				}
 			}
 			exitLine := fmt.Sprintf("exit code %d", rc.ExitCode)
@@ -605,7 +609,7 @@ const (
 // fenceGoTestJSON wraps the leading go test segment of a compound command so
 // it prints a random marker line when it ends, keeping its exit status for the
 // operator that follows: `go test X -json && rest` becomes
-// `{ go test X -json; rc=$?; printf '%s\n' MARKER; (exit $rc); } && rest`.
+// `exec 2>&1; { go test X -json; rc=$?; printf '%s\n' MARKER; (exit $rc); } && rest`.
 // Only stdout before the marker is go test's own stream; the marker is new per
 // run, so code a later segment runs cannot have known it when it was written.
 // Only the sequencing operators && || ; and newline are fenced, all of which
@@ -652,7 +656,12 @@ func fenceGoTestJSON(cmd string) (string, string, fenceHow) {
 	}
 	marker := goTestFencePrefix + hex.EncodeToString(b[:])
 	seg := strings.TrimRight(cmd[:idx], " \t")
-	return "{ " + seg + "; __ih_rc=$?; printf '%s\\n' '" + marker + "'; (exit $__ih_rc); } " + rest, marker, fenceSet
+	// exec 2>&1 first: the check sandbox reads the container's stdout and
+	// stderr as two streams that docker logs merges with no ordering promise
+	// between them, so a later segment's line on stderr could land before
+	// the marker. With one stream, order is the order of the writes, and no
+	// process is left holding the old stderr.
+	return "exec 2>&1; { " + seg + "; __ih_rc=$?; printf '%s\\n' '" + marker + "'; (exit $__ih_rc); } " + rest, marker, fenceSet
 }
 
 // splitGoTestFence returns the part of out that go test itself printed and
