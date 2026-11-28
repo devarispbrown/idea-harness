@@ -1161,14 +1161,25 @@ what was verified and with which command and exit code or manual reason, the com
 commits are unsigned), parked tasks with their reasons, the hotspots (open suppression and tamper
 findings, files that run automatically; the test-count delta is not measured), the spend (measured
 dollars and the agent minutes whose cost was not reported) against the caps, how the branch ended,
-and the inbox count. On the demo provider it says `DEMO`. With a flag on a project whose autopilot
+and the inbox count. A task whose change set changed nothing because every requirement it
+implements already passes its machine criteria is closed as satisfied (journal event
+`autopilot.satisfied`, listed in the report as "Satisfied, nothing to change") instead of being
+sent back; see [failure-modes.md](failure-modes.md#3-a-no-op-change-set--zero-files-changed).
+On the demo provider it says `DEMO`. With a flag on a project whose autopilot
 is off, `idea new --autopilot` writes `autopilot.enabled: true` and the default caps first, and
 says so in one line; outside a git repository with a commit it refuses, because autopilot works
 in a worktree.
 
 Autopilot also answers the PRD's open intake questions itself (the product manager's suggested
 answer, recorded as `autopilot`) unless `prd_gate` is on, so a zero-touch run leaves only what a
-person has to judge. `idea run` and `idea watch` only ever start the driver; they never unpark a
+person has to judge. It does the same for decisions: at the start and after every step, each open
+decision whose recommendation names exactly one of its options (the match `idea accept-recommendations`
+uses) is resolved as `autopilot`, including ones raised during planning or execution. A decision
+with no options, no recommendation, or a recommendation that matches no option (or several) stays
+open in the inbox and the run goes on. `prd_gate` keeps decisions a person's until the PRD is
+approved, and `plan_gate` until the plan is (`prd_gate` likewise holds the open questions until the
+PRD is approved). A decision a person reopened is never answered by autopilot again. The run report lists every question and decision
+autopilot answered under "Decided by autopilot" (`decided` in the API), so you can audit them. `idea run` and `idea watch` only ever start the driver; they never unpark a
 task. A parked task is resumed by `idea resolve parked:TASK-n` or the UI's resume, recorded as a
 person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped.
 

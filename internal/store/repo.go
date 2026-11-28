@@ -1255,6 +1255,31 @@ func (db *DB) ListProjectMemory(ctx context.Context, limit int) ([]domain.Projec
 	return out, rows.Err()
 }
 
+// DecisionsReopenedBy returns the ids of the initiative's decisions that
+// someone other than excludeActor has reopened. ReopenDecision already records
+// who reopened a decision as the actor of its "decision.reopened" event, so no
+// new column is needed. Autopilot uses it to leave alone a decision a person
+// took back, for the rest of this run and every later one.
+func (db *DB) DecisionsReopenedBy(ctx context.Context, initiativeID, excludeActor string) (map[string]bool, error) {
+	rows, err := db.sql.QueryContext(ctx, `SELECT DISTINCT e.aggregate_id FROM events e
+		JOIN decisions d ON d.id = e.aggregate_id
+		WHERE e.aggregate_type = 'decision' AND e.event_type = 'decision.reopened'
+		  AND e.actor <> ? AND d.initiative_id = ?`, excludeActor, initiativeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 // ReopenDecision returns a decided decision to open and clears its resolution,
 // so the human can choose again. Dissent is preserved (never erased, §8).
 //

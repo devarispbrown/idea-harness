@@ -6255,6 +6255,26 @@ components:
               text: { type: string }
               manual_reason: { type: string }
             required: [requirement, key, text]
+        decided:
+          type: array
+          description: Open questions and decisions autopilot answered itself, in order, for a person to audit.
+          items:
+            type: object
+            properties:
+              kind: { type: string, enum: [decision, question] }
+              item: { type: string, description: "The decision code (DEC-n) or the question's text." }
+              chosen: { type: string, description: The option or answer recorded as autopilot. }
+            required: [kind, item, chosen]
+        satisfied:
+          type: array
+          description: Tasks autopilot closed with nothing to change, because their change set was a NoOp and every requirement they implement was already satisfied.
+          items:
+            type: object
+            properties:
+              task: { type: string }
+              change_set: { type: string }
+              why: { type: string }
+            required: [task, why]
         max_rounds_per_task: { type: integer }
         max_rounds: { type: integer }
         max_minutes: { type: integer }
@@ -6273,7 +6293,7 @@ components:
         commits_unsigned: { type: boolean, description: "Always true: harness commits are made with `commit.gpgsign=false`." }
         test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed across the release; null because the harness has no cheap source for it yet." }
         summary: { type: string, description: "One line, for notifications." }
-      required: [rounds_per_task, rounds, parked, replans, resumes, agent_minutes, spend_usd, agent_spend_measured, unmeasured_agent_minutes, commits, manual_criteria, max_rounds_per_task, max_rounds, max_minutes, branch, start_branch, requirements, hotspots, merge, inbox_count, demo, commits_unsigned, summary]
+      required: [rounds_per_task, rounds, parked, replans, resumes, agent_minutes, spend_usd, agent_spend_measured, unmeasured_agent_minutes, commits, manual_criteria, decided, max_rounds_per_task, max_rounds, max_minutes, branch, start_branch, requirements, hotspots, merge, inbox_count, demo, commits_unsigned, summary]
 
     AutopilotStatus:
       type: object

@@ -223,4 +223,3 @@ func TestRevertBlockedReasonNamesTheFiles(t *testing.T) {
 		t.Errorf("RevertBlockedReason changed status to %q", after.Status)
 	}
 }
-

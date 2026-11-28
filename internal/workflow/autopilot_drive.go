@@ -41,6 +41,11 @@ const (
 	apEvPaused  = "autopilot.paused"
 	apEvResumed = "autopilot.resumed"
 	apEvDone    = "autopilot.finished"
+	apEvDecided = "autopilot.decided" // an open question or decision autopilot answered
+	// apEvSatisfied: a task whose change set was a NoOp, with every requirement
+	// it implements already satisfied, was marked done with nothing to change.
+	// It is also what lets the task's dependents run (taskDependenciesApplied).
+	apEvSatisfied = "autopilot.satisfied"
 
 	// Events the run emits for what reads them (the notification bus, the web
 	// UI's event stream) rather than for its own bookkeeping. The first four
@@ -54,9 +59,10 @@ const (
 	apEvMergeSkip  = "autopilot.merge_skipped"
 	apEvComplete   = "autopilot.complete"
 
-	apOutcomeApplied = "applied"
-	apOutcomeFix     = "fix"
-	apOutcomeParked  = "parked"
+	apOutcomeApplied   = "applied"
+	apOutcomeFix       = "fix"
+	apOutcomeParked    = "parked"
+	apOutcomeSatisfied = "satisfied"
 
 	// apMaxSteps bounds one DriveAutopilot call. Every step either changes the
 	// initiative or ends the call; this is the backstop for one that does not.
@@ -104,6 +110,11 @@ type apRecord struct {
 	// line, and how many items wait for a person.
 	Summary string `json:"summary,omitempty"`
 	Inbox   int    `json:"inbox,omitempty"`
+	// Kind ("question" or "decision"), Item (the decision code or the question)
+	// and Chosen (the answer) are on apEvDecided; Why is the decision's question.
+	Kind   string `json:"kind,omitempty"`
+	Item   string `json:"item,omitempty"`
+	Chosen string `json:"chosen,omitempty"`
 	// MergeSHA is on apEvMerged.
 	MergeSHA string `json:"merge_sha,omitempty"`
 }
@@ -159,9 +170,11 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 }
 
 type apTaskState struct {
-	Code       string
-	Rounds     int
-	Parked     bool
+	Code   string
+	Rounds int
+	Parked bool
+	// Satisfied: autopilot closed the task as satisfied with nothing to change.
+	Satisfied  bool
 	Last       []string // signals of the last round that failed; nil after a success
 	ParkReason domain.JudgmentReason
 	ParkWhy    string
@@ -215,6 +228,11 @@ func apFold(entries []apEntry) apState {
 			} else {
 				t.Last = en.Rec.Signals
 			}
+		case apEvSatisfied:
+			if en.Rec.TaskID != "" {
+				t := task(en.Rec)
+				t.Satisfied, t.Last = true, nil
+			}
 		case apEvPark:
 			if en.Rec.TaskID == "" {
 				st.RunPark = en.Rec.Reason
@@ -228,7 +246,7 @@ func apFold(entries []apEntry) apState {
 				continue
 			}
 			t := task(en.Rec)
-			t.Parked, t.Rounds, t.Last, t.Limit = false, 0, nil, en.Rec.Round
+			t.Parked, t.Satisfied, t.Rounds, t.Last, t.Limit = false, false, 0, nil, en.Rec.Round
 		case apEvReplan:
 			st.Replans++
 		case apEvPaused:
@@ -311,14 +329,19 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 		e.apAppend(ctx, initiativeID, apEvResumed, apRecord{Why: "the run continues after an interruption"})
 	}
 	e.apAppend(ctx, initiativeID, apEvStarted, apRecord{})
-	e.apAnswerQuestions(ctx, initiativeID)
 
 	prev := ""
 	var waited time.Duration
+	askedQuestions := map[string]bool{}
 	for step := 0; step < apMaxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// At the start and after every step: a question or decision raised
+		// mid-run (planning, execution) is answered like one at the start. Both
+		// return at once when nothing is open.
+		e.apAnswerQuestionsOnce(ctx, initiativeID, askedQuestions)
+		e.apResolveDecisions(ctx, initiativeID)
 		act, err := e.NextAction(ctx, initiativeID)
 		if err != nil {
 			return nil, err
@@ -624,6 +647,12 @@ func (e *Engine) apSettleOne(ctx context.Context, initiativeID string, task doma
 	}
 	if a.Park != "" {
 		return e.apParkTask(ctx, initiativeID, task, cs, a.Park, a.Why, a.Signals)
+	}
+
+	if ok, why, err := e.apSatisfiedNoOp(ctx, cs, a); err != nil {
+		return err
+	} else if ok {
+		return e.apMarkSatisfied(ctx, initiativeID, task, cs, why)
 	}
 
 	signals := append([]string(nil), a.Signals...)
@@ -945,6 +974,20 @@ type AutopilotCommit struct {
 	SHA       string `json:"sha,omitempty"`
 }
 
+// AutopilotDecided is one question or decision autopilot answered.
+type AutopilotDecided struct {
+	Kind   string `json:"kind"` // "decision" or "question"
+	Item   string `json:"item"` // DEC-n, or the question's text
+	Chosen string `json:"chosen"`
+}
+
+// AutopilotSatisfied is one task closed as satisfied with nothing to change.
+type AutopilotSatisfied struct {
+	Task      string `json:"task"`
+	ChangeSet string `json:"change_set,omitempty"`
+	Why       string `json:"why"`
+}
+
 // AutopilotReport is what a run did, from the journal and the run records: the
 // data the run report (S4) prints.
 type AutopilotReport struct {
@@ -979,6 +1022,12 @@ type AutopilotReport struct {
 	// Merge is how the release branch ended: nil while the run has not
 	// finished (nothing was decided yet).
 	Merge *ReleaseMerge `json:"merge"`
+	// Decided is what autopilot answered on its own (open questions and
+	// decisions), in the order it did, so a person can audit it.
+	Decided []AutopilotDecided `json:"decided"`
+	// Satisfied are the tasks autopilot closed with nothing to change because
+	// the requirements they implement were already satisfied.
+	Satisfied []AutopilotSatisfied `json:"satisfied"`
 	// InboxCount is how many open items wait for a person.
 	InboxCount int `json:"inbox_count"`
 	// Demo is true on the demo provider: the output is synthetic.
@@ -1036,6 +1085,16 @@ func (e *Engine) reportBaseFrom(ctx context.Context, initiativeID string, entrie
 	}
 	if rep.Parked == nil {
 		rep.Parked = []ParkedTask{}
+	}
+	rep.Decided = []AutopilotDecided{}
+	rep.Satisfied = []AutopilotSatisfied{}
+	for _, en := range entries {
+		if en.Type == apEvSatisfied {
+			rep.Satisfied = append(rep.Satisfied, AutopilotSatisfied{Task: en.Rec.Task, ChangeSet: en.Rec.ChangeSet, Why: en.Rec.Why})
+		}
+		if en.Type == apEvDecided {
+			rep.Decided = append(rep.Decided, AutopilotDecided{Kind: en.Rec.Kind, Item: en.Rec.Item, Chosen: en.Rec.Chosen})
+		}
 	}
 	for _, t := range st.Tasks {
 		if t.Code != "" {

@@ -421,4 +421,3 @@ func (e *Engine) DiscardRelease(ctx context.Context, initiativeID string) error 
 	e.recordAutopilot(ctx, initiativeID, "release discarded: "+ini.GitBranch+" and its worktree were removed")
 	return nil
 }
-
