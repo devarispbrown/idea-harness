@@ -488,10 +488,11 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 					// controls all of the output: nothing in it is go test's for sure.
 					noTests = "no tests ran: go test is piped into another command, so its result cannot be confirmed; " +
 						"run go test on its own or join the next command with &&"
-				} else if fence != "" && trusted && !gotest.LooksLikeJSON(events) {
-					// go test exited 0 yet printed no event before the marker: its
-					// stdout went somewhere else (> out.txt, >&2), and whatever a
-					// later segment prints cannot stand in for it.
+				} else if goJSON && trusted && !gotest.LooksLikeJSON(events) {
+					// go test -json exited 0 yet printed no event (before the
+					// marker, when fenced): its stdout went somewhere else
+					// (> out.txt, >&2), so nothing shows a test ran, and whatever
+					// a later segment prints cannot stand in for it.
 					noTests = "no tests ran: go test's output was redirected, so its result cannot be confirmed; " +
 						"let go test print to stdout"
 				} else if fence != "" && !trusted {
@@ -673,8 +674,9 @@ func splitGoTestFence(out, fence string) (string, bool) {
 // A criterion whose test the implementer never wrote is the default way for a
 // verify to "pass": go test -run matching nothing exits 0.
 func noTestsRan(cmd, output string, goJSON bool) string {
-	// The stream is not there when the command's own redirect took it
-	// (go test ./... > out.txt): the text check is all there is.
+	// Without -json (a command that is not a simple go test at the front)
+	// the text check is all there is. A redirected -json stream is failed
+	// by the caller before this is reached.
 	if !goJSON || !gotest.LooksLikeJSON(output) {
 		if noTestsRe.MatchString(output) && !somethingPassed(output) {
 			return "no tests ran: the output says no tests were found or run"

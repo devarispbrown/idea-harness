@@ -392,7 +392,7 @@ What does not change is the principle above: **autopilot never approves past a s
   fenced. A pipe (`go test ... | cmd`) cannot be, because the piped-to command reads the marker and
   controls all output, so a verify command that pipes `go test` fails with "go test is piped into
   another command"; run `go test` on its own or join the next command with `&&`. A `go test`
-  whose output is redirected (`> out.txt`) ahead of a later segment fails the same way, and so
+  whose output is redirected (`> out.txt`, alone or ahead of a later segment) fails the same way, and so
   does any later segment with a lone `&`. The fence separates `go test` from later segments only:
   the test binary is the agent's code too, so it is no defence against a test that lies about
   itself (the `verify_hollow` review check and the tamper findings cover that).
