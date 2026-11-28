@@ -102,6 +102,7 @@ export interface AutopilotReport {
   unmeasured_agent_minutes: number;
   commits?: AutopilotCommit[] | null;
   manual_criteria?: AutopilotManualCriterion[] | null;
+  decided?: { kind: "decision" | "question"; item: string; chosen: string }[] | null;
   max_rounds_per_task: number;
   max_rounds: number;
   max_minutes: number;

@@ -347,7 +347,7 @@ func TestAutopilotInbox(t *testing.T) {
 	f := newAPFix(t, config.AutopilotConfig{ReleaseGate: true}, []string{"A", "B"}, nil)
 	f.tests = func(title string, n int) bool { return title != "A" }
 	dec := &domain.Decision{InitiativeID: f.iniID, Code: "DEC-1", Type: "product", Question: "Which format?",
-		Options: []string{"csv", "tsv"}, Recommendation: "csv", Status: domain.DecisionOpen}
+		Options: []string{"csv", "tsv"}, Recommendation: "whichever the finance team already uses", Status: domain.DecisionOpen}
 	if err := f.db.CreateDecision(ctx, dec); err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +357,9 @@ func TestAutopilotInbox(t *testing.T) {
 	}
 	if res := f.drive(); res.Outcome != DriveParked {
 		t.Fatalf("outcome = %s (%s)", res.Outcome, res.Why)
+	}
+	if got := decisionByID(t, f, dec.ID); got.Status != domain.DecisionOpen {
+		t.Fatalf("a recommendation that names no option was resolved: %+v", got)
 	}
 
 	items, err := f.eng.Inbox(ctx, f.iniID)
@@ -376,8 +379,8 @@ func TestAutopilotInbox(t *testing.T) {
 		}
 	}
 	d := byID[f.iniID+":decision:DEC-1"]
-	if d.Kind != "decision" || len(d.Actions) != 2 || d.Actions[0].Body["resolution"] != "csv" || !strings.Contains(d.Actions[0].Label, "recommended") ||
-		d.Actions[0].Path != "/decisions/"+dec.ID+"/resolve" {
+	if d.Kind != "decision" || len(d.Actions) != 2 || d.Actions[0].Body["resolution"] != "csv" ||
+		d.Actions[0].Path != "/decisions/"+dec.ID+"/resolve" || !strings.Contains(d.Detail, "whichever the finance team") {
 		t.Errorf("decision item = %+v", d)
 	}
 	qi := byID[f.iniID+":question:"+q.ID]

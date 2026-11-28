@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/store"
@@ -17,7 +18,15 @@ import (
 // need is the thing autopilot exists to avoid. A failure leaves the questions
 // open, in the inbox; it never stops the run.
 func (e *Engine) apAnswerQuestions(ctx context.Context, initiativeID string) {
-	if e.snapshotConfig().cfg.Autopilot.PRDGate {
+	e.apAnswerQuestionsOnce(ctx, initiativeID, nil)
+}
+
+// apAnswerQuestionsOnce is apAnswerQuestions for a driver that calls it after
+// every step: tried holds the questions already attempted in this drive, so a
+// model call that failed is not repeated for the same questions on each step.
+// It is a no-op, with no model call, when no question is open.
+func (e *Engine) apAnswerQuestionsOnce(ctx context.Context, initiativeID string, tried map[string]bool) {
+	if ini, err := e.db.GetInitiative(ctx, initiativeID); err != nil || e.apQuestionsHeld(ini) {
 		return
 	}
 	blobs := e.snapshotConfig().blobs
@@ -30,10 +39,17 @@ func (e *Engine) apAnswerQuestions(ctx context.Context, initiativeID string) {
 	}
 	open := false
 	for _, q := range qs {
-		open = open || q.Status == domain.QuestionOpen
+		if q.Status == domain.QuestionOpen && !tried[q.ID] {
+			open = true
+		}
 	}
 	if !open {
 		return
+	}
+	for _, q := range qs {
+		if q.Status == domain.QuestionOpen && tried != nil {
+			tried[q.ID] = true
+		}
 	}
 	err = e.SuggestAnswers(ctx, initiativeID, func(answers []domain.SuggestedAnswer) {
 		for _, a := range answers {
@@ -44,12 +60,112 @@ func (e *Engine) apAnswerQuestions(ctx context.Context, initiativeID string) {
 			if perr == nil {
 				perr = e.db.AnswerQuestion(ctx, a.QuestionID, digest, store.ActorAutopilot)
 			}
-			if perr != nil && e.log != nil {
-				e.log.Warn("autopilot: could not record an answer", "initiative", initiativeID, "question", a.QuestionID, "err", perr)
+			if perr != nil {
+				if e.log != nil {
+					e.log.Warn("autopilot: could not record an answer", "initiative", initiativeID, "question", a.QuestionID, "err", perr)
+				}
+				continue
 			}
+			e.apAppend(ctx, initiativeID, apEvDecided, apRecord{
+				Kind: "question", Item: oneLine(a.Question, 160), Chosen: oneLine(e.redact(a.Answer), 200),
+			})
 		}
 	})
 	if err != nil && e.log != nil {
 		e.log.Warn("autopilot: could not answer the PRD's open questions; they wait in the inbox", "initiative", initiativeID, "err", err)
+	}
+}
+
+// apDecisionsHeld reports whether a gate keeps the initiative's open decisions
+// for a person: prd_gate while the PRD is not approved, plan_gate while the plan
+// is not. After both the run is executing and nobody is waiting to look.
+func (e *Engine) apDecisionsHeld(ini domain.Initiative) bool {
+	ap := e.snapshotConfig().cfg.Autopilot
+	return (ap.PRDGate && apPRDPhase(ini)) || (ap.PlanGate && apPlanPhase(ini))
+}
+
+// apQuestionsHeld is the same rule for the PRD's open questions: with
+// prd_gate they are a person's until the PRD is approved, then autopilot's.
+func (e *Engine) apQuestionsHeld(ini domain.Initiative) bool {
+	return e.snapshotConfig().cfg.Autopilot.PRDGate && apPRDPhase(ini)
+}
+
+// A gate fails closed: while the initiative waits on a person (needs_human_
+// judgment) for a reason that is empty, unknown, or not one of those listed
+// below as belonging to another phase, the gate holds. The lists name what is
+// OUTSIDE each phase, never what is inside it, so a reason added later (or
+// budget_exceeded, which can park any phase) keeps a person's gate shut.
+var (
+	// apOutsidePRD: parks that only happen once the PRD is approved.
+	apOutsidePRD = map[domain.JudgmentReason]bool{
+		domain.JudgmentPlanDependencies: true, domain.JudgmentPlanReview: true, domain.JudgmentVerification: true,
+		domain.JudgmentFixRoundsExhausted: true, domain.JudgmentCapHit: true, domain.JudgmentHardStop: true,
+	}
+	// apOutsidePlan: parks of the PRD phase and of execution.
+	apOutsidePlan = map[domain.JudgmentReason]bool{
+		domain.JudgmentPRDReview: true, domain.JudgmentVerification: true,
+		domain.JudgmentFixRoundsExhausted: true, domain.JudgmentCapHit: true, domain.JudgmentHardStop: true,
+	}
+)
+
+func apPRDPhase(ini domain.Initiative) bool {
+	return ini.Status == domain.InitiativeDraft ||
+		(ini.Status == domain.InitiativeNeedsHumanJudgment && !apOutsidePRD[ini.JudgmentReason])
+}
+
+// apPlanPhase is the planning phase: the PRD is approved, the plan is not. A
+// plan that parked on its dependencies is still the plan awaiting a person.
+func apPlanPhase(ini domain.Initiative) bool {
+	return ini.Status == domain.InitiativeApproved ||
+		(ini.Status == domain.InitiativeNeedsHumanJudgment && !apOutsidePlan[ini.JudgmentReason])
+}
+
+// apResolveDecisions is autopilot taking the decisions the model raised and
+// recommended an answer to: each open decision whose recommendation names
+// exactly one of its options is resolved as autopilot, through the same store
+// call a person's answer uses, and journaled so the run report lists it. A
+// decision with no options, no recommendation, or a recommendation that matches
+// no option (or several) stays open in the inbox; nothing here is an error, and
+// the run goes on. With the gate for the current phase on, a person decides.
+func (e *Engine) apResolveDecisions(ctx context.Context, initiativeID string) {
+	ini, err := e.db.GetInitiative(ctx, initiativeID)
+	if err != nil || e.apDecisionsHeld(ini) {
+		return
+	}
+	decs, err := e.db.ListDecisions(ctx, initiativeID)
+	if err != nil {
+		return
+	}
+	// A decision a person reopened is theirs: ReopenDecision keeps the
+	// recommendation, so without this the next step would answer it again.
+	// Who reopened it is the actor of its decision.reopened event.
+	var taken map[string]bool
+	for _, d := range decs {
+		if d.Status != domain.DecisionOpen || len(d.Options) == 0 || strings.TrimSpace(d.Recommendation) == "" {
+			continue
+		}
+		if taken == nil {
+			if taken, err = e.db.DecisionsReopenedBy(ctx, initiativeID, store.ActorAutopilot); err != nil {
+				return // cannot tell whose it is; leave them all
+			}
+		}
+		if taken[d.ID] {
+			continue
+		}
+		chosen, ok, _ := MatchRecommendationOption(d.Options, d.Recommendation)
+		if !ok {
+			continue
+		}
+		if err := e.db.ResolveDecision(ctx, d.ID, chosen, store.ActorAutopilot); err != nil {
+			// Resolved by a person meanwhile, or a store failure: either way the
+			// decision is not autopilot's to record.
+			if e.log != nil {
+				e.log.Warn("autopilot: could not resolve a decision", "initiative", initiativeID, "decision", d.Code, "err", err)
+			}
+			continue
+		}
+		e.apAppend(ctx, initiativeID, apEvDecided, apRecord{
+			Kind: "decision", Item: d.Code, Why: oneLine(d.Question, 160), Chosen: oneLine(chosen, 200),
+		})
 	}
 }

@@ -41,6 +41,7 @@ const (
 	apEvPaused  = "autopilot.paused"
 	apEvResumed = "autopilot.resumed"
 	apEvDone    = "autopilot.finished"
+	apEvDecided = "autopilot.decided" // an open question or decision autopilot answered
 
 	// Events the run emits for what reads them (the notification bus, the web
 	// UI's event stream) rather than for its own bookkeeping. The first four
@@ -104,6 +105,11 @@ type apRecord struct {
 	// line, and how many items wait for a person.
 	Summary string `json:"summary,omitempty"`
 	Inbox   int    `json:"inbox,omitempty"`
+	// Kind ("question" or "decision"), Item (the decision code or the question)
+	// and Chosen (the answer) are on apEvDecided; Why is the decision's question.
+	Kind   string `json:"kind,omitempty"`
+	Item   string `json:"item,omitempty"`
+	Chosen string `json:"chosen,omitempty"`
 	// MergeSHA is on apEvMerged.
 	MergeSHA string `json:"merge_sha,omitempty"`
 }
@@ -311,14 +317,19 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 		e.apAppend(ctx, initiativeID, apEvResumed, apRecord{Why: "the run continues after an interruption"})
 	}
 	e.apAppend(ctx, initiativeID, apEvStarted, apRecord{})
-	e.apAnswerQuestions(ctx, initiativeID)
 
 	prev := ""
 	var waited time.Duration
+	askedQuestions := map[string]bool{}
 	for step := 0; step < apMaxSteps; step++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		// At the start and after every step: a question or decision raised
+		// mid-run (planning, execution) is answered like one at the start. Both
+		// return at once when nothing is open.
+		e.apAnswerQuestionsOnce(ctx, initiativeID, askedQuestions)
+		e.apResolveDecisions(ctx, initiativeID)
 		act, err := e.NextAction(ctx, initiativeID)
 		if err != nil {
 			return nil, err
@@ -945,6 +956,13 @@ type AutopilotCommit struct {
 	SHA       string `json:"sha,omitempty"`
 }
 
+// AutopilotDecided is one question or decision autopilot answered.
+type AutopilotDecided struct {
+	Kind   string `json:"kind"` // "decision" or "question"
+	Item   string `json:"item"` // DEC-n, or the question's text
+	Chosen string `json:"chosen"`
+}
+
 // AutopilotReport is what a run did, from the journal and the run records: the
 // data the run report (S4) prints.
 type AutopilotReport struct {
@@ -979,6 +997,9 @@ type AutopilotReport struct {
 	// Merge is how the release branch ended: nil while the run has not
 	// finished (nothing was decided yet).
 	Merge *ReleaseMerge `json:"merge"`
+	// Decided is what autopilot answered on its own (open questions and
+	// decisions), in the order it did, so a person can audit it.
+	Decided []AutopilotDecided `json:"decided"`
 	// InboxCount is how many open items wait for a person.
 	InboxCount int `json:"inbox_count"`
 	// Demo is true on the demo provider: the output is synthetic.
@@ -1036,6 +1057,12 @@ func (e *Engine) reportBaseFrom(ctx context.Context, initiativeID string, entrie
 	}
 	if rep.Parked == nil {
 		rep.Parked = []ParkedTask{}
+	}
+	rep.Decided = []AutopilotDecided{}
+	for _, en := range entries {
+		if en.Type == apEvDecided {
+			rep.Decided = append(rep.Decided, AutopilotDecided{Kind: en.Rec.Kind, Item: en.Rec.Item, Chosen: en.Rec.Chosen})
+		}
 	}
 	for _, t := range st.Tasks {
 		if t.Code != "" {

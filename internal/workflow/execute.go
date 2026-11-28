@@ -2552,8 +2552,8 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	// packages collide. Build keeps its own command untouched -- this is
 	// scoped to the tests evidence path only.
 	runCmd := cmd
-	if category == "tests" && isGoTestCommand(cmd) {
-		runCmd = cmd + " -json"
+	if category == "tests" {
+		runCmd, _ = injectGoTestJSON(cmd)
 	}
 
 	// Run inside an isolated container (no network, read-only root, dropped
@@ -2650,14 +2650,162 @@ func (e *Engine) checkRunOptions(workRoot, runCmd string) executor.RunOptions {
 // see the comment above its use in checkCommand.
 const testsOutputCap = 2 << 20 // 2 MiB
 
-// isGoTestCommand reports whether cmd is a literal `go test ...` invocation
-// (its first two whitespace-separated fields), the case checkCommand
-// appends `-json` for (review C1/C2 fix). A wrapper script or a different
-// test runner that merely contains the substring "go test" elsewhere is
-// deliberately not matched.
+// isGoTestCommand reports whether cmd runs `go test` as its leading simple
+// command: the text before the first top-level control operator (&& || ; |)
+// is `go test ...` with nothing unsafe in it. `go test ./... && grep -q x .`
+// qualifies, a wrapper script or a different runner that merely contains the
+// words does not. injectGoTestJSON says where `-json` goes (review C1/C2 fix).
 func isGoTestCommand(cmd string) bool {
-	fields := strings.Fields(cmd)
+	seg, ok := leadingShellSegment(cmd)
+	if !ok {
+		return false
+	}
+	fields := strings.Fields(seg)
 	return len(fields) >= 2 && fields[0] == "go" && fields[1] == "test"
+}
+
+// injectGoTestJSON returns cmd with `-json` added to its leading `go test`
+// segment (before `-args` when there is one, since everything after it is the
+// test binary's), and true. A command whose leading segment is not a simple
+// `go test`, or that already says -json, comes back unchanged with false.
+// Appending to the end of the whole string would hand the flag to the LAST
+// command of `go test ./... && grep -q x .`, which is what parked a real run.
+func injectGoTestJSON(cmd string) (string, bool) {
+	if !isGoTestCommand(cmd) || strings.Contains(cmd, "-json") {
+		return cmd, false
+	}
+	end := len(cmd)
+	if idx, _ := scanShell(cmd); idx >= 0 {
+		end = idx
+	}
+	seg := cmd[:end]
+	if p := unquotedWordIndex(seg, "-args"); p >= 0 {
+		return cmd[:p] + "-json " + cmd[p:], true
+	}
+	trimmed := strings.TrimRight(seg, " \t")
+	return trimmed + " -json" + cmd[len(trimmed):], true
+}
+
+// leadingShellSegment is the text of cmd before its first top-level control
+// operator (all of cmd when there is none), and whether that text is free of
+// anything that makes it more than one simple command.
+func leadingShellSegment(cmd string) (string, bool) {
+	idx, ok := scanShell(cmd)
+	if !ok {
+		return "", false
+	}
+	if idx >= 0 {
+		return cmd[:idx], true
+	}
+	return cmd, true
+}
+
+// isSimpleShellCommand reports whether cmd is one simple command: no control
+// operator or other metacharacter outside quotes. See scanShell.
+func isSimpleShellCommand(cmd string) bool {
+	idx, ok := scanShell(cmd)
+	return ok && idx < 0
+}
+
+// scanShell walks cmd outside quotes and returns the index of the first
+// top-level control operator (&& || ; | newline), or -1, and ok=false when
+// something before it makes the text more than a simple command: command
+// substitution ($( or a backtick), parentheses, a lone & (background), an
+// unquoted # (a comment), a trailing or newline-escaping backslash, or an
+// unterminated quote. Redirects stay simple: >file, >>file, <file, 2>&1, N>&M.
+// Text inside single quotes is literal; inside double quotes only command
+// substitution is live, and it counts as unsafe.
+func scanShell(cmd string) (opIdx int, ok bool) {
+	var quote byte
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch quote {
+		case '\'':
+			if c == '\'' {
+				quote = 0
+			}
+			continue
+		case '"':
+			switch c {
+			case '\\':
+				if i+1 >= len(cmd) {
+					return -1, false
+				}
+				i++
+			case '"':
+				quote = 0
+			case '`':
+				return -1, false
+			case '$':
+				if i+1 < len(cmd) && cmd[i+1] == '(' {
+					return -1, false
+				}
+			}
+			continue
+		}
+		switch c {
+		case '\\':
+			if i+1 >= len(cmd) || cmd[i+1] == '\n' {
+				return -1, false
+			}
+			i++
+		case '\'', '"':
+			quote = c
+		case ';', '|', '\n', '\r':
+			return i, true
+		case '&':
+			if i+1 < len(cmd) && cmd[i+1] == '&' {
+				return i, true
+			}
+			if i > 0 && (cmd[i-1] == '>' || cmd[i-1] == '<') {
+				continue // the & of 2>&1
+			}
+			return -1, false
+		case '`', '(', ')', '#':
+			return -1, false
+		case '$':
+			if i+1 < len(cmd) && cmd[i+1] == '(' {
+				return -1, false
+			}
+		}
+	}
+	return -1, quote == 0
+}
+
+// unquotedWordIndex is the byte offset of the first whitespace-separated word
+// of s equal to word and not inside quotes, or -1.
+func unquotedWordIndex(s, word string) int {
+	var quote byte
+	start := -1
+	for i := 0; i <= len(s); i++ {
+		var c byte = ' '
+		if i < len(s) {
+			c = s[i]
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case ' ', '\t':
+			if start >= 0 && s[start:i] == word {
+				return start
+			}
+			start = -1
+		case '\'', '"':
+			quote = c
+			if start < 0 {
+				start = i
+			}
+		default:
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	return -1
 }
 
 // truncateOutput caps command output for findings at the general 2000-byte

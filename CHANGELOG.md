@@ -212,6 +212,27 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A compound verify command no longer fails with `grep: invalid option -- 'j'`.** The harness
+  appended ` -json` to the end of any verify or `test_cmd` string that began with `go test`, so
+  `go test ./... && grep -q x .` ran `grep -q x . -json`, failed with exit 2 in every round and
+  parked the task as `fix_rounds_exhausted` however good the code was. `-json` is now inserted
+  into the leading `go test` segment only (before `-args` when there is one), and only when that
+  segment is a simple command: no `$(`, backtick, parentheses, lone `&`, unquoted `#` or trailing
+  `\` outside quotes. Redirects (`2>&1`, `>file`, `<file`) keep it simple. The events are read out
+  of the mixed output of the later segments. On the text path (no JSON), `[no test files]` for
+  some packages next to an `ok` or `--- PASS` is a pass; "no tests ran" needs nothing to have passed.
+- **Autopilot now resolves decisions, not only intake questions.** A decision raised during
+  planning or execution (such as "What representation should Reverse use?") used to wait in the
+  inbox of a zero-touch run. At the start and after every step, autopilot resolves each open
+  decision whose recommendation matches one option uniquely, recorded as `autopilot`, unless
+  `prd_gate` or `plan_gate` holds that phase (a plan parked on `plan_dependencies` counts as the
+  plan phase). With `prd_gate`, the open questions are answered once the PRD is approved. The gates fail
+  closed: while the initiative waits on a person with an empty, unknown or `budget_exceeded` reason,
+  an enabled `prd_gate` or `plan_gate` holds. An
+  unmatched recommendation stays open, and so does a decision a person reopened (read from the
+  actor of its `decision.reopened` event, so it holds for later runs too). The run report and
+  `GET .../autopilot` gain `decided`, listing what autopilot answered. The matching moved from
+  the daemon to the workflow package; `accept-recommendations` behaves as before.
 - **`docs/ui.md` no longer says the sidebar reads `0 requirements verified`.** `App.tsx` loads the
   requirements and passes the real `verifiedRequirementCount` as `verifiedRequirements`; the
   hard-coded `0` the page described was fixed earlier and the doc was never corrected.

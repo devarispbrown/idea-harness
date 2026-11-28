@@ -7,6 +7,7 @@ import (
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/store"
+	"github.com/devarispbrown/idea-harness/internal/workflow"
 )
 
 // TestAcceptRecommendationsResolvesEveryOpenDecision proves review B4's
@@ -214,7 +215,7 @@ func TestMatchRecommendationOptionTolerantForms(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, ok, reason := matchRecommendationOption(c.options, c.rec)
+			got, ok, reason := workflow.MatchRecommendationOption(c.options, c.rec)
 			if ok != c.wantOK {
 				t.Fatalf("ok = %v, want %v (reason=%q, got=%q)", ok, c.wantOK, reason, got)
 			}
