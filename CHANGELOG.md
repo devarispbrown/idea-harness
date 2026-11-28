@@ -226,7 +226,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   inbox of a zero-touch run. At the start and after every step, autopilot resolves each open
   decision whose recommendation matches one option uniquely, recorded as `autopilot`, unless
   `prd_gate` or `plan_gate` holds that phase (a plan parked on `plan_dependencies` counts as the
-  plan phase). With `prd_gate`, the open questions are answered once the PRD is approved. An
+  plan phase). With `prd_gate`, the open questions are answered once the PRD is approved. The gates fail
+  closed: while the initiative waits on a person with an empty, unknown or `budget_exceeded` reason,
+  an enabled `prd_gate` or `plan_gate` holds. An
   unmatched recommendation stays open, and so does a decision a person reopened (read from the
   actor of its `decision.reopened` event, so it holds for later runs too). The run report and
   `GET .../autopilot` gain `decided`, listing what autopilot answered. The matching moved from

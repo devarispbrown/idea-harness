@@ -90,19 +90,34 @@ func (e *Engine) apQuestionsHeld(ini domain.Initiative) bool {
 	return e.snapshotConfig().cfg.Autopilot.PRDGate && apPRDPhase(ini)
 }
 
+// A gate fails closed: while the initiative waits on a person (needs_human_
+// judgment) for a reason that is empty, unknown, or not one of those listed
+// below as belonging to another phase, the gate holds. The lists name what is
+// OUTSIDE each phase, never what is inside it, so a reason added later (or
+// budget_exceeded, which can park any phase) keeps a person's gate shut.
+var (
+	// apOutsidePRD: parks that only happen once the PRD is approved.
+	apOutsidePRD = map[domain.JudgmentReason]bool{
+		domain.JudgmentPlanDependencies: true, domain.JudgmentPlanReview: true, domain.JudgmentVerification: true,
+		domain.JudgmentFixRoundsExhausted: true, domain.JudgmentCapHit: true, domain.JudgmentHardStop: true,
+	}
+	// apOutsidePlan: parks of the PRD phase and of execution.
+	apOutsidePlan = map[domain.JudgmentReason]bool{
+		domain.JudgmentPRDReview: true, domain.JudgmentVerification: true,
+		domain.JudgmentFixRoundsExhausted: true, domain.JudgmentCapHit: true, domain.JudgmentHardStop: true,
+	}
+)
+
 func apPRDPhase(ini domain.Initiative) bool {
 	return ini.Status == domain.InitiativeDraft ||
-		(ini.Status == domain.InitiativeNeedsHumanJudgment && ini.JudgmentReason == domain.JudgmentPRDReview)
+		(ini.Status == domain.InitiativeNeedsHumanJudgment && !apOutsidePRD[ini.JudgmentReason])
 }
 
 // apPlanPhase is the planning phase: the PRD is approved, the plan is not. A
 // plan that parked on its dependencies is still the plan awaiting a person.
 func apPlanPhase(ini domain.Initiative) bool {
-	if ini.Status == domain.InitiativeApproved {
-		return true
-	}
-	return ini.Status == domain.InitiativeNeedsHumanJudgment &&
-		(ini.JudgmentReason == domain.JudgmentPlanReview || ini.JudgmentReason == domain.JudgmentPlanDependencies)
+	return ini.Status == domain.InitiativeApproved ||
+		(ini.Status == domain.InitiativeNeedsHumanJudgment && !apOutsidePlan[ini.JudgmentReason])
 }
 
 // apResolveDecisions is autopilot taking the decisions the model raised and

@@ -92,3 +92,32 @@ func TestAutopilotAnswersQuestionsOnceThePRDIsApproved(t *testing.T) {
 		t.Fatalf("%d questions still open after the PRD was approved", got)
 	}
 }
+
+// A gate fails closed: needs_human_judgment with no recorded reason is not a
+// phase the gate may skip. With prd_gate on, autopilot answers neither the
+// questions nor the decisions.
+func TestAutopilotGateHoldsOnAnUnrecordedJudgmentReason(t *testing.T) {
+	ctx := context.Background()
+	f := newAPFix(t, config.AutopilotConfig{PRDGate: true}, []string{"unused"}, nil)
+	id := demoRun(t, f, config.AutopilotConfig{})
+	before := openQuestions(t, f, id)
+	if before == 0 {
+		t.Skip("the demo model raised no open questions")
+	}
+	if err := f.db.NeedsHumanJudgment(ctx, id, "", store.ActorOrchestrator); err != nil {
+		t.Fatal(err)
+	}
+	d := &domain.Decision{InitiativeID: id, Type: domain.DecisionProduct, Question: "Which?",
+		Options: []string{"One", "Two"}, Recommendation: "Two", Status: domain.DecisionOpen}
+	if err := f.db.CreateDecision(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	f.eng.apAnswerQuestions(ctx, id)
+	f.eng.apResolveDecisions(ctx, id)
+	if got := openQuestions(t, f, id); got != before {
+		t.Fatalf("questions went from %d to %d", before, got)
+	}
+	if got := decisionByID(t, f, d.ID); got.Status != domain.DecisionOpen {
+		t.Fatalf("decision = %+v, want open", got)
+	}
+}
