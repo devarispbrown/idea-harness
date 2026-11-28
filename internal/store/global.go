@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
 	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/id"
@@ -19,10 +20,61 @@ type ProjectRecord struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// NormalizeRootPath returns the canonical form of a project folder used to
+// decide whether two paths are the same project: absolute, cleaned, and with
+// symlinks resolved when the path exists. A path that cannot be resolved
+// (missing folder) falls back to its absolute, cleaned form.
+func NormalizeRootPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
+	}
+	p = filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	return p
+}
+
+// FindProjectByRoot returns the registered project for a folder, comparing
+// normalized paths. The projects table is not unique on root_path (and older
+// versions registered one row per `idea init`), so when several rows match the
+// oldest wins, deterministically. The second result is false when the folder
+// is not registered.
+func (db *DB) FindProjectByRoot(ctx context.Context, rootPath string) (ProjectRecord, bool, error) {
+	want := NormalizeRootPath(rootPath)
+	all, err := db.ListProjects(ctx) // ORDER BY created_at ASC
+	if err != nil {
+		return ProjectRecord{}, false, err
+	}
+	for _, p := range all {
+		if NormalizeRootPath(p.RootPath) == want {
+			return p, true, nil
+		}
+	}
+	return ProjectRecord{}, false, nil
+}
+
 // RegisterProject inserts or updates a project registry entry and returns the
 // project id. The global registry has no event log, so this is a direct upsert.
+//
+// With an empty projectID the call is idempotent by folder: if the (normalized)
+// rootPath is already registered, that project's id is returned and only
+// updated_at is touched (the name is kept). Otherwise a new id is generated.
+// A caller that passes an explicit projectID gets exactly that id.
 func (db *DB) RegisterProject(ctx context.Context, name, rootPath, projectID string) (string, error) {
 	if projectID == "" {
+		existing, found, err := db.FindProjectByRoot(ctx, rootPath)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			if _, err := db.SQL().ExecContext(ctx, `UPDATE projects SET updated_at = ? WHERE project_id = ?`,
+				time.Now().UTC().UnixMilli(), existing.ProjectID); err != nil {
+				return "", err
+			}
+			return existing.ProjectID, nil
+		}
+		rootPath = NormalizeRootPath(rootPath)
 		projectID = id.New()
 	}
 	_, err := db.SQL().ExecContext(ctx, `

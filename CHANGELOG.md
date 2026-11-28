@@ -212,6 +212,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`idea init` run twice in one folder no longer makes a second project.** Every init registered a
+  fresh project id for the same directory, so the folder ended up with several registry rows and a
+  different id each time. Registration is now idempotent by folder: the path is made absolute,
+  cleaned and symlink-resolved, an existing project for it is returned (its name kept), and only a new
+  folder gets a new id. Duplicate rows already in `global.db` are deliberately left in place, not
+  deleted and not covered by a unique index: each id owns its own per-project state under
+  `projects/<id>/`, which a registry-only migration cannot inspect, so removing a row could orphan
+  initiatives. Lookup resolves such a folder to its oldest row.
+
 - **A task that is already satisfied no longer parks an autopilot run.** In a third real-model run
   TASK-1 implemented REQ-1 with its tests and all three criteria passed, but the planner also made
   TASK-2, "Independently verify and harden", which changed nothing. The no-op change set counted as
