@@ -723,7 +723,7 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	// to use it. Without this line, finding the UI meant already knowing the
 	// port -- or hitting `idea dev`'s bind error moments later trying to guess.
 	fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(" \"<your idea>\" --autopilot"))
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(initNewHint(cwd)))
 	fmt.Fprintln(stdout, muted("agent: ")+bold("idea setup executor")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
 	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel slack")+muted(" to be notified from anywhere"))
 	return nil
@@ -989,8 +989,24 @@ func autopilotConfigured() bool {
 	if err != nil {
 		return false
 	}
-	cfg, err := config.Load(filepath.Join(cwd, config.Dir))
+	return autopilotConfiguredAt(cwd)
+}
+
+// autopilotConfiguredAt is autopilotConfigured for the project rooted at root.
+func autopilotConfiguredAt(root string) bool {
+	cfg, err := config.Load(filepath.Join(root, config.Dir))
 	return err == nil && cfg.Harness.Autopilot.Enabled
+}
+
+// initNewHint is the argument text of `idea init`'s "next:" line: the
+// --autopilot form only when init actually turned autopilot on for root (a git
+// repository with a commit), and plain `idea new` elsewhere, where the flag
+// would ask for a worktree the folder cannot have.
+func initNewHint(root string) string {
+	if autopilotConfiguredAt(root) {
+		return ` "<your idea>" --autopilot`
+	}
+	return ` "<your idea>"`
 }
 
 // connect ensures the daemon is running and returns a client + the cwd project.

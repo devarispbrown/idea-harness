@@ -297,7 +297,7 @@ func cmdSteer(a cmdArgs, stdout, _ io.Writer) error {
 		return err
 	}
 	noLive := &cliError{kind: kindConflict, err: fmt.Errorf("run %s is not running, so there is no agent to steer", runID),
-		hint: "`idea run --note \"<note>\"` sends the note with the next task it starts"}
+		hint: "with autopilot off, `idea run --note \"<note>\"` sends the note with the next task it starts; under autopilot use `idea run --retry --note \"<note>\"` after a failure"}
 	if cur != nil && !cur.Live {
 		return noLive
 	}

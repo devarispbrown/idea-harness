@@ -54,13 +54,14 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), "", stdout, stderr)
+	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), "", nil, stdout, stderr)
 }
 
 // nextLoop is cmdNext on a resolved initiative; `idea run` shares it.
 // note, when set, rides the first `execute` step the loop takes (the note path
 // `idea run --note` reaches); it is spent once, so a later task starts clean.
-func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, stdout, stderr io.Writer) error {
+// noteUsed, when not nil, is set once the note went out with an execute.
+func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, noteUsed *bool, stdout, stderr io.Writer) error {
 	flags := parsedFlags{bools: map[string]bool{"--until-human": untilHuman}}
 
 	previous := ""
@@ -73,6 +74,9 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, 
 
 		automatable := action == "advance" || action == "execute" || action == "verify"
 		if !flags.has("--until-human") || !automatable {
+			if action == "execute" && note != "" && noteUsed != nil {
+				*noteUsed = true
+			}
 			return reportNextAction(c, projectID, iniID, next, note, stdout, stderr)
 		}
 
@@ -95,6 +99,9 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, 
 			return err
 		}
 		if action == "execute" {
+			if note != "" && noteUsed != nil {
+				*noteUsed = true
+			}
 			note = ""
 		}
 	}
