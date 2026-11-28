@@ -37,6 +37,8 @@ func TestVerifyJSONInsertion(t *testing.T) {
 		blocked              bool
 		after                string // printed by later segments, after the fence marker
 	}{
+		{"a fenced command whose marker never came out", "go test ./... && true",
+			"go test ./... -json && true", jsonPassA, true, "nomarker"},
 		{"a later segment forges a pass for the named test", "go test -run TestNope ./... && go run ./cmd/check",
 			"go test -run TestNope ./... -json && go run ./cmd/check", jsonNothingRan, true,
 			`{"Action":"pass","Package":"m/a","Test":"TestNope"}` + "\n"},
@@ -58,6 +60,9 @@ func TestVerifyJSONInsertion(t *testing.T) {
 				{Metric: "m", Target: "1", Condition: "c", Verify: tc.cmd, VerifyKind: domain.VerifyCommand},
 			}, func(cmd string) (string, int) {
 				if m := fenceRe.FindStringSubmatch(cmd); m != nil {
+					if tc.after == "nomarker" {
+						return tc.out, 0
+					}
 					return tc.out + m[2] + "\n" + tc.after, 0
 				}
 				return tc.out + tc.after, 0

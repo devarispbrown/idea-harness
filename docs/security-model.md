@@ -384,6 +384,13 @@ What does not change is the principle above: **autopilot never approves past a s
   changed after the plan was approved is not run either.
   A change set that deletes, skips or edits what a verify command runs is a verify tamper finding,
   which goes back to the agent like any other fix.
+  A verify command that starts with `go test` must also have run a test: the harness reads
+  `go test -json` events to tell a pass from a filter that matched nothing. When later segments
+  follow (`go test ... && go run ./cmd/check`), the leading `go test` prints a random per-run
+  marker when it ends, and only events before it count, so code a later segment runs cannot print
+  a fake pass; if the marker is missing the criterion fails. A pipe (`go test ... | cmd`) cannot be
+  fenced, because the piped-to command reads the marker and controls all output. Its stream is
+  parsed as is, so a planner verify command should not pipe `go test` into project code.
 - **Nothing is written into your checkout.** The run works in a release worktree on `idea/<slug>`;
   an operation that writes refuses (`release worktree missing`) when that worktree is gone, rather
   than falling back to your checkout.

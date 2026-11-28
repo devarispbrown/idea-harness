@@ -468,17 +468,21 @@ func (e *Engine) runVerifyChecks(ctx context.Context, cs *domain.ChangeSet, work
 		output := rc.Output
 		if rc.Ran {
 			events, trusted := splitGoTestFence(rc.Output, fence)
-			if fence != "" {
-				output = strings.Replace(rc.Output, fence+"\n", "", 1)
-			}
-			if goJSON {
-				output = goTestDisplay(output)
+			switch {
+			case fence != "" && trusted:
+				// Only go test's own stream is decoded as events. What later
+				// segments printed is shown and swept as plain text, so a line
+				// they forged cannot read as a test result in the evidence.
+				_, rest, _ := strings.Cut(rc.Output, fence+"\n")
+				output = goTestDisplay(events) + rest
+			case goJSON:
+				output = goTestDisplay(rc.Output)
 			}
 			if f.Severity == domain.SeverityObservation {
-				if goJSON && !trusted {
-					// No marker: a later segment swallowed or reordered the
-					// stream (a pipe), so no event in it is go test's for sure.
-					noTests = noTestsRan(v.Command, rc.Output, false)
+				if fence != "" && !trusted {
+					// The group always prints the marker before the next
+					// operator runs; without it the stream cannot be told apart.
+					noTests = "no tests ran: the go test output could not be told apart from the rest of the command's"
 				} else {
 					noTests = noTestsRan(v.Command, events, goJSON)
 				}
@@ -574,10 +578,18 @@ const goTestFencePrefix = "IDEA_HARNESS_GO_TEST_END_"
 // `{ go test X -json; rc=$?; printf '%s\n' MARKER; (exit $rc); } && rest`.
 // Only stdout before the marker is go test's own stream; the marker is new per
 // run, so code a later segment runs cannot have known it when it was written.
-// A command with no later segment has nothing to fence and comes back false.
+// A command with no later segment has nothing to fence and comes back false,
+// and so does a pipe, whose next command reads the marker.
 func fenceGoTestJSON(cmd string) (string, string, bool) {
 	idx, ok := scanShell(cmd)
 	if !ok || idx < 0 {
+		return cmd, "", false
+	}
+	if cmd[idx] == '|' && (idx+1 >= len(cmd) || cmd[idx+1] != '|') {
+		// A pipe hands go test's stream, marker included, to the next
+		// command, which then controls everything that comes out: no fence
+		// can separate the two. The stream is parsed as before (see
+		// docs/security-model.md, acceptance verify commands).
 		return cmd, "", false
 	}
 	var b [16]byte

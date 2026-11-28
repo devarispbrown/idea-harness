@@ -98,3 +98,12 @@ func TestSplitGoTestFenceMissingMarkerIsUntrusted(t *testing.T) {
 		t.Fatal("a fence whose marker never printed must not be trusted")
 	}
 }
+
+func TestGoTestFenceSkipsAPipe(t *testing.T) {
+	if _, _, ok := fenceGoTestJSON("go test ./... -json | tee out.txt"); ok {
+		t.Fatal("a pipe's next command reads the marker; it must not be fenced")
+	}
+	if _, _, ok := fenceGoTestJSON("go test ./... -json || true"); !ok {
+		t.Fatal("|| is not a pipe and should be fenced")
+	}
+}

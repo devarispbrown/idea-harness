@@ -225,8 +225,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   test2json-shaped line in the combined output, so code run by the trailing segment (the agent's)
   could print a pass for a TestX that does not exist. The leading `go test` is now fenced with a
   random marker printed when it ends (its exit status kept for the operator that follows), and only
-  events before the marker count. If the marker never appears (a pipe filtered it), the check falls
-  back to the plain-text rule. A single `go test` is unchanged.
+  events before the marker count, and decoded evidence shows only those. If the marker is missing the criterion
+  fails. A pipe (`go test ... | cmd`) is not fenced: the piped-to command reads the marker, so its
+  stream is parsed as before. A single `go test` is unchanged.
 - **The auto-merge commit subject keeps the idea's leading verb.** The release merge was titled
   from the UI short title, which drops "add", "build", "create", "implement" and "make", so
   "Add a Reverse(s string) string function..." merged as "Merge idea/<slug>: a Reverse(s
