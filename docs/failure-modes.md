@@ -1,7 +1,7 @@
 # Failure modes
 
 What to do when `idea` refuses to run something, or a change set just sits
-there. Seven classes, each seen in a real run (the last is autopilot's own stops). Format: **what you saw → what to
+there. Eight classes, each seen in a real run (section 7 is autopilot's own stops; section 8 is the Docker warnings from `idea doctor`). Format: **what you saw → what to
 run → what it tells you → how to get unstuck.**
 
 Every message below is quoted from the code that emits it — some are
@@ -394,3 +394,24 @@ turned on is refused for the same reason, rather than moving those changes.
 **A failed run.** `failed` is not a park: `idea run --retry` re-runs the phase that failed (with
 `--model <provider/model>` to change the model, `--note` to say what to change), and the driver
 restarts after it.
+
+## 8. `idea doctor` warns about Docker's disk or the check image's architecture
+
+Both are warnings: doctor still exits 0. Both are best effort and skipped (`• docker: unavailable —
+…`) when Docker is missing or not answering. Doctor never pulls an image and never prunes anything.
+
+**Docker's disk is nearly full.** `• docker disk: only 3.0 GB free (96% used) where Docker keeps
+images and containers.` Below 5 GB free or at 95% used, check containers and agent containers cannot
+start, and a run fails with `no space left on device`. Doctor measures it by running `df -P /` in a
+throwaway container of an image already present locally
+(the project's check image when pulled, else any local one). Free space yourself, with commands you
+choose to run: `docker builder prune` (build cache) or `docker image prune` (dangling images), or
+raise the disk size in Docker Desktop. If even that probe cannot start for lack of space, doctor says
+`Docker has no space left on device`.
+
+**The check image is for the wrong architecture.** `• docker image: golang:1.25 is amd64 but Docker
+runs arm64, so builds, tests and verify commands run under emulation and are much slower.` The image
+is `check.image`, or the one derived from the project's toolchain markers, and it is only compared
+when already pulled (an image that is not pulled is pulled by the first run, for the daemon's
+architecture). Fix: `docker pull --platform linux/arm64 golang:1.25` (use the daemon's architecture
+from the message), or pin `check.image` in `harness.yaml` to an image of that architecture.
