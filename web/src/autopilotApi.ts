@@ -86,6 +86,7 @@ export interface ReportHotspots {
   suppression?: string[] | null;
   tamper?: string[] | null;
   protected_paths?: string[] | null;
+  weak_verify?: string[] | null;
   // Tests added minus tests removed; null while the harness does not measure it.
   test_count_delta?: number | null;
 }

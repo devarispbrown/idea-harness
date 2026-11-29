@@ -4343,6 +4343,11 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	}
 	for i := range findings {
 		classifyDiffEvidence(&findings[i], changeFiles, e.rootFor(cs.InitiativeID))
+		if findings[i].Category == categoryVerifyWeakCommand {
+			// The frozen verify command is what is weak; the implementer
+			// cannot change it, so it never blocks and never costs a round.
+			findings[i].Advisory = true
+		}
 	}
 	findings = capFindings(findings, findingCap(rigor), rigor)
 	return runID, findings, rigor, nil

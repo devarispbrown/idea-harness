@@ -1239,7 +1239,10 @@ CHG-n`; `parked` means nothing automatic is left):
   findings earlier rounds of the task were sent back for, so a fix is not undone. It never carries
   a transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
   verify command runs asserts the criterion's metric, target and condition) goes back like any
-  other; a repeat is no progress. The check is made in both modes, but only when a change set's
+  other; a repeat is no progress. A finding about the frozen verify command itself, one the
+  implementer cannot change, is category `verify_weak_command`: advisory, it never sends the task
+  back or parks it, and `idea release show` lists it under "weak verify" (`hotspots.weak_verify`
+  in the report) so a person can tighten the command in the next PRD. The check is made in both modes, but only when a change set's
   task implements a criterion that has a `verify` command: only then is the reviewer shown the
   criteria and asked for it.
 - **Limits.** `max_rounds_per_task` counts agent runs of one task; `max_rounds_per_release`, all of
