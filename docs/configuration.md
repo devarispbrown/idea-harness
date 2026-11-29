@@ -254,6 +254,11 @@ the criterion holds. A criterion that needs a network, a browser or a human is m
 instead. A criterion with neither is reported as an advisory `not_machine_checkable` finding on the
 PRD review; it never blocks.
 
+A command runs as `sh -c`, and in the usual toolchain images that `sh` is dash (Debian) or busybox
+(Alpine), not bash. A `verify` command that uses bash-only syntax (`<( )`, `>( )`, `[[ ]]`,
+`(( ))`, `<<<`, `|&`, `&>`, `==` inside `[ ]`, an array, `function` or `source`) is a blocking `verify_not_posix`
+finding on the PRD review, so the PRD revision rewrites it before anything is built on it.
+
 The commands are model output, so they run only where the build and tests checks run: the check
 sandbox, in `check.image` (or the image derived from the toolchain markers), with no network, the
 `check_timeout_seconds` bound, output redaction and the credential sweep, and **no `/repo` mount**
@@ -1239,7 +1244,11 @@ CHG-n`; `parked` means nothing automatic is left):
   ignored) for a finding. Different findings in each round are progress, so `max_rounds_per_task: 3`
   really allows three attempts when the failures change. A task that is
   parked (`fix_rounds_exhausted`) is closed and left; the tasks that do not depend on it go on, and
-  its dependents wait. A run with a parked task is not complete and is not merged.
+  its dependents wait. A run with a parked task is not complete and is not merged. A failed
+  criterion whose `verify` command `sh` itself could not run (exit 2 with only `sh`'s syntax-error
+  line, or exit 127 for a bash builtin such as `[[`) parks the task on that round, also as `fix_rounds_exhausted`: the command is frozen and
+  the implementer cannot change it, so another round would fail the same way. The park reason
+  names the criterion (`REQ-1 AC-2`) and the error line, as the fix-loop park reasons do.
 - **Hard stops** park a task at once, with no fix round, as `hard_stop`: a credential in the change
   set or in a check's output (`secret_sweep`), `path_escape`, `host_exec` (a command that would
   run on your machine) and `blob_digest_mismatch`. Exactly these. A cap parks the whole run: the

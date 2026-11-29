@@ -71,6 +71,8 @@ export interface ReportCriterion {
   command: string;
   exit_code: number | null;
   manual_reason: string;
+  /** The newest run on a change set that was not applied, while there is no evidence yet. */
+  last_run?: { change_set: string; passed: boolean; exit_code: number; line: string };
 }
 
 export interface ReportRequirement {

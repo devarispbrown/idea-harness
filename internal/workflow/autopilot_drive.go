@@ -701,10 +701,10 @@ func (e *Engine) apSettleOne(ctx context.Context, initiativeID string, task doma
 	switch {
 	case t.Rounds >= 2 && len(t.Last) > 0 && apSubset(t.Last, signals):
 		return e.apParkTask(ctx, initiativeID, task, cs, domain.JudgmentFixRoundsExhausted,
-			fmt.Sprintf("no progress: round %d failed with %s, the same as (or more than) the round before", t.Rounds, strings.Join(signals, ", ")), signals)
+			fmt.Sprintf("no progress: round %d failed the same way as the round before: %s", t.Rounds, apFailureText(a.Summary, signals)), signals)
 	case t.Rounds >= t.roundLimit(ap.RoundsPerTask()):
 		return e.apParkTask(ctx, initiativeID, task, cs, domain.JudgmentFixRoundsExhausted,
-			fmt.Sprintf("%d of %d rounds used and %s is still failing: %s", t.Rounds, t.roundLimit(ap.RoundsPerTask()), cs.HumanID, strings.Join(signals, ", ")), signals)
+			fmt.Sprintf("%d of %d rounds used and %s is still failing: %s", t.Rounds, t.roundLimit(ap.RoundsPerTask()), cs.HumanID, apFailureText(a.Summary, signals)), signals)
 	}
 	if err := e.apSendBack(ctx, initiativeID, task, cs); err != nil {
 		return err
@@ -1222,3 +1222,20 @@ func (e *Engine) AutopilotEnabled() bool { return e.snapshotConfig().cfg.Autopil
 
 // AutopilotConfig is the project's autopilot section, for the daemon.
 func (e *Engine) AutopilotConfig() config.AutopilotConfig { return e.snapshotConfig().cfg.Autopilot }
+
+// apFailureText is what a park reason says failed: the assessment's summary
+// in words when it has one, else the raw signals (an apply that failed, a
+// conflict, a no-op), which name what happened well enough.
+func apFailureText(summary, signals []string) string {
+	var extra []string
+	for _, sg := range signals {
+		switch sg {
+		case "finding:apply_failed", "finding:apply_conflict", "finding:no_op", "finding:review_unavailable", "finding:unknown":
+			extra = append(extra, strings.TrimPrefix(sg, "finding:"))
+		}
+	}
+	if len(summary) == 0 {
+		return strings.Join(signals, ", ")
+	}
+	return strings.Join(append(append([]string(nil), summary...), extra...), "; ")
+}
