@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -619,5 +620,20 @@ func TestAutopilotCommandsAreRegistered(t *testing.T) {
 		if !found {
 			t.Errorf("%s is not a documented command", name)
 		}
+	}
+}
+
+// Real run 12: a run parked on the verification gate has no inbox item, and
+// the report ended "nothing needs you" under the park.
+func TestRunReportParkedIsNotNothingNeedsYou(t *testing.T) {
+	var b bytes.Buffer
+	printRunReport(cliAPStatus{State: "parked", Why: "every task is done but the verification gate is not met (quality: docs_completeness fail)"}, &b)
+	if strings.Contains(b.String(), "nothing needs you") || !strings.Contains(b.String(), "needs you: every task is done") {
+		t.Fatalf("report:\n%s", b.String())
+	}
+	b.Reset()
+	printRunReport(cliAPStatus{State: "merged", Why: "merged"}, &b)
+	if !strings.Contains(b.String(), "nothing needs you") {
+		t.Fatalf("a merged run with an empty inbox needs nobody:\n%s", b.String())
 	}
 }
