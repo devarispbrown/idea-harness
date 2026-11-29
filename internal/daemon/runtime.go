@@ -265,7 +265,8 @@ func (r *Runtime) InitProject(ctx context.Context, rootPath string) (InitResult,
 	if err != nil {
 		return InitResult{}, err
 	}
-	if err := project.InitConfig(rootPath); err != nil {
+	configExisted, err := project.InitConfigReport(rootPath)
+	if err != nil {
 		return InitResult{}, err
 	}
 	name := filepath.Base(filepath.Clean(rootPath))
@@ -277,7 +278,9 @@ func (r *Runtime) InitProject(ctx context.Context, rootPath string) (InitResult,
 	if _, err := r.EnsureProject(ctx, projectID); err != nil {
 		return InitResult{}, err
 	}
-	res := InitResult{ProjectID: projectID, Existing: existing && prev.ProjectID == projectID, RootPath: store.NormalizeRootPath(rootPath)}
+	// "Already initialized" only when the folder was registered and its config
+	// was there: a folder deleted and made again gets its config created anew.
+	res := InitResult{ProjectID: projectID, Existing: existing && configExisted && prev.ProjectID == projectID, RootPath: store.NormalizeRootPath(rootPath)}
 	if res.Existing {
 		res.RootPath = prev.RootPath
 	}

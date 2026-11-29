@@ -1242,9 +1242,11 @@ CHG-n`; `parked` means nothing automatic is left):
   other; a repeat is no progress. A finding about the frozen verify command itself, one the
   implementer cannot change, is category `verify_weak_command`: advisory, it never sends the task
   back or parks it, and `idea release show` lists it under "weak verify" (`hotspots.weak_verify`
-  in the report) so a person can tighten the command in the next PRD. The check is made in both modes, but only when a change set's
-  task implements a criterion that has a `verify` command: only then is the reviewer shown the
-  criteria and asked for it.
+  in the report) so a person can tighten the command in the next PRD. When the criterion it names
+  runs a test suite and the change set writes a test file, the finding stays blocking as
+  `verify_hollow`: the command is then only as strong as tests the implementer controls. The check
+  is made in both modes, but only when a change set's task implements a criterion that has a
+  `verify` command: only then is the reviewer shown the criteria and asked for it.
 - **Limits.** `max_rounds_per_task` counts agent runs of one task; `max_rounds_per_release`, all of
   them. After at least two rounds, a round that fails with the same failures as the round before
   or a superset of them made no progress and parks the task. Failures are compared by identity:

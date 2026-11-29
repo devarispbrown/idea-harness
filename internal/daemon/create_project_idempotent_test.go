@@ -72,3 +72,34 @@ func TestInitProjectAgainKeepsConfig(t *testing.T) {
 		t.Fatalf("init overwrote harness.yaml:\n%s", got)
 	}
 }
+
+// A registered folder deleted and made again gets new config, and init does
+// not claim it was already initialized.
+func TestInitProjectRecreatedFolderIsNotExisting(t *testing.T) {
+	rt, err := NewRuntime(filepath.Join(t.TempDir(), "state"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rt.Close() })
+	dir := filepath.Join(t.TempDir(), "proj")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := rt.InitProject(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err := rt.InitProject(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Existing {
+		t.Fatalf("a recreated folder reported as already initialized: %+v", res)
+	}
+}

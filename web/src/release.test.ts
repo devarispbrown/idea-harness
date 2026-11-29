@@ -67,6 +67,18 @@ describe("hotspots", () => {
     expect(spots[4].detail).toBe("needs a browser");
   });
 
+  it("lists weak verify commands after protected paths and before manual criteria", () => {
+    const spots = hotspots(
+      [f({ id: "a", category: "protected_path", finding: "touched .github/" })],
+      report({
+        hotspots: { weak_verify: ["REQ-1 criterion 2 (CHG-1): the command never checks the ASCII case"] },
+        manual_criteria: [{ requirement: "REQ-1", key: "k", text: "looks right", manual_reason: "needs a browser" }],
+      }),
+    );
+    expect(spots.map((s) => s.kind)).toEqual(["protected_path", "weak_verify", "manual"]);
+    expect(spots[1].title).toContain("ASCII case");
+  });
+
   it("reads the test-count delta from report.hotspots, ahead of the top-level copy", () => {
     const spots = hotspots([], report({ test_count_delta: 5, hotspots: { test_count_delta: -1 } }));
     expect(spots).toEqual([{ kind: "test_delta", title: "1 fewer test than before", detail: "" }]);

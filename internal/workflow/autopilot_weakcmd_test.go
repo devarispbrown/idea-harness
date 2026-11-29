@@ -1,10 +1,13 @@
 package workflow
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
+	"github.com/devarispbrown/idea-harness/internal/domain"
 )
 
 // Real-model run 7: the reviewer faulted a criterion's frozen verify command
@@ -41,5 +44,40 @@ func TestAutopilotHollowTestStillGoesBackBesideAWeakCommand(t *testing.T) {
 	}
 	if got := f.attempts["Implement core"]; got != 2 {
 		t.Fatalf("the agent ran %d times, want 2: the hollow test goes back once", got)
+	}
+}
+
+// The weak-command label cannot make a hollow test advisory: when the
+// criterion it names runs tests and the change set writes a test file, the
+// finding stays blocking as verify_hollow. A weak grep criterion beside it is
+// still advisory (run 7: AC-1 ran go test, AC-2 was the weak grep).
+func TestWeakCommandLabelCannotHideAHollowTest(t *testing.T) {
+	acs := []domain.AcceptanceCriterion{
+		{Metric: "tests", Target: "pass", Condition: "c", Verify: "go test ./...", VerifyKind: domain.VerifyCommand},
+		{Metric: "cases", Target: "present", Condition: "c", Verify: "check-crit", VerifyKind: domain.VerifyCommand},
+	}
+	for _, tc := range []struct {
+		name      string
+		criterion string
+		attempts  int
+	}{
+		{"names the go test criterion", "criterion 1", 2},
+		{"names the grep criterion", "criterion 2", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAPFixCriteria(t, config.AutopilotConfig{}, []string{"Implement core"}, nil, acs)
+			f.agent = func(_ string, _ int, workRoot string) {
+				_ = os.WriteFile(filepath.Join(workRoot, "reverse_test.go"), []byte("package x\n"), 0o644)
+			}
+			req, _ := f.db.ListRequirements(t.Context(), f.iniID)
+			f.fp.EnqueueResponse("change_set_review", blockingReview(categoryVerifyWeakCommand,
+				req[0].Code+" "+tc.criterion+"'s verify command does not check the ASCII case"))
+			if res := f.drive(); res.Outcome != DriveComplete {
+				t.Fatalf("outcome %s (%s)", res.Outcome, res.Why)
+			}
+			if got := f.attempts["Implement core"]; got != tc.attempts {
+				t.Fatalf("the agent ran %d times, want %d", got, tc.attempts)
+			}
+		})
 	}
 }

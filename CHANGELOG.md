@@ -16,7 +16,8 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `docker builder prune` or `docker image prune` (it never runs them). When the project's check image
   (`check.image`, else the one derived from toolchain markers) is already pulled for a different
   architecture than the Docker daemon's, doctor warns that it runs under emulation and suggests
-  `docker pull --platform`. Both are warnings that do not change the exit code, never pull, and are
+  `docker pull --platform`. Both are warnings that do not change the exit code, never pull (the
+  disk probe runs a local image of the daemon's architecture with `--pull never`), and are
   skipped when Docker is unavailable. See [docs/failure-modes.md](docs/failure-modes.md) section 8.
 - **The autopilot experience on the CLI and the API (milestone 10, slice S4).**
   `idea new "<idea>" --autopilot` now follows the run to its end and prints a **run report**; in a
@@ -222,7 +223,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **Running `idea init` again no longer overwrites the project's config.** Every init rewrote
   `.idea-harness/project.yaml`, `harness.yaml` (model, executor, caps, autopilot) and the role
   contracts in `roles/` with defaults, so a second init in a configured project silently reset
-  it. A file that is already there is now kept; only the harness's own `.gitignore` is rewritten.
+  it. A file that is already there is now kept; only the harness's own `.gitignore` is rewritten,
+  and an empty file a crashed init left is replaced. Init writes through no symlink: a symlinked
+  `.idea-harness/` or subfolder is refused, `.gitignore` is replaced by a rename, and each YAML
+  file is created with `O_EXCL` (a cloned repository can carry the tree).
   A repeat init says `✓ already initialized: project <id> in <path> (config kept)` and names the
   folder as the registry holds it. `POST /api/v1/projects` returns `existing` and `root_path`.
 - **A weak verify command no longer costs a fix round.** In the seventh real-model run the
@@ -230,13 +234,17 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   implementer cannot change, so the fix round could not fix it. The reviewer now says which is
   weak: `verify_hollow` for a test the implementer can fix (still goes back), and the new advisory
   category `verify_weak_command` for the command itself. It never blocks or parks, and shows as
-  "weak verify" in the run report hotspots (`hotspots.weak_verify`, `idea release show`).
+  "weak verify" in the run report hotspots (`hotspots.weak_verify`, `idea release show`, the
+  Release page). The label cannot hide a hollow test: when the criterion it names runs a test
+  suite and the change set writes a test file, the finding stays blocking as `verify_hollow`.
   Reviewer contract 1.5.0; an older reviewer's `verify_hollow` behaves as before.
 - **One decision per distinct question.** A question already on record for the initiative, open
-  or decided, is reused when another stage raises it again, whatever decision type the repeat
-  carries; before, only a same-type repeat merged, so a real-model run showed the same question
-  as DEC-1 and DEC-2 and autopilot resolved and reported both. Matching is exact after
-  case-folding, collapsing whitespace and stripping trailing punctuation (any, not only `?!.;:`);
+  or decided, is reused when another stage raises it again as the same type, as architecture or
+  design (the two technical stages), or with an explicit `[Source: DEC-n]` citation. Before, only a
+  same-type repeat merged, so a real-model run showed the architecture stage's question again as
+  the design stage's DEC-2, and autopilot resolved and reported both. A product and an operations
+  decision with the same words stay two (review B4 #8). Matching is exact after case-folding,
+  collapsing whitespace and stripping trailing sentence marks (a trailing `%` or `#` is content);
   similar but differently worded questions still merge only within one type. A decided decision
   stays decided and requirements link to the reused decision.
 

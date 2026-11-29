@@ -153,3 +153,43 @@ func TestDoctorDockerUnavailableSkips(t *testing.T) {
 		t.Errorf("want one probe, got %v", f.calls)
 	}
 }
+
+// The disk probe never pulls and never runs under emulation: it uses a local
+// image built for the daemon's architecture, with --pull never and that
+// platform. A foreign-architecture image is never the probe.
+func TestDoctorDockerProbeNeverPullsAndMatchesArch(t *testing.T) {
+	f := &dockerFake{arch: "aarch64", images: map[string]string{"amd:1": "linux/amd64", "arm:1": "linux/arm64"}, df: dfOut(2, 98)}
+	f.install(t)
+	got := runDoctorDocker(t, "golang:1.25") // not pulled: fall back to a local image
+	if !strings.Contains(got, "docker disk") {
+		t.Fatalf("want the low-disk warning, got:\n%s", got)
+	}
+	var run string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "run ") {
+			run = c
+		}
+	}
+	for _, want := range []string{"--pull never", "--platform linux/arm64", " arm:1 "} {
+		if !strings.Contains(run, want) {
+			t.Fatalf("probe %q lacks %q", run, want)
+		}
+	}
+	// Only foreign-architecture images: no probe at all.
+	f = &dockerFake{arch: "aarch64", images: map[string]string{"amd:1": "linux/amd64"}, df: dfOut(2, 98)}
+	f.install(t)
+	if got := runDoctorDocker(t, "golang:1.25"); got != "" {
+		t.Fatalf("probed with a foreign-architecture image:\n%s", got)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "run ") {
+			t.Fatalf("ran %q", c)
+		}
+	}
+}
+
+func TestNormalizeArch32BitARM(t *testing.T) {
+	if normalizeArch("armv7l") != "arm" || archMismatch("x", "linux/arm", normalizeArch("armv7l")) != "" {
+		t.Fatal("armv7l daemon with an arm image must not warn")
+	}
+}

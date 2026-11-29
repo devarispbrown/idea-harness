@@ -89,8 +89,8 @@ func TestPRDDistinctQuestionsStayApart(t *testing.T) {
 }
 
 // A decided decision stays decided when a later stage repeats its question,
-// including under another decision type (a design stage re-asking a product
-// question): no new open decision appears.
+// including under another decision type when the re-ask cites it ([Source:
+// DEC-1]): no new open decision appears.
 func TestRepeatedDecidedQuestionIsNotReopened(t *testing.T) {
 	f := dupDecisionEngine(t)
 	eng := f.eng
@@ -112,12 +112,45 @@ func TestRepeatedDecidedQuestionIsNotReopened(t *testing.T) {
 		if got != id {
 			t.Fatalf("type %s: want reuse of %s, got %s", typ, id, got)
 		}
-		if err := eng.createDesignDecision(ctx, f.ini.ID, RoleProductDesigner, typ, dupQ, []string{"x", "y"}, "x", nil); err != nil {
+		// Under another type the re-ask must cite its source to be the same
+		// decision (identical words alone keep product and architecture apart).
+		if err := eng.createDesignDecision(ctx, f.ini.ID, RoleProductDesigner, typ, "[Source: DEC-1] "+dupQ, []string{"x", "y"}, "x", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	decs, _ := eng.db.ListDecisions(ctx, f.ini.ID)
 	if len(decs) != 1 || decs[0].Status == domain.DecisionOpen {
 		t.Fatalf("want one resolved decision, got %+v", decs)
+	}
+}
+
+// Run 7: the architecture stage and the design stage asked the same question
+// (DEC-1 architecture, DEC-2 design). Those two technical stages share one
+// decision; other types with the same words stay apart
+// (TestCreateDecisionIfNewRequiresSameType).
+func TestArchitectureAndDesignShareOneDecision(t *testing.T) {
+	f := dupDecisionEngine(t)
+	ctx := context.Background()
+	q := "How should Reverse materialize and reverse the input's Unicode code points?"
+	if err := f.eng.createDesignDecision(ctx, f.ini.ID, RoleProductDesigner, domain.DecisionArchitecture, q, []string{"[]rune", "utf8 decode"}, "[]rune", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.createDesignDecision(ctx, f.ini.ID, RoleProductDesigner, domain.DecisionDesign, q, []string{"[]rune", "utf8 decode"}, "[]rune", nil); err != nil {
+		t.Fatal(err)
+	}
+	if decs, _ := f.eng.db.ListDecisions(ctx, f.ini.ID); len(decs) != 1 {
+		t.Fatalf("want one decision, got %d: %+v", len(decs), decs)
+	}
+	if !sameDecisionScope(domain.DecisionArchitecture, domain.DecisionDesign) || sameDecisionScope(domain.DecisionProduct, domain.DecisionOperations) {
+		t.Fatal("sameDecisionScope")
+	}
+}
+
+func TestNormalizeJudgmentKeepsContentMarks(t *testing.T) {
+	if normalizeJudgment("Churn to 5%") == normalizeJudgment("churn to 5") {
+		t.Fatal("a trailing % is content")
+	}
+	if normalizeJudgment("Use a []rune?  ") != normalizeJudgment("use a []rune") {
+		t.Fatal("a trailing ? and spaces are not content")
 	}
 }

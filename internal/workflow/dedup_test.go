@@ -113,10 +113,9 @@ func TestCreateDecisionIfNewDedups(t *testing.T) {
 	}
 }
 
-// TestCreateDecisionIfNewRequiresSameType proves the FUZZY merge is scoped by
-// DecisionType (review B4, adopted #8): similar-but-not-identical wording
-// about a different kind of decision is a distinct judgment. Exact normalized
-// equality merges across types (see TestRepeatedDecidedQuestionIsNotReopened).
+// TestCreateDecisionIfNewRequiresSameType proves the merge is scoped by
+// DecisionType, not text alone (review B4, adopted #8): the same words asked
+// about a different kind of decision are two distinct judgments, not one.
 func TestCreateDecisionIfNewRequiresSameType(t *testing.T) {
 	fp := scriptedProvider()
 	eng, db := newTestEngine(t, fp, config.HarnessConfig{Network: config.NetworkDisabled, Review: config.ReviewConfig{MaxCycles: 3}})
@@ -131,7 +130,7 @@ func TestCreateDecisionIfNewRequiresSameType(t *testing.T) {
 	if _, err := eng.createDecisionIfNew(ctx, ini.ID, product); err != nil {
 		t.Fatal(err)
 	}
-	ops := &domain.Decision{InitiativeID: ini.ID, Type: domain.DecisionOperations, Question: "Should data be encrypted at rest on disk?", Recommendation: "yes"}
+	ops := &domain.Decision{InitiativeID: ini.ID, Type: domain.DecisionOperations, Question: "Encrypt at rest?", Recommendation: "yes"}
 	if _, err := eng.createDecisionIfNew(ctx, ini.ID, ops); err != nil {
 		t.Fatal(err)
 	}

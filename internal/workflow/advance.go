@@ -373,7 +373,7 @@ func (e *Engine) createDesignDecision(ctx context.Context, initiativeID, roleNam
 	// Fix 1: similarDecision's fuzzy match, same as createDecisionIfNew --
 	// not exact-text-only comparison.
 	for _, d := range existing {
-		if !(normalizeJudgment(d.Question) == norm || (d.Type == dtype && similarDecision(d.Question, question, d.Options, options))) {
+		if !((normalizeJudgment(d.Question) == norm && (sameDecisionScope(d.Type, dtype) || citesDecision(question, d.Code))) || (d.Type == dtype && similarDecision(d.Question, question, d.Options, options))) {
 			continue
 		}
 		// A decision a human already resolved is authoritative (the prompt
@@ -1253,4 +1253,38 @@ func (e *Engine) keptTaskCodes(initiativeID string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// sameDecisionScope reports whether two decisions of these types may be one
+// decision when their questions are the same: the same type, or both
+// technical (architecture and design are two stages asking about one
+// system; run 7 raised one question as each). A product and an operations
+// decision that happen to share wording stay apart (review B4 #8): merging
+// them would drop one owner's options and recommendation.
+func sameDecisionScope(a, b domain.DecisionType) bool {
+	if a == b {
+		return true
+	}
+	technical := func(t domain.DecisionType) bool {
+		return t == domain.DecisionArchitecture || t == domain.DecisionDesign
+	}
+	return technical(a) && technical(b)
+}
+
+// citesDecision reports whether question names decision code as its source
+// ("[Source: DEC-1] …"): a later stage re-asking that decision on purpose,
+// which links the two whatever their types.
+func citesDecision(question, code string) bool {
+	if code == "" {
+		return false
+	}
+	i := strings.Index(question, "[Source:")
+	if i < 0 {
+		return false
+	}
+	end := strings.IndexByte(question[i:], ']')
+	if end < 0 {
+		return false
+	}
+	return mentionsCode(question[i:i+end], code)
 }

@@ -61,21 +61,37 @@ func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer
 	present := image != "" && imageIsLocal(ctx, image)
 
 	// Architecture: only for an image that is already pulled.
+	imageMatches := false
 	if present && daemonArch != "" {
 		if out, err := dockerRunner(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image); err == nil {
-			if msg := archMismatch(image, strings.TrimSpace(out), daemonArch); msg != "" {
+			msg := archMismatch(image, strings.TrimSpace(out), daemonArch)
+			if msg != "" {
 				fmt.Fprintln(stdout, warn("• docker image: ")+msg)
 			}
+			imageMatches = msg == ""
 		}
 	}
 
-	// Disk: any image already present will do; never pull one.
+	// Disk: a local image built for the daemon's architecture will do. Run
+	// with --pull never and that platform, so the probe never pulls a layer
+	// and never runs under emulation.
+	if daemonArch == "" {
+		return
+	}
 	probe := ""
-	if present {
+	if imageMatches {
 		probe = image
 	} else if out, err := dockerRunner(ctx, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"); err == nil {
+		tried := 0
 		for _, l := range strings.Fields(out) {
-			if !strings.Contains(l, "<none>") {
+			if strings.Contains(l, "<none>") {
+				continue
+			}
+			if tried++; tried > 5 {
+				break
+			}
+			if ins, err := dockerRunner(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", l); err == nil &&
+				archMismatch(l, strings.TrimSpace(ins), daemonArch) == "" {
 				probe = l
 				break
 			}
@@ -84,7 +100,8 @@ func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer
 	if probe == "" {
 		return
 	}
-	out, err := dockerRunner(ctx, "run", "--rm", "--network", "none", "--entrypoint", "df", probe, "-P", "/")
+	out, err := dockerRunner(ctx, "run", "--rm", "--pull", "never", "--platform", "linux/"+daemonArch,
+		"--network", "none", "--entrypoint", "df", probe, "-P", "/")
 	if err != nil {
 		if strings.Contains(strings.ToLower(out), "no space left on device") {
 			fmt.Fprintln(stdout, warn("• docker disk: ")+"Docker has no space left on device. "+diskImpact+" "+diskFix)
@@ -96,8 +113,12 @@ func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer
 		return
 	}
 	if free < dockerLowFreeBytes || usedPct >= dockerHighUsedPct {
-		fmt.Fprintln(stdout, warn("• docker disk: ")+fmt.Sprintf("only %.1f GB free (%d%% used) where Docker keeps images and containers. ",
-			float64(free)/(1<<30), usedPct)+diskImpact+" "+diskFix)
+		lead := "only "
+		if free >= dockerLowFreeBytes {
+			lead = ""
+		}
+		fmt.Fprintln(stdout, warn("• docker disk: ")+fmt.Sprintf("%s%.1f GB free (%d%% used) where Docker keeps images and containers. ",
+			lead, float64(free)/(1<<30), usedPct)+diskImpact+" "+diskFix)
 	}
 }
 
@@ -115,6 +136,8 @@ func normalizeArch(s string) string {
 		return "amd64"
 	case "aarch64", "arm64":
 		return "arm64"
+	case "armv7l", "armv7", "armv6l", "armhf", "arm":
+		return "arm"
 	default:
 		return a
 	}
