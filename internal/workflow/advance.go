@@ -936,6 +936,24 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 		}
 	}
 	decs, _ := e.db.ListDecisions(ctx, initiativeID)
+	// decisionReqs: the requirements derived from each decision. A task that
+	// implements none of a decision's requirements is about something else, so
+	// the keyword heuristic below does not judge it against that decision (run
+	// 9: a package task was flagged against a CLI exit-code decision because
+	// both texts said "1" and "when"). A decision no requirement derives from
+	// keeps the text-only check.
+	decisionReqs := map[string]map[string]bool{}
+	for _, r := range allReqs {
+		edges, _ := e.db.ListGraphEdgesFrom(ctx, initiativeID, "requirement", r.ID)
+		for _, ed := range edges {
+			if ed.EdgeType == domain.EdgeDerivedFrom && ed.ToType == "decision" {
+				if decisionReqs[ed.ToID] == nil {
+					decisionReqs[ed.ToID] = map[string]bool{}
+				}
+				decisionReqs[ed.ToID][r.ID] = true
+			}
+		}
+	}
 
 	deps := map[string][]string{}
 	implemented := map[string]bool{}
@@ -943,12 +961,14 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 	for _, t := range tasks {
 		edges, _ := e.db.ListGraphEdgesFrom(ctx, initiativeID, "task", t.ID)
 		hasImplements := false
+		taskReqs := map[string]bool{}
 		for _, ed := range edges {
 			switch ed.EdgeType {
 			case domain.EdgeDependsOn:
 				deps[t.ID] = append(deps[t.ID], ed.ToID)
 			case domain.EdgeImplements:
 				hasImplements = true
+				taskReqs[ed.ToID] = true
 				implemented[ed.ToID] = true
 				implementers[ed.ToID] = append(implementers[ed.ToID], t)
 			case domain.EdgeVerifies:
@@ -985,9 +1005,12 @@ func (e *Engine) deterministicPlanChecks(ctx context.Context, initiativeID strin
 		}
 
 		for _, d := range decs {
+			if !taskTouchesDecision(taskReqs, decisionReqs[d.ID]) {
+				continue
+			}
 			if contradictsDecision(combined, d) {
 				out = append(out, domain.Finding{
-					Severity: domain.SeverityMedium, Confidence: domain.ConfidenceLow,
+					Severity: domain.SeverityMedium, Confidence: domain.ConfidenceLow, Advisory: true,
 					Category:       "plan_traceability",
 					Finding:        fmt.Sprintf("%s may contradict decided %s", t.Code, d.Code),
 					Evidence:       combined,
@@ -1070,6 +1093,21 @@ func mentionsCode(text, code string) bool {
 		}
 		start = matchStart + 1
 	}
+}
+
+// taskTouchesDecision reports whether a task is in scope for a decision: it
+// implements a requirement derived from the decision, or the decision has no
+// derived requirements to scope it by.
+func taskTouchesDecision(taskReqs, decReqs map[string]bool) bool {
+	if len(decReqs) == 0 {
+		return true
+	}
+	for id := range taskReqs {
+		if decReqs[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // contradictsDecision is a deliberately simple heuristic (review A2 #3: "the

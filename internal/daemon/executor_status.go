@@ -245,7 +245,7 @@ func (r *Runtime) executorStatus(pr *projectRuntime, kind string, selected bool)
 	// exactly as it would block `idea run`; an untested one is a Note, same
 	// severity as "image not pulled yet" -- informational, not blocking.
 	if st.Problem == "" && modelHint != "" {
-		if compat := executor.CheckModelCompat(kind, modelHint); compat.Message != "" {
+		if compat := executor.CheckCompat(kind, modelHint, pr.cfg.Harness.Executor.ACP.Command); compat.Message != "" {
 			if compat.Blocked {
 				st.Problem = compat.Message
 			} else if st.Note == "" {

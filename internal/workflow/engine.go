@@ -517,6 +517,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	// time the response comes back.
 	snap := e.snapshotConfig()
 	inputs = e.injectProjectContext(ctx, inputs, snap.cfg)
+	inputs = e.injectRepoOverview(ctx, initiativeID, inputs)
 	bundle := ccontext.Compile(inputs)
 	modelSpec := e.modelSpecFor(initiativeID, roleName)
 	prov, modelName, err := snap.registry.Resolve(modelSpec)
@@ -951,7 +952,7 @@ func (e *Engine) createQuestionIfNew(ctx context.Context, initiativeID, text str
 	}
 	for _, q := range questions {
 		qn := normalizeJudgment(q.Question)
-		if qn == norm || similarJudgment(qn, norm) {
+		if qn == norm || similarJudgment(qn, norm) || sameQuestionStem(q.Question, text) {
 			if q.Status == domain.QuestionResolved {
 				_ = e.db.ApplyNoop(ctx, store.Event{
 					AggregateType: "question",
@@ -2209,6 +2210,24 @@ func (e *Engine) injectProjectContext(ctx context.Context, inputs []ccontext.Inp
 		out = append(out, ccontext.Input{Selector: "project_memory", Content: mem})
 	}
 	return append(out, inputs...)
+}
+
+// injectRepoOverview adds the workspace's file list and Go declarations
+// (repoOverview) as a "source_files" input, so planning and review stages see
+// what code already exists. The selector is untrusted, so the block is framed
+// as data: it is read from the live workspace, which an applied change set may
+// have edited. A caller that already passed source_files keeps its own.
+func (e *Engine) injectRepoOverview(ctx context.Context, initiativeID string, inputs []ccontext.Input) []ccontext.Input {
+	for _, in := range inputs {
+		if in.Selector == "source_files" {
+			return inputs
+		}
+	}
+	ov := repoOverview(ctx, e.rootFor(initiativeID))
+	if ov == "" {
+		return inputs
+	}
+	return append(inputs, ccontext.Input{Selector: "source_files", Content: e.redactForModel(ov)})
 }
 
 // projectMemory assembles the project's accumulated decision memory as a

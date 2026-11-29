@@ -29,13 +29,24 @@ func TestVerifyPinnedDigest(t *testing.T) {
 	}
 }
 
-// TestACPIsUntestedNotUnknown: no ACP agent has been smoke-verified, so every
-// acp combination warns -- with a setup command that names the flags acp
-// actually needs.
+// TestACPIsUntestedNotUnknown: an acp model outside the verified list warns,
+// with a setup command that names the flags acp actually needs; the model
+// Claude Code over ACP was smoke-tested with does not.
 func TestACPIsUntestedNotUnknown(t *testing.T) {
-	c := CheckModelCompat("acp", "anthropic/claude-sonnet-5")
+	c := CheckModelCompat("acp", "openai/gpt-5.6-luna")
 	if c.Blocked || !strings.Contains(c.Message, "untested") || !strings.Contains(c.Message, "--acp-command") {
 		t.Fatalf("CheckModelCompat(acp) = %+v", c)
+	}
+	good := []string{"env", "ANTHROPIC_MODEL={bare_model}", "claude-agent-acp"}
+	if c := CheckCompat("acp", "anthropic/claude-sonnet-5", good); c.Message != "" || c.Blocked {
+		t.Fatalf("verified acp agent warned: %+v", c)
+	}
+	// The model alone is not the verification: another agent, or the verified
+	// agent without its model variable, still warns.
+	for _, argv := range [][]string{nil, {"codex-acp"}, {"claude-code-acp"}, {"claude-agent-acp"}} {
+		if c := CheckCompat("acp", "anthropic/claude-sonnet-5", argv); !strings.Contains(c.Message, "untested") {
+			t.Fatalf("argv %v: want untested, got %+v", argv, c)
+		}
 	}
 }
 

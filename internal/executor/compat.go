@@ -2,6 +2,8 @@ package executor
 
 import (
 	"fmt"
+	"path"
+	"strings"
 	"testing"
 )
 
@@ -59,14 +61,65 @@ var verifiedModels = map[string][]string{
 		// name the same pull).
 		"ollama/qwen3.8",
 	},
-	// Deliberately empty, not absent: no ACP agent has been run end to end
-	// through `--smoke` against a real model yet, so every acp combination is
-	// reported untested rather than silently treated as known-good. Absent
-	// (nil) would mean "no table for this kind", which says nothing at all.
+	// Empty on purpose: an ACP agent is verified as an agent plus a model, so
+	// acp is checked by CheckCompat against verifiedACP, never by model alone
+	// (any ACP agent -- codex-acp, gemini -- could be configured with the same
+	// model, and none of those was run).
 	"acp": {},
 	// The same, for openhands: the protocol is tested against a fake Agent
 	// Server, and no real server has run a real model through `--smoke` yet.
 	"openhands": {},
+}
+
+// acpVerified is one ACP agent and model run end to end. Binary is the
+// agent's executable (the base name of an argv token); ModelEnv, when set, is
+// the variable the argv must set from {bare_model} or {model} for the agent
+// to use the configured model at all (claude-agent-acp ignores the model
+// otherwise).
+type acpVerified struct {
+	Binary, Model, ModelEnv string
+}
+
+// verifiedACP: Claude Code over ACP (@agentclientprotocol/claude-agent-acp
+// 0.95.0) passed `--smoke` with this model on 2026-11-29 and ran a full
+// autopilot release to a merge, with the argv
+// [env, ANTHROPIC_MODEL={bare_model}, claude-agent-acp].
+var verifiedACP = []acpVerified{
+	{Binary: "claude-agent-acp", Model: "anthropic/claude-sonnet-5", ModelEnv: "ANTHROPIC_MODEL"},
+}
+
+// CheckCompat is CheckModelCompat with the ACP agent's argv: an acp
+// combination is verified only when the argv runs a verified agent, sets its
+// model variable, and the model matches. Every other kind ignores acpCommand.
+func CheckCompat(kind, modelSpec string, acpCommand []string) ModelCompat {
+	c := CheckModelCompat(kind, modelSpec)
+	if kind != "acp" || c.Blocked || c.Message == "" {
+		return c
+	}
+	for _, v := range verifiedACP {
+		if modelSpec == v.Model && argvRuns(acpCommand, v.Binary) && (v.ModelEnv == "" || argvSetsModel(acpCommand, v.ModelEnv)) {
+			return ModelCompat{}
+		}
+	}
+	return c
+}
+
+func argvRuns(argv []string, binary string) bool {
+	for _, a := range argv {
+		if path.Base(a) == binary {
+			return true
+		}
+	}
+	return false
+}
+
+func argvSetsModel(argv []string, env string) bool {
+	for _, a := range argv {
+		if strings.HasPrefix(a, env+"=") && (strings.Contains(a, "{bare_model}") || strings.Contains(a, "{model}")) {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckModelCompat reports whether kind (hermes|omp) paired with modelSpec
@@ -99,7 +152,7 @@ func CheckModelCompat(kind, modelSpec string) ModelCompat {
 	}
 	if kind == "acp" {
 		return ModelCompat{Message: fmt.Sprintf(
-			"acp + %s is untested (no ACP agent is in docs/agents.md's verified list yet); run `idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --smoke --yes` "+
+			"acp + %s is untested with this agent (docs/agents.md's verified list names claude-agent-acp with ANTHROPIC_MODEL={bare_model} only); run `idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --smoke --yes` "+
 				"to confirm it can produce a real file change before relying on it for a real run.", modelSpec, modelSpec)}
 	}
 	return ModelCompat{Message: fmt.Sprintf(

@@ -857,6 +857,17 @@ page had was an unscoped generalisation, not a typo.
   They are not secrets: decision text is credential-swept before it is stored, and
   the constitution is the operator's own config — but their content leaves the
   machine on every model call.
+- **A repo overview is injected into every model call.** Each stage and reviewer
+  receives the workspace's file paths and, for Go files, their top-level
+  declarations (package, func and method signatures, type definitions, and var and
+  const names with declared types) as `source_files`. Function bodies, comments,
+  struct tags at any depth, the values of vars and consts, and every literal inside a
+  type (an array length, a constraint) are never included. `.env` files,
+  `.idea-harness/` and symlinked or oversized files are skipped. The block is capped
+  at 12,000 bytes and credential-swept. It is framed as untrusted data because it is
+  read from the live workspace: a file name with a control character is quoted, and
+  a data marker inside any untrusted content is defused so it cannot close its frame. File names and signatures still leave the machine on every model
+  call.
 - **A root daemon's containers run as the project's owner.** That uid is
   unprivileged, but it owns your files, so a container escape lands as you, as it
   does under a daemon you run yourself. Only projects owned by root, and the

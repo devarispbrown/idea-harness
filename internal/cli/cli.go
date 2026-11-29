@@ -737,7 +737,7 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	// port -- or hitting `idea dev`'s bind error moments later trying to guess.
 	fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
 	fmt.Fprintln(stdout, muted("next: ")+bold("idea new")+muted(initNewHint(cwd)))
-	fmt.Fprintln(stdout, muted("agent: ")+bold("idea setup executor")+muted(" to wire a real coding agent (until then, runs write a placeholder)"))
+	fmt.Fprintln(stdout, initAgentLine(where))
 	fmt.Fprintln(stdout, muted("channel: ")+bold("idea channel slack")+muted(" to be notified from anywhere"))
 	return nil
 }
@@ -1009,6 +1009,25 @@ func autopilotConfigured() bool {
 func autopilotConfiguredAt(root string) bool {
 	cfg, err := config.Load(filepath.Join(root, config.Dir))
 	return err == nil && cfg.Harness.Autopilot.Enabled
+}
+
+// initAgentLine is `idea init`'s "agent:" line. With a coding agent already
+// configured (a repeat init keeps harness.yaml) it names that agent (run 9).
+// With auto or internal it points at setup: internal always writes a
+// placeholder, and auto does until it can resolve a usable agent.
+func initAgentLine(root string) string {
+	if cfg, err := config.Load(filepath.Join(root, config.Dir)); err == nil {
+		switch ex := cfg.Harness.Executor; ex.Kind {
+		case config.ExecutorAuto, config.ExecutorInternal, "":
+		default:
+			what := string(ex.Kind)
+			if ex.Model != "" {
+				what += " (" + ex.Model + ")"
+			}
+			return muted("agent: ") + what + muted(" configured; ") + bold("idea setup executor") + muted(" to change it")
+		}
+	}
+	return muted("agent: ") + bold("idea setup executor") + muted(" to wire a real coding agent (until one is usable, runs write a placeholder)")
 }
 
 // initNewHint is the argument text of `idea init`'s "next:" line: the

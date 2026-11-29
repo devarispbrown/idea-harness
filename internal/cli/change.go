@@ -580,7 +580,7 @@ func cmdExecutorSetup(a cmdArgs, stdout, stderr io.Writer) error {
 		// bad pairing (§ ICP walkthrough: hermes + gpt-4.1-mini failed every
 		// time) refuses outright; an untested one warns and points at --smoke,
 		// same as the model-warning above.
-		if compat := executor.CheckModelCompat(kind, effectiveModel); compat.Message != "" {
+		if compat := executor.CheckCompat(kind, effectiveModel, acpCommand); compat.Message != "" {
 			if compat.Blocked {
 				return errorf(kindConfigInvalid, "%s", compat.Message)
 			}
