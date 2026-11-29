@@ -24,7 +24,7 @@ func normalizeJudgment(text string) string {
 		s = strings.TrimSpace(s[end+1:])
 	}
 	s = strings.ToLower(strings.Join(strings.Fields(s), " "))
-	return strings.TrimRight(s, "?!.;: ")
+	return strings.TrimRightFunc(s, func(r rune) bool { return unicode.IsPunct(r) || unicode.IsSpace(r) })
 }
 
 var stopWords = map[string]bool{
