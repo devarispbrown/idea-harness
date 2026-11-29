@@ -48,12 +48,12 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "root_path is required")
 		return
 	}
-	projectID, err := s.rt.CreateProject(r.Context(), body.RootPath)
+	res, err := s.rt.InitProject(r.Context(), body.RootPath)
 	if err != nil {
 		s.writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"project_id": projectID})
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {

@@ -45,8 +45,10 @@ const gitignoreContent = "# idea-harness's own scratch space -- never part of yo
 
 var subdirs = []string{"roles", "standards", "policies", "schemas", "artifacts"}
 
-// InitConfig creates the portable .idea-harness/ tree in rootPath. It never
-// initializes Git, creates a remote, or pushes (§24).
+// InitConfig creates the portable .idea-harness/ tree in rootPath. A config
+// file that is already there (project.yaml, harness.yaml, a role contract) is
+// kept; only the harness's own .gitignore is rewritten. It never initializes
+// Git, creates a remote, or pushes (§24).
 func InitConfig(rootPath string) error {
 	dir := filepath.Join(rootPath, configDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -68,7 +70,7 @@ func InitConfig(rootPath string) error {
 	// project.yaml
 	name := filepath.Base(filepath.Clean(rootPath))
 	pCfg := config.ProjectConfig{Name: name}
-	if err := writeYAML(filepath.Join(dir, projectYAML), pCfg); err != nil {
+	if err := writeYAMLIfAbsent(filepath.Join(dir, projectYAML), pCfg); err != nil {
 		return err
 	}
 
@@ -90,7 +92,7 @@ func InitConfig(rootPath string) error {
 		hCfg.Autopilot = config.NewProjectAutopilot()
 	}
 	hCfg.Budget.DefaultInitiativeUSD = config.InitDefaultInitiativeUSD
-	if err := writeYAML(filepath.Join(dir, harnessYAML), hCfg); err != nil {
+	if err := writeYAMLIfAbsent(filepath.Join(dir, harnessYAML), hCfg); err != nil {
 		return err
 	}
 
@@ -100,11 +102,24 @@ func InitConfig(rootPath string) error {
 		if err != nil {
 			return err
 		}
-		if err := writeYAML(filepath.Join(dir, "roles", name+".yaml"), rc); err != nil {
+		if err := writeYAMLIfAbsent(filepath.Join(dir, "roles", name+".yaml"), rc); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// writeYAMLIfAbsent writes v to path only when nothing is there yet. Running
+// `idea init` again in a project must keep its project.yaml, harness.yaml
+// (model, executor, caps) and role contracts: it used to overwrite all three
+// with defaults.
+func writeYAMLIfAbsent(path string, v any) error {
+	if _, err := os.Lstat(path); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("project: stat %s: %w", path, err)
+	}
+	return writeYAML(path, v)
 }
 
 func writeYAML(path string, v any) error {

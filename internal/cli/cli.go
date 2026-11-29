@@ -713,11 +713,24 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var out map[string]string
+	var out struct {
+		ProjectID string `json:"project_id"`
+		Existing  bool   `json:"existing"`
+		RootPath  string `json:"root_path"`
+	}
 	if err := c.do("POST", "/api/v1/projects", map[string]string{"root_path": cwd}, &out); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, ok("✓ initialized project")+" "+code(out["project_id"])+" in "+cwd)
+	where := cwd
+	if out.RootPath != "" {
+		where = out.RootPath
+	}
+	if out.Existing {
+		// Running init again keeps the project's id and its config files.
+		fmt.Fprintln(stdout, ok("✓ already initialized: project")+" "+code(out.ProjectID)+" in "+where+muted(" (config kept)"))
+	} else {
+		fmt.Fprintln(stdout, ok("✓ initialized project")+" "+code(out.ProjectID)+" in "+where)
+	}
 	// H2: this is the first moment the daemon (auto-started above by
 	// ensureDaemon) is actually running, and the web UI is one of the two ways
 	// to use it. Without this line, finding the UI meant already knowing the

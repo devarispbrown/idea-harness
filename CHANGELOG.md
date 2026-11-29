@@ -212,6 +212,12 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Running `idea init` again no longer overwrites the project's config.** Every init rewrote
+  `.idea-harness/project.yaml`, `harness.yaml` (model, executor, caps, autopilot) and the role
+  contracts in `roles/` with defaults, so a second init in a configured project silently reset
+  it. A file that is already there is now kept; only the harness's own `.gitignore` is rewritten.
+  A repeat init says `✓ already initialized: project <id> in <path> (config kept)` and names the
+  folder as the registry holds it. `POST /api/v1/projects` returns `existing` and `root_path`.
 - **Autopilot fix rounds build on the previous attempt.** A change set autopilot sends back is
   never applied, and each round's work root was a fresh copy of the workspace, so every round
   started over. In the sixth real-model run, round 2 added the test case round 1 was sent back for,
