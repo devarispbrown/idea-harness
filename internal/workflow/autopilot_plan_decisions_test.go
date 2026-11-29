@@ -75,6 +75,9 @@ func TestDesignDecisionSettledBeforePlan(t *testing.T) {
 			if plan == "" || review == "" {
 				t.Fatal("the plan or its review never ran")
 			}
+			if !strings.Contains(review, "Per-key rate limit") {
+				t.Error("plan review prompt lacks the requirements it traces tasks to")
+			}
 			for name, prompt := range map[string]string{"plan": plan, "plan review": review} {
 				if !strings.Contains(prompt, q+" "+tc.inReview) {
 					t.Errorf("%s prompt lacks %q", name, q+" "+tc.inReview)

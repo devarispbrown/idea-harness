@@ -1177,6 +1177,12 @@ func (e *Engine) runPlanAdversarialReview(ctx context.Context, initiativeID stri
 	if allDecs, err := e.db.ListDecisions(ctx, initiativeID); err == nil {
 		inputs = append(inputs, ccontext.Input{Selector: "decisions", Content: renderDecisions(activeDecisions(allDecs))})
 	}
+	// Run 13: the reviewer reported "no definitions for REQ-5 or REQ-6 appear
+	// anywhere in the supplied tasks": it was asked to trace tasks to
+	// requirements it was never given.
+	if allReqs, err := e.db.ListRequirements(ctx, initiativeID); err == nil {
+		inputs = append(inputs, ccontext.Input{Selector: "requirements", Content: renderRequirements(activeRequirements(allReqs))})
+	}
 	if !rules.Legacy() {
 		// The plan reviewer never got the PRD reviewer's severity calibration
 		// (reviewerSeverityGuidance is PRD-only), so "high" meant whatever the

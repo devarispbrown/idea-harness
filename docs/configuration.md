@@ -1187,7 +1187,10 @@ person has to judge. It does the same for decisions: at the start and after ever
 decision whose recommendation names exactly one of its options (the match `idea accept-recommendations`
 uses) is resolved as `autopilot`, including ones raised during planning or execution. A decision
 the architecture, design or verification-design stage raises is resolved before the execution plan
-is written, so the plan and its review read it as decided. A decision
+is written, so the plan and its review read it as decided. Before the verification gate, autopilot
+measures any gated quality dimension that is not measured or is stale (thorough rigor, which a repo
+over 200 files calibrates to, gates `setup_reproducibility`, `docs_completeness` and
+`api_compatibility`); a park on the gate names what is unmet. A decision
 with no options, no recommendation, or a recommendation that matches no option (or several) stays
 open in the inbox and the run goes on. `prd_gate` keeps decisions a person's until the PRD is
 approved, and `plan_gate` until the plan is (`prd_gate` likewise holds the open questions until the

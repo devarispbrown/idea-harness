@@ -220,6 +220,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Autopilot no longer parks forever on an unmeasured quality gate.** A repo over 200 files
+  calibrates to thorough rigor, which gates the core quality dimensions, and only the HTTP measure
+  endpoint ever measured them. In real run 12 every requirement verified, the gate read "not
+  measured", and the run parked "on verification" with an empty inbox. Autopilot now measures a
+  gated dimension that is missing or stale before the gate, and a park on the gate names the unmet
+  dimensions and requirements.
+- **The plan reviewer gets the requirements.** It was asked to trace tasks to requirements it never
+  received; in real run 13 it reported "no definitions for REQ-5 or REQ-6".
+
 - **A coding agent's reported cost is counted.** `claude-agent-acp` reports its running cost in ACP
   `usage_update` messages, which the ACP client already stored as `cost` run events. The costs
   projection, the budget and the run report read agent spend only from a "cost: $" line in the
