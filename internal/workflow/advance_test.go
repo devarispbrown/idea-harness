@@ -1217,3 +1217,60 @@ func TestArchitectureDissentsFromAnOpenDecisionButNotADecidedOne(t *testing.T) {
 		t.Fatalf("a disagreement with an already-DECIDED human decision is not a dissent, got %+v", dissents)
 	}
 }
+
+// Run 9: DEC-1 (the CLI's exit code on "nothing to do") shaped only REQ-4,
+// yet a package task implementing REQ-1 was flagged against it on shared
+// generic words. A decision with derived requirements judges only the tasks
+// that implement one of them; the finding stays advisory.
+func TestDecisionContradictionScopedToDerivedRequirements(t *testing.T) {
+	fp := model.NewFakeProvider()
+	eng, db := newTestEngine(t, fp, config.HarnessConfig{Network: config.NetworkDisabled, Review: config.ReviewConfig{MaxCycles: 3}})
+	ctx := context.Background()
+	ini := &domain.Initiative{Title: "x", Description: "x"}
+	if err := db.CreateInitiative(ctx, ini); err != nil {
+		t.Fatal(err)
+	}
+	dec := &domain.Decision{InitiativeID: ini.ID, Type: domain.DecisionProduct, Question: "Which database?", Options: []string{"Postgres", "MongoDB"}}
+	if err := db.CreateDecision(ctx, dec); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ResolveDecision(ctx, dec.ID, "Postgres", "human"); err != nil {
+		t.Fatal(err)
+	}
+	newReq := func(s string) *domain.Requirement {
+		r := &domain.Requirement{InitiativeID: ini.ID, Statement: s, Priority: domain.PriorityMust,
+			AcceptanceCriteria: []domain.AcceptanceCriterion{{Metric: "m", Target: "t", Condition: "c"}}}
+		if err := db.CreateRequirement(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	storeReq, otherReq := newReq("Persist data"), newReq("Import a legacy dump")
+	if err := db.WireRequirementDerivedFromDecision(ctx, ini.ID, storeReq.ID, dec.ID); err != nil {
+		t.Fatal(err)
+	}
+	inScope := &domain.Task{InitiativeID: ini.ID, Title: "Switch storage to MongoDB", Statement: "Use MongoDB.", Priority: domain.PriorityMust}
+	if err := db.CreateTask(ctx, inScope, storeReq.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	outOfScope := &domain.Task{InitiativeID: ini.ID, Title: "Read the MongoDB export", Statement: "Parse the legacy MongoDB dump file.", Priority: domain.PriorityMust}
+	if err := db.CreateTask(ctx, outOfScope, otherReq.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	flagged := map[string]bool{}
+	for _, f := range eng.deterministicPlanChecks(ctx, ini.ID) {
+		if f.Category == "plan_traceability" {
+			if !f.Advisory {
+				t.Fatalf("heuristic finding must be advisory: %+v", f)
+			}
+			for _, c := range []string{inScope.Code, outOfScope.Code} {
+				if strings.HasPrefix(f.Finding, c+" ") {
+					flagged[c] = true
+				}
+			}
+		}
+	}
+	if !flagged[inScope.Code] || flagged[outOfScope.Code] {
+		t.Fatalf("want only %s flagged, got %v", inScope.Code, flagged)
+	}
+}

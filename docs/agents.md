@@ -192,7 +192,8 @@ since nobody has actually run it through `--smoke` yet.
 |---|---|---|---|
 | `hermes` | any of the "Verified" models in the table above | OK | Smoke-tested (the agent wrote a real file) on 2026-09-17. The full pipeline — execute → review → apply → a real file diff — is exercised end to end in CI for Anthropic since v0.7.1 (`scripts/agent-smoke.sh`, opt-in). |
 | `hermes` | anything else | Warned | Not verified — run `--smoke` before relying on it. |
-| `acp` | any | Warned | No ACP agent has been smoke-tested against a real model yet; run `--smoke` (with `--image` and `--acp-command`) first. |
+| `acp` | `anthropic/claude-sonnet-5` | OK | Claude Code over ACP (`@agentclientprotocol/claude-agent-acp` 0.95.0) passed `--smoke` on 2026-11-29 and ran a full autopilot release to a merge. |
+| `acp` | anything else | Warned | Not verified — run `--smoke` (with `--image` and `--acp-command`) first. |
 | `openhands` | any | Warned | No Agent Server run has been smoke-tested against a real model yet; run `--smoke` (with `--url`) first. |
 
 A row placed in the table stops `idea setup executor` and `idea run` before anything runs,
@@ -314,11 +315,25 @@ vendor's API directly; a `providers:` base URL override does not apply to it.
 `gemini` provider uses. Docker reads the value from its own environment (`-e NAME` with no value), so
 it never appears in the `docker run` argv.
 
-**Not verified yet.** The protocol handling is tested against a fake ACP agent (handshake, file
+**What is verified.** The protocol handling is tested against a fake ACP agent (handshake, file
 writes, permission requests, path-escape refusal, timeout, cancel), and the production transport
-against a real Docker container running a shell ACP agent. No real ACP coding agent has been run
-end to end through `--smoke` against a real model yet, so every `acp` combination is reported as
-untested; run `--smoke` before relying on one.
+against a real Docker container running a shell ACP agent. One real agent has been run end to end:
+Claude Code over ACP (`@agentclientprotocol/claude-agent-acp` 0.95.0, in a locally built image)
+with `anthropic/claude-sonnet-5` passed `--smoke` on 2026-11-29 and ran a full autopilot release
+to a merge, with this command:
+
+```yaml
+executor:
+  kind: acp
+  image: <your claude-agent-acp image>
+  model: anthropic/claude-sonnet-5
+  acp:
+    command: [env, "ANTHROPIC_MODEL={bare_model}", claude-agent-acp]
+```
+
+`claude-agent-acp` reads its model from `ANTHROPIC_MODEL`, so the command sets it from
+`executor.model`. The agent reports no cost to the harness, so its spend shows as unmeasured agent
+minutes. Every other `acp` combination is reported as untested; run `--smoke` before relying on one.
 
 ### MCP servers (acp only)
 

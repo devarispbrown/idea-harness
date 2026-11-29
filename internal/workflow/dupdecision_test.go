@@ -174,3 +174,28 @@ func TestArchitectureAndDesignNearDuplicatesMerge(t *testing.T) {
 		t.Fatalf("want one decision, got %d", len(decs))
 	}
 }
+
+// Run 9: the second ask of a question added a trailing remark and a one-word
+// rewording; it is the same question and is not listed twice. A different
+// question that happens to share a remark stays separate.
+func TestQuestionWithTrailingRemarkIsNotAskedTwice(t *testing.T) {
+	f := dupDecisionEngine(t)
+	ctx := context.Background()
+	asks := []string{
+		"Does AddWithPriority need to integrate with any existing Add(title string) method (e.g., should Add now call AddWithPriority(title, 0) internally), or should it remain fully independent?",
+		"Does AddWithPriority need to integrate with any existing Add(title string) method (e.g., should Add call AddWithPriority(title, 0) internally), or should it remain fully independent? No source for the existing Add method was available to decide this.",
+		"Should the 'next' CLI mode exit non-zero when there is nothing to do? No source for the existing Add method was available to decide this.",
+	}
+	for _, q := range asks {
+		if err := f.eng.createQuestionIfNew(ctx, f.ini.ID, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	qs, _ := f.eng.db.ListQuestions(ctx, f.ini.ID)
+	if len(qs) != 2 {
+		t.Fatalf("want 2 questions, got %d: %+v", len(qs), qs)
+	}
+	if !sameQuestionStem(asks[0], asks[1]) || sameQuestionStem(asks[0], asks[2]) || sameQuestionStem("Use X?", "Use Y?") {
+		t.Fatal("sameQuestionStem")
+	}
+}

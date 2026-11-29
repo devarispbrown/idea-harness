@@ -29,13 +29,16 @@ func TestVerifyPinnedDigest(t *testing.T) {
 	}
 }
 
-// TestACPIsUntestedNotUnknown: no ACP agent has been smoke-verified, so every
-// acp combination warns -- with a setup command that names the flags acp
-// actually needs.
+// TestACPIsUntestedNotUnknown: an acp model outside the verified list warns,
+// with a setup command that names the flags acp actually needs; the model
+// Claude Code over ACP was smoke-tested with does not.
 func TestACPIsUntestedNotUnknown(t *testing.T) {
-	c := CheckModelCompat("acp", "anthropic/claude-sonnet-5")
+	c := CheckModelCompat("acp", "openai/gpt-5.6-luna")
 	if c.Blocked || !strings.Contains(c.Message, "untested") || !strings.Contains(c.Message, "--acp-command") {
 		t.Fatalf("CheckModelCompat(acp) = %+v", c)
+	}
+	if c := CheckModelCompat("acp", "anthropic/claude-sonnet-5"); c.Message != "" || c.Blocked {
+		t.Fatalf("verified acp model warned: %+v", c)
 	}
 }
 

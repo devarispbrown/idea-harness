@@ -59,11 +59,12 @@ var verifiedModels = map[string][]string{
 		// name the same pull).
 		"ollama/qwen3.8",
 	},
-	// Deliberately empty, not absent: no ACP agent has been run end to end
-	// through `--smoke` against a real model yet, so every acp combination is
-	// reported untested rather than silently treated as known-good. Absent
-	// (nil) would mean "no table for this kind", which says nothing at all.
-	"acp": {},
+	// Claude Code over ACP (@agentclientprotocol/claude-agent-acp 0.95.0)
+	// passed `--smoke` with this model on 2026-11-29 and ran a full autopilot
+	// release (two tasks, merged with no human input). ACP has no pinned image,
+	// so this names the model the agent was run with; any other acp model is
+	// still reported untested.
+	"acp": {"anthropic/claude-sonnet-5"},
 	// The same, for openhands: the protocol is tested against a fake Agent
 	// Server, and no real server has run a real model through `--smoke` yet.
 	"openhands": {},
@@ -99,7 +100,7 @@ func CheckModelCompat(kind, modelSpec string) ModelCompat {
 	}
 	if kind == "acp" {
 		return ModelCompat{Message: fmt.Sprintf(
-			"acp + %s is untested (no ACP agent is in docs/agents.md's verified list yet); run `idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --smoke --yes` "+
+			"acp + %s is untested (not in docs/agents.md's verified list); run `idea setup executor --kind acp --image <image> --acp-command <argv> --model %s --smoke --yes` "+
 				"to confirm it can produce a real file change before relying on it for a real run.", modelSpec, modelSpec)}
 	}
 	return ModelCompat{Message: fmt.Sprintf(

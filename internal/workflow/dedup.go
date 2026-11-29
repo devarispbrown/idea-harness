@@ -129,6 +129,31 @@ const nearDuplicateThreshold = 0.85
 // Jaccard similarity (review B4, adopted #8) after normalizeJudgment. Callers
 // comparing decisions must also check DecisionType equality themselves --
 // this function only ever compares text.
+// questionStem is a question's text up to its first question mark, when more
+// text follows: the question itself, without a trailing remark.
+func questionStem(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, "?？"); i >= 0 && strings.TrimSpace(s[i+1:]) != "" {
+		return s[:i+1]
+	}
+	return s
+}
+
+// sameQuestionStem reports whether two questions ask the same thing once a
+// trailing remark is set aside (run 9: a re-ask added "No source for the
+// existing Add method was available to decide this.", which dropped the
+// whole-text similarity under nearDuplicateThreshold and listed the question
+// twice). It only applies when at least one side has a remark; two bare
+// questions are judged by similarJudgment alone.
+func sameQuestionStem(a, b string) bool {
+	sa, sb := questionStem(a), questionStem(b)
+	if sa == strings.TrimSpace(a) && sb == strings.TrimSpace(b) {
+		return false
+	}
+	na, nb := normalizeJudgment(sa), normalizeJudgment(sb)
+	return na != "" && (na == nb || similarJudgment(na, nb))
+}
+
 func similarJudgment(a, b string) bool {
 	return jaccardSimilarity(normalizeJudgment(a), normalizeJudgment(b)) >= nearDuplicateThreshold
 }

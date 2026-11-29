@@ -220,6 +220,23 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Planning and review stages see the existing code (run 9).** Every model call now carries a
+  bounded overview of the workspace: the file list and, for Go files, top-level declarations
+  (signatures and type definitions; no bodies, comments, tags or values). Before this the PRD
+  reviewer flagged existing types as "assumed pre-existing" and an autopilot answer said it had "no
+  source for Add" while the file defined it. See docs/security-model.md for what is sent.
+- **A question asked again with a trailing remark is one question.** A re-ask that added a sentence
+  after the question mark (and reworded one word) was listed twice under "Decided by autopilot".
+- **The plan's decision-contradiction heuristic is scoped and advisory.** A decision that shaped
+  specific requirements is now checked only against the tasks that implement one of them (run 9
+  flagged a package task against a CLI exit-code decision on shared words), and the finding is
+  stored as advisory.
+- **Repeat `idea init` names the configured agent.** It printed "until then, runs write a
+  placeholder" even with a coding agent configured; it now says which agent is configured.
+- **`acp` with `anthropic/claude-sonnet-5` is verified.** Claude Code over ACP
+  (`@agentclientprotocol/claude-agent-acp` 0.95.0) passed `--smoke` and ran a full autopilot
+  release, so that combination no longer warns "untested". See docs/agents.md.
+
 - **The reviewer can no longer use up every fix round with new `verify_hollow` nits.** In the
   eighth real-model run (8b) each round raised a new high `verify_hollow` on tests that did assert
   the behaviour ("does not assert it adds exactly one item", then "does not assert Item.Due has
