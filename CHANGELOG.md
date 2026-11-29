@@ -220,6 +220,23 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Autopilot decides design-stage decisions before it writes the plan.** Architecture, design,
+  verification design, the plan and the plan review run in one autopilot step, and autopilot
+  settled open decisions only between steps. In real run 10 the architecture stage raised DEC-2,
+  the plan cited it, and the plan reviewer, which saw only decided decisions, reported DEC-2 as
+  missing. Autopilot now settles those decisions after the design stages and before the plan
+  (also before an automatic re-plan). `plan_gate` still keeps them a person's, and a manual
+  `idea advance` never decides. The plan reviewer now also receives the decisions list the plan
+  was written from, with open decisions shown by their recommendation.
+- **The repo overview shows the right files on a large repo.** It listed files alphabetically and
+  stopped at the 12,000-byte cap: on this repository it showed 137 of 1,220 files and none of
+  `internal/workflow`, under a header that called the list the project's files. Files whose path
+  names a word of the idea now come first, then Go sources, then Go tests (by path only, no
+  declarations), then the rest. Paths take at most half the cap before declarations are added.
+  Files that do not fit are counted by directory, and the header says the list is partial.
+  Measured on this repository with an idea about the workflow engine: 182 files listed, 121 of
+  them in `internal/workflow`.
+
 - **Planning and review stages see the existing code (run 9).** Every model call now carries a
   bounded overview of the workspace: the file list and, for Go files, top-level declarations
   (signatures and type definitions; no bodies, comments, tags or values). Before this the PRD

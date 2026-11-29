@@ -864,10 +864,13 @@ page had was an unscoped generalisation, not a typo.
   struct tags at any depth, the values of vars and consts, and every literal inside a
   type (an array length, a constraint) are never included. `.env` files,
   `.idea-harness/` and symlinked or oversized files are skipped. The block is capped
-  at 12,000 bytes and credential-swept. It is framed as untrusted data because it is
+  at 12,000 bytes and credential-swept. On a larger repo, files whose path names a
+  word of the idea come first, then Go sources, then tests (by path only); the rest
+  is counted by directory. Words of the idea leave the machine anyway; they only
+  choose which file names are sent. It is framed as untrusted data because it is
   read from the live workspace: a file name with a control character is quoted, and
-  a data marker inside any untrusted content is defused so it cannot close its frame. File names and signatures still leave the machine on every model
-  call.
+  a data marker inside any untrusted content is defused so it cannot close its
+  frame. File names and signatures still leave the machine on every model call.
 - **A root daemon's containers run as the project's owner.** That uid is
   unprivileged, but it owns your files, so a container escape lands as you, as it
   does under a daemon you run yourself. Only projects owned by root, and the

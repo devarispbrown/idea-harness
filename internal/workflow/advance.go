@@ -40,6 +40,7 @@ func (e *Engine) Advance(ctx context.Context, initiativeID string) (domain.Initi
 	if err := e.ConvergeDecisions(ctx, initiativeID); err != nil {
 		return domain.InitiativeFailed, err
 	}
+	e.apSettleBeforePlan(ctx, initiativeID)
 	if err := e.runExecutionPlan(ctx, initiativeID); err != nil {
 		if errors.Is(err, errUnresolvedDependencies) {
 			// plan_dependencies, not plan_review: only regenerating the plan
@@ -268,7 +269,7 @@ func (e *Engine) RevisePlan(ctx context.Context, initiativeID string) (domain.In
 	if err := e.db.ClearStaleItemsForInitiative(ctx, initiativeID, store.ActorOrchestrator); err != nil {
 		return domain.InitiativeFailed, err
 	}
-
+	e.apSettleBeforePlan(ctx, initiativeID)
 	if err := e.runExecutionPlan(ctx, initiativeID); err != nil {
 		if errors.Is(err, errUnresolvedDependencies) {
 			// plan_dependencies, not plan_review: only regenerating the plan
@@ -1168,6 +1169,13 @@ func (e *Engine) runPlanAdversarialReview(ctx context.Context, initiativeID stri
 		{Selector: "immutable_policy", Content: "Independently challenge the execution plan. Emit structured findings. Never set accepted_risk."},
 		{Selector: "project_scale", Content: scaleAndConventions(scale, changeSize{Requirements: len(tasks)}, rigor, conventions)},
 		{Selector: "tasks", Content: renderTasks(tasks)},
+	}
+	// Run 10: the plan cited DEC-2 and the reviewer, which saw only
+	// project_memory (decided decisions), reported DEC-2 as missing. The
+	// reviewer reads the same decisions the plan was written from, open ones
+	// marked by their recommendation.
+	if allDecs, err := e.db.ListDecisions(ctx, initiativeID); err == nil {
+		inputs = append(inputs, ccontext.Input{Selector: "decisions", Content: renderDecisions(activeDecisions(allDecs))})
 	}
 	if !rules.Legacy() {
 		// The plan reviewer never got the PRD reviewer's severity calibration

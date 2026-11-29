@@ -2223,7 +2223,11 @@ func (e *Engine) injectRepoOverview(ctx context.Context, initiativeID string, in
 			return inputs
 		}
 	}
-	ov := repoOverview(ctx, e.rootFor(initiativeID))
+	var hint string
+	if ini, err := e.db.GetInitiative(ctx, initiativeID); err == nil {
+		hint = ini.Title + " " + ini.Description
+	}
+	ov := repoOverview(ctx, e.rootFor(initiativeID), hint)
 	if ov == "" {
 		return inputs
 	}
