@@ -658,21 +658,27 @@ func TestAutopilotFixLoop(t *testing.T) {
 		}
 	})
 
-	t.Run("a repeated verify_hollow finding parks the task; the first goes back", func(t *testing.T) {
-		f := newAPFix(t, config.AutopilotConfig{}, []string{"Implement core"}, nil)
-		hollow := blockingReview("verify_hollow", "TestExport asserts nothing about the row count")
-		f.fp.EnqueueResponse("change_set_review", hollow)
-		f.fp.EnqueueResponse("change_set_review", hollow)
+	t.Run("a task gets one verify_hollow round; later ones are advisory and reported", func(t *testing.T) {
+		// Run 8b: the reviewer raised a new verify_hollow nit every round and
+		// the task used every round. The first goes back; after that they are
+		// listed as hotspots and the task goes in.
+		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
+		f.fp.EnqueueResponse("change_set_review", blockingReview("verify_hollow", "TestExport asserts nothing about the row count"))
+		f.fp.EnqueueResponse("change_set_review", blockingReview("verify_hollow", "TestExport does not assert the field type"))
 		res := f.drive()
-		rep := f.report()
-		if res.Outcome != DriveParked || len(rep.Parked) != 1 || rep.Parked[0].Reason != domain.JudgmentFixRoundsExhausted {
-			t.Fatalf("outcome %s, parked %+v", res.Outcome, rep.Parked)
+		if res.Outcome != DriveComplete {
+			t.Fatalf("outcome %s (%s)", res.Outcome, res.Why)
 		}
 		if got := f.attempts["Implement core"]; got != 2 {
-			t.Fatalf("the agent ran %d times: the first verify_hollow goes back once, the repeat parks", got)
+			t.Fatalf("the agent ran %d times: one verify_hollow round, then the doubt is advisory", got)
 		}
-		if !strings.Contains(rep.Parked[0].Why, "no progress") {
-			t.Fatalf("why = %q", rep.Parked[0].Why)
+		hs := f.report().Hotspots
+		found := false
+		for _, l := range hs.WeakVerify {
+			found = found || strings.Contains(l, "test may be weak") && strings.Contains(l, "field type")
+		}
+		if !found {
+			t.Fatalf("the advisory verify_hollow is not in the report: %v", hs.WeakVerify)
 		}
 	})
 

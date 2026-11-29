@@ -4341,6 +4341,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	if err != nil {
 		return "", nil, "", err
 	}
+	hollowRoundSpent := e.hollowRoundSpent(ctx, cs)
 	for i := range findings {
 		classifyDiffEvidence(&findings[i], changeFiles, e.rootFor(cs.InitiativeID))
 		if findings[i].Category == categoryVerifyWeakCommand {
@@ -4351,11 +4352,19 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 				findings[i].Category = "verify_hollow"
 				findings[i].Note = strings.TrimSpace(findings[i].Note + " Reported as " + categoryVerifyWeakCommand +
 					"; kept blocking as verify_hollow because the criterion's command runs tests this change set writes.")
-				continue
+			} else {
+				// The frozen verify command is what is weak; the implementer
+				// cannot change it, so it never blocks and never costs a round.
+				findings[i].Advisory = true
 			}
-			// The frozen verify command is what is weak; the implementer
-			// cannot change it, so it never blocks and never costs a round.
+		}
+		if findings[i].Category == "verify_hollow" && hollowRoundSpent && !findings[i].Advisory {
+			// The treadmill guard (run 8b): each round the reviewer found a new
+			// way a passing test "could assert more", and the task used every
+			// round. One round is spent on verify_hollow per task; later ones
+			// are advisory and listed in the run report.
 			findings[i].Advisory = true
+			findings[i].Note = strings.TrimSpace(findings[i].Note + " Advisory: this task already had a fix round for verify_hollow.")
 		}
 	}
 	findings = capFindings(findings, findingCap(rigor), rigor)

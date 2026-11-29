@@ -154,3 +154,23 @@ func TestNormalizeJudgmentKeepsContentMarks(t *testing.T) {
 		t.Fatal("a trailing ? and spaces are not content")
 	}
 }
+
+// Run 8b: the architecture and design stages asked the same thing in slightly
+// different words (DEC-2, DEC-3) with the same options; the fuzzy match covers
+// the architecture/design pair too.
+func TestArchitectureAndDesignNearDuplicatesMerge(t *testing.T) {
+	f := dupDecisionEngine(t)
+	ctx := context.Background()
+	opts := []string{"Use a fixed reference time of 2025-01-15", "Use time.Now"}
+	if err := f.eng.createDesignDecision(ctx, f.ini.ID, RoleProductDesigner, domain.DecisionArchitecture,
+		"What reference time should the demo CLI use so that the fixed overdue output is reproducible?", opts, opts[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.eng.createDesignDecision(ctx, f.ini.ID, RoleProductDesigner, domain.DecisionDesign,
+		"What reference time should the fixed demo CLI use so that its output is reproducible?", opts, opts[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	if decs, _ := f.eng.db.ListDecisions(ctx, f.ini.ID); len(decs) != 1 {
+		t.Fatalf("want one decision, got %d", len(decs))
+	}
+}

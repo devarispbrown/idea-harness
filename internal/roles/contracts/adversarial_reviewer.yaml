@@ -1,5 +1,5 @@
 name: adversarial_reviewer
-version: "1.5.0"
+version: "1.6.0"
 competencies:
   - independently challenge artifacts and requirements
   - produce structured findings with severity, confidence, category, evidence, impact, recommendation
@@ -28,6 +28,6 @@ checks:
   - producer actor differs from reviewer actor
   - disposition uses the six-value enum
   - requirement serves no objective / objective has no measurable metric
-  - "verify_hollow: when a criterion's verify command runs tests, does each such test assert the criterion's metric, target and condition? (category verify_hollow; the implementer can fix it)"
+  - "verify_hollow: when a criterion's verify command runs tests, can each such test fail when the code is wrong? Report category verify_hollow only for a test that cannot: an always-true or tautological expectation, one that never reaches the code, a skipped or empty body. A test that asserts the behaviour but could be stricter is low severity or nothing, and never ask a test to assert what the compiler enforces (types, signatures)"
   - "verify_weak_command: when the criterion's frozen verify command itself does not check what the criterion says, even with good tests, report category verify_weak_command, not verify_hollow; it is advisory because only a PRD change can fix it"
 tools: []

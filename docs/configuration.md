@@ -1240,9 +1240,12 @@ CHG-n`; `parked` means nothing automatic is left):
   the failing checks' output (as today), the open blocking findings (code, severity, `path:line`,
   one line, the recommendation), the failing criteria with their command and exit code, and the
   findings earlier rounds of the task were sent back for, so a fix is not undone. It never carries
-  a transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
-  verify command runs asserts the criterion's metric, target and condition) goes back like any
-  other; a repeat is no progress. A finding about the frozen verify command itself, one the
+  a transcript. A `verify_hollow` finding (the adversarial reviewer's check that a test a verify
+  command runs can fail when the code is wrong: not always true, not skipped, reaching the code)
+  goes back like any other, once per task: after one round sent back for `verify_hollow`, later
+  ones on that task are advisory and listed under "weak verify" in the run report ("test may be
+  weak"), so a reviewer that finds a new way each round for a passing test to assert more cannot
+  use up every round. A finding about the frozen verify command itself, one the
   implementer cannot change, is category `verify_weak_command`: advisory, it never sends the task
   back or parks it, and `idea release show` lists it under "weak verify" (`hotspots.weak_verify`
   in the report) so a person can tighten the command in the next PRD. When the criterion it names

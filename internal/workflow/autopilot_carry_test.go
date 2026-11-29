@@ -25,8 +25,8 @@ func TestAutopilotFixRoundBuildsOnThePreviousAttempt(t *testing.T) {
 		}
 	}
 	// Different findings each round, so no round is "no progress".
-	f.fp.EnqueueResponse("change_set_review", blockingReview("verify_hollow", "the multibyte case is not tested"))
-	f.fp.EnqueueResponse("change_set_review", blockingReview("verify_hollow", "the exact signature is not asserted"))
+	f.fp.EnqueueResponse("change_set_review", blockingReview("correctness", "the multibyte case is not tested"))
+	f.fp.EnqueueResponse("change_set_review", blockingReview("correctness", "the exact signature is not asserted"))
 	res := f.drive()
 	if res.Outcome != DriveComplete {
 		t.Fatalf("outcome %s (%s)", res.Outcome, res.Why)

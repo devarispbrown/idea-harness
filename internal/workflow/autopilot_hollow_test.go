@@ -37,6 +37,7 @@ func TestVerifyHollowRequested(t *testing.T) {
 	in := eng.verifyHollowInputs(ctx, cs)
 	if len(in) != 1 || !strings.Contains(in[0].Content, "verify_hollow") || !strings.Contains(in[0].Content, "blocking finding") || !strings.Contains(in[0].Content, "go test ./export -run TestRows") ||
 		!strings.Contains(in[0].Content, "verify_weak_command") || !strings.Contains(in[0].Content, "advisory") ||
+		!strings.Contains(in[0].Content, "cannot fail") || !strings.Contains(in[0].Content, "compiler already enforces") ||
 		!strings.Contains(in[0].Content, `metric "rows"`) || strings.Contains(in[0].Content, "a person judges") {
 		t.Fatalf("inputs = %+v; want the machine-checked criterion and its command, and not the manual one", in)
 	}
