@@ -1304,6 +1304,10 @@ func cmdDoctor(stdout io.Writer) error {
 		doctorOpenHands(cfg, dotEnv, stdout)
 	}
 
+	// Docker environment warnings: disk space and check image architecture
+	// (doctor_docker.go). Warnings only; they never fail doctor.
+	doctorDocker(cfg, cfgErr, cwd, stdout)
+
 	// Product-graph edge audit (§M2 tail): untraced tasks/objects + cycles.
 	graphOK := true
 	{

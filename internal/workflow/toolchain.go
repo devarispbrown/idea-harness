@@ -235,3 +235,9 @@ func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
 }
+
+// DetectToolchainImage is detectToolchainImage for callers outside the
+// engine (`idea doctor`), so the image it names is the one a check would use.
+func DetectToolchainImage(root string) (image, evidence string) {
+	return detectToolchainImage(root)
+}
