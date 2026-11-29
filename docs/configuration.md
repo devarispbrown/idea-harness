@@ -804,8 +804,9 @@ What each dimension checks:
   missing dependencies from broken docs and reports `not_measured`. `verify.setup.prepare` commands
   run first, with network; package caches are kept inside the copy so the offline run sees them.
   No Docker or no image: `not_measured`.
-- **`docs_completeness`** (deterministic; optional model review). A root README exists (else
-  `fail`); it has a heading naming install/setup and one naming usage/examples (else `warn`);
+- **`docs_completeness`** (deterministic; optional model review). The checks judge the change. A
+  root README exists (else `warn` when it was already missing before the change, a gap the change
+  did not cause, and `fail` when the change deleted it); it has a heading naming install/setup and one naming usage/examples (else `warn`);
   every HTTP route and CLI flag the change added in source is mentioned in some Markdown/RST doc or
   OpenAPI spec (else `fail`, citing the declaring line); every environment variable the change
   started reading is mentioned (else `warn`), and the README has a configuration/environment

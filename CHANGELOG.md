@@ -220,6 +220,12 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A README missing before the change no longer fails `docs_completeness`.** The other docs checks
+  judge only what the change added, but a missing root README failed the dimension, so under
+  thorough rigor (a repo over 200 files) a project without a README could never pass the gate
+  (real run 12b parked on it). A README already missing before the change now warns, with "it was
+  missing before this change"; a change that deletes the README still fails.
+
 - **A parked run's report no longer ends "nothing needs you".** A run parked on the verification
   gate has no inbox item, so the run report ended "✓ nothing needs you" under the park (real run
   12). It now says the run is parked and needs you, with the reason.
