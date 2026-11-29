@@ -135,10 +135,12 @@ type OpenAPIOperation struct {
 	Described               bool
 }
 
-// readmeRemoved reports whether the change deleted a root README.
+// readmeRemoved reports whether the change deleted a root README, or may
+// have: a README the change touched that is gone afterwards, whose state
+// before the change is unknown, counts as deleted (fail closed).
 func readmeRemoved(changed []ChangedFile) bool {
 	for _, cf := range changed {
-		if cf.BeforeExists && !cf.AfterExists && FindReadme([]string{cf.Path}) != "" {
+		if !cf.AfterExists && (cf.BeforeExists || !cf.BeforeKnown) && FindReadme([]string{cf.Path}) != "" {
 			return true
 		}
 	}

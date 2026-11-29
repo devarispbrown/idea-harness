@@ -86,6 +86,13 @@ func TestDocsChecksMissingReadme(t *testing.T) {
 			t.Fatalf("a change that deletes the README fails: %+v", c)
 		}
 	}
+	// Security review: a touched README that is gone, with its before-state
+	// unknown, fails closed.
+	unknown := DocsChecks(DocsInput{Paths: []string{"main.go"}, Docs: map[string]string{},
+		Changed: []ChangedFile{{Path: "README.md"}}})
+	if c := checkByName(t, unknown, "readme"); c.Status != domain.QualityFail {
+		t.Fatalf("an unknown README deletion must fail closed: %+v", c)
+	}
 	if c := checkByName(t, checks, "routes_documented"); c.Status != domain.QualityNotApplicable {
 		t.Errorf("nothing added is not_applicable: %+v", c)
 	}
