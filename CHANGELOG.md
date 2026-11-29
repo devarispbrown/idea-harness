@@ -212,6 +212,27 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A verify command `sh` cannot run no longer burns every fix round.** The fifth real-model run's
+  PRD wrote `grep -q … <(find …)`, which is bash process substitution. Verify commands run as
+  `sh -c`, and in the check images `sh` is dash, so it failed with `sh: 1: Syntax error: "("
+  unexpected` in both rounds, and the task parked with a reason made of ids and hashes. Three changes:
+  - The PRD review flags bash-only syntax in a `verify` command as a blocking `verify_not_posix`
+    finding (`<( )`, `[[ ]]`, `(( ))`, `<<<`, `|&`, `&>`, `==` in `[ ]`, arrays, `function`, `source`), so the
+    revision rewrites it. The `product_manager` contract (1.6.0) says verify commands run under
+    POSIX sh.
+  - A failed criterion whose command `sh` itself could not run (exit 2 with only sh's syntax-error
+    line, or exit 127 for a bash builtin such as `[[`) parks on that round, with a reason that says
+    so and how to fix it. The same words from a test that ran a broken script are an ordinary
+    failure and get a fix round.
+  - The fix-loop park reasons (`no progress: …` and `N of M rounds used …`) name what failed in
+    words (`REQ-1 AC-2 failed: <error line>`), not `criterion:<id>:1, finding:acceptance@#<hash>`.
+  - The scan skips quoted text, comments and here-document bodies, so a valid command is not
+    blocked.
+- **The run report showed `(not run)` for criteria that ran.** Evidence is recorded only when a
+  change set is applied, so in a run that parked every criterion read `(not run)`. A criterion with
+  no evidence now carries `last_run` (change set, passed, exit code, the error line) from the
+  newest change set that ran it, when that run was of the same command, and `idea release show`
+  prints it.
 - **`idea init` run twice in one folder no longer makes a second project.** Every init registered a
   fresh project id for the same directory, so the folder ended up with several registry rows and a
   different id each time. Registration is now idempotent by folder: the path is made absolute,

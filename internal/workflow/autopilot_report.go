@@ -39,6 +39,24 @@ type ReportCriterion struct {
 	// ExitCode is the command's exit code when it ran, nil otherwise.
 	ExitCode     *int   `json:"exit_code"`
 	ManualReason string `json:"manual_reason"`
+	// LastRun is the newest change set's run of the verify command when no
+	// evidence has been recorded for the criterion yet (evidence is recorded
+	// only when a change set is applied), so a run that parked still shows
+	// what passed, what failed and why. Nil when it never ran.
+	LastRun *ReportLastRun `json:"last_run,omitempty"`
+}
+
+// ReportLastRun is one change set's run of a criterion's verify command.
+type ReportLastRun struct {
+	// Command is what ran; the report shows a run only next to the same
+	// command, so a criterion rewritten by a PRD revision shows "not run"
+	// until its new command runs.
+	Command   string `json:"-"`
+	ChangeSet string `json:"change_set"`
+	Passed    bool   `json:"passed"`
+	ExitCode  int    `json:"exit_code"`
+	// Line is the output line that best says why it failed; empty on a pass.
+	Line string `json:"line"`
 }
 
 // ReportRequirement is one requirement with its criteria.
@@ -109,6 +127,10 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 	if err != nil {
 		return nil, err
 	}
+	lastRuns, err := e.latestVerifyRuns(ctx, initiativeID)
+	if err != nil {
+		return nil, err
+	}
 	out := []ReportRequirement{}
 	for _, r := range reqs {
 		if r.Status == domain.RequirementRemoved || r.SupersededBy != "" {
@@ -140,6 +162,9 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 			switch {
 			case !has:
 				rc.Status = "unverified"
+				if lr, ok := lastRuns[key]; ok && rc.Command != "" && strings.TrimSpace(lr.Command) == rc.Command {
+					rc.LastRun = &lr
+				}
 			case ev.Status == domain.VerificationPass:
 				rc.Status = "pass"
 				pass++
@@ -438,4 +463,35 @@ func (w *Watchdog) Check(ctx context.Context, now time.Time, idle time.Duration)
 		Why: fmt.Sprintf("nothing has changed for %d minutes while the run is working", int(now.Sub(w.last).Minutes())),
 	})
 	return true, nil
+}
+
+// latestVerifyRuns is, per criterion key, the newest change set's run of its
+// verify command, among change sets whose check phase recorded results.
+func (e *Engine) latestVerifyRuns(ctx context.Context, initiativeID string) (map[string]ReportLastRun, error) {
+	sets, err := e.db.ListChangeSets(ctx, initiativeID) // oldest first
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]ReportLastRun{}
+	for _, cs := range sets {
+		results, _, err := e.verifyResultsFor(ctx, cs.ID)
+		if err != nil {
+			// One unreadable record must not take the whole report down.
+			if e.log != nil {
+				e.log.Warn("report: could not read verify results", "change_set", cs.HumanID, "error", err)
+			}
+			continue
+		}
+		for key, r := range results {
+			if !r.Ran {
+				continue
+			}
+			lr := ReportLastRun{Command: r.Command, ChangeSet: cs.HumanID, Passed: r.Passed, ExitCode: r.ExitCode}
+			if !r.Passed {
+				lr.Line = failureLine(r.Tail)
+			}
+			out[key] = lr // a newer change set overwrites an older one
+		}
+	}
+	return out, nil
 }

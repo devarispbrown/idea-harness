@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	ccontext "github.com/devarispbrown/idea-harness/internal/context"
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/gotest"
+	"github.com/devarispbrown/idea-harness/internal/review"
 	"github.com/devarispbrown/idea-harness/internal/store"
 )
 
@@ -75,6 +77,10 @@ type apAssessment struct {
 	Signals []string
 	// Blocking are the open blocking findings, for the next brief.
 	Blocking []domain.Finding
+	// Summary says what failed in words a person reads: each failed
+	// criterion by requirement and number with its error line, then each
+	// other blocking finding. Signals stay the machine identity.
+	Summary []string
 }
 
 // CanAutoApprove is autopilot's single decision point for one change set.
@@ -82,7 +88,8 @@ type apAssessment struct {
 //	ok == true                      clean: approve and apply it as "autopilot"
 //	ok == false, park == ""         not clean, and not a hard stop: send the task
 //	                                back to the agent (why says what is wrong)
-//	ok == false, park != ""         a hard stop: park the task (why says which)
+//	ok == false, park != ""         park the task (why says which): a hard stop,
+//	                                or a verify command sh cannot run
 //
 // A clean change set has no open blocking finding, a passing build and tests
 // check, every acceptance criterion's verify command passing, no system deny,
@@ -147,10 +154,54 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 	if err != nil {
 		return a, err
 	}
-	for _, r := range results {
-		if r.Ran && !r.Passed {
-			sig.add("criterion", r.Key)
+	keys := make([]string, 0, len(results))
+	for k := range results {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var unrunnable []string
+	for _, k := range keys {
+		r := results[k]
+		if !r.Ran || r.Passed {
+			continue
 		}
+		sig.add("criterion", r.Key)
+		label := acLabel(r)
+		line := failureLine(r.Tail)
+		if line == "" {
+			line = fmt.Sprintf("exit %d", r.ExitCode)
+		}
+		a.Summary = append(a.Summary, fmt.Sprintf("%s failed: %s", label, line))
+		if shCouldNotRun(r) {
+			if what := review.BashOnlySyntax(r.Command); what != "" {
+				unrunnable = append(unrunnable, fmt.Sprintf("%s's verify command uses %s, which sh in the check sandbox does not have (%s)", label, what, line))
+			} else {
+				unrunnable = append(unrunnable, fmt.Sprintf("%s's verify command is not valid sh: %s", label, line))
+			}
+		}
+	}
+	seen := map[string]bool{}
+	for _, l := range a.Summary {
+		seen[l] = true
+	}
+	for _, f := range a.Blocking {
+		if f.Category == "acceptance" {
+			continue // the failed criterion above says it
+		}
+		if l := f.Category + ": " + oneLine(f.Finding, 120); !seen[l] {
+			seen[l] = true
+			a.Summary = append(a.Summary, l)
+		}
+	}
+	// A frozen verify command the sandbox's sh cannot run fails every round the
+	// same way, and the implementer cannot change it: park now, saying so,
+	// rather than spend fix rounds on it.
+	if len(unrunnable) > 0 {
+		a.Signals = sig.list()
+		a.Park = domain.JudgmentFixRoundsExhausted
+		a.Why = strings.Join(unrunnable, "; ") + ". The implementer cannot fix a verify command; " +
+			"rewrite it in POSIX sh in the PRD (idea reject PRD --note \"…\") and run again"
+		return a, nil
 	}
 
 	switch {
@@ -403,4 +454,84 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 		"verify_hollow check: when a command runs tests, check that each such test asserts the criterion's metric, target and condition. " +
 		"A missing, tautological or unrelated assertion (an always-true expectation, a test that never reaches the code under test, a skipped body) " +
 		"is a blocking finding with category verify_hollow that names the criterion and the test file or name.\n" + b.String()}}
+}
+
+// shSyntaxErrorRe matches the syntax-error line dash and busybox sh print for a
+// command they cannot parse: `sh: 1: Syntax error: "(" unexpected`.
+var shSyntaxErrorRe = regexp.MustCompile(`^sh: (?:\d+: )?(?:Syntax|syntax) error`)
+
+// shNotFoundRe matches dash's line for a bash builtin it does not have.
+var shNotFoundRe = regexp.MustCompile(`^sh: (?:\d+: )?(?:\[\[|source|function): not found`)
+
+// shCouldNotRun reports whether the outer sh itself could not run the verify
+// command, as opposed to the command running and failing. A parse failure runs
+// nothing: exit 2 and nothing printed but sh's syntax-error line. A bash-only
+// builtin ([[, source) that the command uses fails with exit 127 and sh's
+// "not found" line. Anything else -- a test that runs a broken script of the
+// implementer's and prints the same words among its own output -- is an
+// ordinary failure and goes back as a fix round.
+func shCouldNotRun(r verifyResult) bool {
+	var lines []string
+	for _, l := range strings.Split(r.Tail, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return false
+	}
+	switch r.ExitCode {
+	case 2:
+		for _, l := range lines {
+			if !shSyntaxErrorRe.MatchString(l) {
+				return false
+			}
+		}
+		return true
+	case 127:
+		if review.BashOnlySyntax(r.Command) == "" {
+			return false
+		}
+		for _, l := range lines {
+			if shNotFoundRe.MatchString(l) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// failureErrRe picks the line of a failed command's output that says why.
+var failureErrRe = regexp.MustCompile(`(?i)syntax error|not found|--- FAIL|panic:|error|no tests ran`)
+
+// acLabel names a verify result the way the run report does: REQ-1 AC-2.
+func acLabel(r verifyResult) string {
+	n := "?"
+	if i := strings.LastIndexByte(r.Key, ':'); i >= 0 {
+		if idx, err := strconv.Atoi(r.Key[i+1:]); err == nil {
+			n = strconv.Itoa(idx + 1)
+		}
+	}
+	req := r.Requirement
+	if req == "" {
+		req = "criterion"
+	}
+	return req + " AC-" + n
+}
+
+// failureLine is the line of out that best says why a command failed: the
+// first that names an error, else the last non-empty one, cut to one line.
+func failureLine(out string) string {
+	last := ""
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if failureErrRe.MatchString(l) {
+			return oneLine(l, 160)
+		}
+		last = l
+	}
+	return oneLine(last, 160)
 }

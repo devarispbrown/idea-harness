@@ -91,6 +91,15 @@ func (f *apFix) sandboxAnswer(failTests string) func(string) (string, int) {
 				return failTests, 1
 			}
 			return goPass, 0
+		case strings.Contains(cmd, "<(") || strings.HasPrefix(cmd, "check-syntax"):
+			// What dash prints for a command it cannot parse.
+			return `sh: 1: Syntax error: "(" unexpected`, 2
+		case strings.HasPrefix(cmd, "[["):
+			return "sh: 1: [[: not found", 127
+		case strings.HasPrefix(cmd, "check-nested"):
+			// A test that ran the implementer's broken script: sh's words, but
+			// the verify command itself ran.
+			return "--- FAIL: TestScript\nsh: 1: Syntax error: \"(\" unexpected\nFAIL", 1
 		case strings.HasPrefix(cmd, "check-crit"):
 			if f.critFail != nil && f.critFail(title) {
 				return "criterion failed", 1

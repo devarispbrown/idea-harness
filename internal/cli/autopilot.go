@@ -54,6 +54,12 @@ type cliAPCriterion struct {
 	Command      string `json:"command"`
 	ExitCode     *int   `json:"exit_code"`
 	ManualReason string `json:"manual_reason"`
+	LastRun      *struct {
+		ChangeSet string `json:"change_set"`
+		Passed    bool   `json:"passed"`
+		ExitCode  int    `json:"exit_code"`
+		Line      string `json:"line"`
+	} `json:"last_run"`
 }
 
 type cliAPRequirement struct {
@@ -502,6 +508,18 @@ func criterionLine(cr cliAPCriterion) string {
 		return s
 	}
 	if cmd != "" {
+		if lr := cr.LastRun; lr != nil {
+			// It ran on a change set that was not applied (the task parked,
+			// or a later round is pending): say how it went there.
+			if lr.Passed {
+				return ok("✓") + " " + cmd + muted(fmt.Sprintf(" (exit 0 on %s, not applied)", lr.ChangeSet))
+			}
+			s := errText("✗") + " " + cmd + muted(fmt.Sprintf(" (exit %d on %s)", lr.ExitCode, lr.ChangeSet))
+			if lr.Line != "" {
+				s += "\n        " + errText(lr.Line)
+			}
+			return s
+		}
 		return muted("· " + cmd + " (not run)")
 	}
 	return muted("· not verified: " + cr.Text)

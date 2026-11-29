@@ -1456,6 +1456,9 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 		detFindings := review.DeterministicChecks(initiativeID, active)
 		liveObjs, liveMetrics := e.liveOutcomes(ctx, initiativeID)
 		detFindings = append(detFindings, review.OutcomeChecks(initiativeID, active, liveObjs, liveMetrics)...)
+		// A verify command sh cannot run would fail every fix round the same
+		// way; the PRD revision rewrites it before anything is built on it.
+		detFindings = append(detFindings, review.VerifyShellChecks(initiativeID, active)...)
 		outcomeRefs, outcomeCodes := e.outcomeCitables(ctx, initiativeID)
 		e.setStage(ctx, initiativeID, fmt.Sprintf("Reviewing the PRD (cycle %d)", cycle))
 		var extra []ccontext.Input
