@@ -521,7 +521,10 @@ func acLabel(r verifyResult) string {
 
 // failureLine is the line of out that best says why a command failed: the
 // first that names an error, else the last non-empty one, cut to one line.
+// The output is the agent's code's, so escape sequences and other control
+// characters are removed: the line is printed in terminals and the web UI.
 func failureLine(out string) string {
+	out = stripControl(out)
 	last := ""
 	for _, l := range strings.Split(out, "\n") {
 		l = strings.TrimSpace(l)
@@ -534,4 +537,19 @@ func failureLine(out string) string {
 		last = l
 	}
 	return oneLine(last, 160)
+}
+
+// stripControl removes ANSI/OSC escape sequences and every control character
+// but newline and tab from s.
+func stripControl(s string) string {
+	s = ansiEscape.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
 }

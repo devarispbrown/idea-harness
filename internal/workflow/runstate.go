@@ -331,6 +331,8 @@ type carryResult struct {
 	carried []string
 	skipped []string // "path: reason"
 	note    string
+	// from is the change set a fix round continued from; "" for a stopped run.
+	from string
 }
 
 // resumePartial writes a kept partial for taskID into a freshly seeded work
@@ -354,7 +356,32 @@ func (e *Engine) resumePartial(initiativeID, taskID, workRoot string) *carryResu
 		return nil
 	}
 	res := &carryResult{note: pw.Dropped, digests: map[string]string{}}
-	for _, fc := range pw.Files {
+	e.writeCarried(workRoot, pw.Files, res)
+	e.log.Info("carried a stopped run's files into this run", "initiative", initiativeID, "task", taskID,
+		"carried", len(res.carried), "skipped", len(res.skipped))
+	return res
+}
+
+// agentChanged is files minus the carried ones the agent left exactly as
+// carried: what the agent itself did in this run.
+func (r *carryResult) agentChanged(files []domain.FileChange) []domain.FileChange {
+	if r == nil || len(r.digests) == 0 {
+		return files
+	}
+	var out []domain.FileChange
+	for _, f := range files {
+		if d, ok := r.digests[f.Path]; ok && d == f.Digest {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// writeCarried writes files (a patch's changes) into workRoot and records what
+// it carried and skipped in res. A file whose base changed since is skipped.
+func (e *Engine) writeCarried(workRoot string, files []domain.FileChange, res *carryResult) {
+	for _, fc := range files {
 		if stale := fsdiff.StaleBase(workRoot, []domain.FileChange{fc}); len(stale) > 0 {
 			res.skipped = append(res.skipped, stale[0])
 			continue
@@ -387,25 +414,6 @@ func (e *Engine) resumePartial(initiativeID, taskID, workRoot string) *carryResu
 		res.carried = append(res.carried, fc.Path)
 		res.digests[fc.Path] = fc.Digest
 	}
-	e.log.Info("carried a stopped run's files into this run", "initiative", initiativeID, "task", taskID,
-		"carried", len(res.carried), "skipped", len(res.skipped))
-	return res
-}
-
-// agentChanged is files minus the carried ones the agent left exactly as
-// carried: what the agent itself did in this run.
-func (r *carryResult) agentChanged(files []domain.FileChange) []domain.FileChange {
-	if r == nil || len(r.digests) == 0 {
-		return files
-	}
-	var out []domain.FileChange
-	for _, f := range files {
-		if d, ok := r.digests[f.Path]; ok && d == f.Digest {
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
 }
 
 // carriedFinding records on the change set what was carried from the stopped
@@ -424,7 +432,7 @@ func (e *Engine) carriedFinding(cs *domain.ChangeSet, res *carryResult) *domain.
 	if res.note != "" {
 		fmt.Fprintf(&ev, "%s\n", res.note)
 	}
-	return &domain.Finding{
+	f := &domain.Finding{
 		InitiativeID:   cs.InitiativeID,
 		TargetType:     "change_set",
 		TargetID:       cs.ID,
@@ -436,6 +444,11 @@ func (e *Engine) carriedFinding(cs *domain.ChangeSet, res *carryResult) *domain.
 		Impact:         "The carried files are part of this change set.",
 		Recommendation: "Review them with the rest of the diff; use Start over next time to begin from the workspace instead.",
 	}
+	if res.from != "" {
+		f.Finding = fmt.Sprintf("This fix round started from the previous attempt, %s: %s carried over.", res.from, countFiles(len(res.carried)))
+		f.Recommendation = "Review them with the rest of the diff: this change set is the whole change against the workspace."
+	}
+	return f
 }
 
 // writeJSONAtomic writes v as JSON to path through a temp file and a rename,
