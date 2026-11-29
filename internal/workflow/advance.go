@@ -373,7 +373,7 @@ func (e *Engine) createDesignDecision(ctx context.Context, initiativeID, roleNam
 	// Fix 1: similarDecision's fuzzy match, same as createDecisionIfNew --
 	// not exact-text-only comparison.
 	for _, d := range existing {
-		if d.Type != dtype || !(normalizeJudgment(d.Question) == norm || similarDecision(d.Question, question, d.Options, options)) {
+		if !(normalizeJudgment(d.Question) == norm || (d.Type == dtype && similarDecision(d.Question, question, d.Options, options))) {
 			continue
 		}
 		// A decision a human already resolved is authoritative (the prompt
