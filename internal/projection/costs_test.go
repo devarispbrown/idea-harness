@@ -446,8 +446,9 @@ func TestAgentCostFromRunEvents(t *testing.T) {
 		t.Fatalf("usd = %v, want 0.2735", got.USD)
 	}
 	for name, runs := range map[string][][]domain.RunEvent{
-		"one run reported nothing": {{cost(0.1753)}, nil},
-		"one run reported tokens":  {{cost(0.1753)}, {tokens}},
+		"one run reported nothing":  {{cost(0.1753)}, nil},
+		"one run reported tokens":   {{cost(0.1753)}, {tokens}},
+		"one report is implausible": {{cost(0.1753)}, {cost(0.01), cost(5000)}},
 	} {
 		db, id := setup(t, runs)
 		stats, _ := db.ListAgentRunStats(ctx, id)

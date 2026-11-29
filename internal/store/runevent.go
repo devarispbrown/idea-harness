@@ -220,7 +220,9 @@ func (db *DB) RunEventCostTotals(ctx context.Context, runID string) (in, out int
 // reported as structured cost events (an ACP agent's usage_update, an
 // OpenHands watcher's metrics), and counts the agent runs that reported any.
 // A run whose events carry only token counts is not counted: its dollars are
-// unknown.
+// unknown. The figure is the agent's own claim, not verified (docs/security-
+// model.md): an event above maxAgentEventCostUSD is not believed, so a run
+// that sent one counts as not reporting, and the total stays unmeasured.
 func (db *DB) AgentRunEventCosts(ctx context.Context, initiativeID string) (runs int, usd float64, err error) {
 	var c sql.NullFloat64
 	err = db.sql.QueryRowContext(ctx, `SELECT COUNT(*), SUM(cost) FROM (
@@ -228,12 +230,19 @@ func (db *DB) AgentRunEventCosts(ctx context.Context, initiativeID string) (runs
 		FROM run_events e JOIN runs r ON r.id = e.run_id
 		WHERE r.initiative_id = ? AND r.kind = ? AND e.kind = ?
 		  AND COALESCE(json_extract(e.body_json, '$.cost_usd'), 0) > 0
-		GROUP BY e.run_id)`, initiativeID, string(domain.RunAgent), string(domain.RunEventCost)).Scan(&runs, &c)
+		GROUP BY e.run_id
+		HAVING MAX(json_extract(e.body_json, '$.cost_usd')) <= ?)`,
+		initiativeID, string(domain.RunAgent), string(domain.RunEventCost), maxAgentEventCostUSD).Scan(&runs, &c)
 	if err != nil {
 		return 0, 0, fmt.Errorf("store: run events: agent costs: %w", err)
 	}
 	return runs, c.Float64, nil
 }
+
+// maxAgentEventCostUSD bounds one agent cost event: one report is a delta
+// of a single run's running cost, and a run is capped at
+// autopilot.max_release_minutes of agent time.
+const maxAgentEventCostUSD = 100.0
 
 // MaxRunEventID is the newest project-wide run event id (0 when none).
 func (db *DB) MaxRunEventID(ctx context.Context) (int64, error) {

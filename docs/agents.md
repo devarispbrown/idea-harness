@@ -665,7 +665,8 @@ First, the cost the agent run reported itself as structured events: an ACP agent
 (`cost.amount`, a running total; `claude-agent-acp` sends its `total_cost_usd`) and an OpenHands
 watcher's metrics are stored as `cost` run events. When every agent run of the initiative reported
 a dollar cost this way, their sum is the agent spend. A run whose events carry only token counts
-does not count.
+does not count. The figure is the agent's own claim and is not verified (an event above $100 is not
+believed); see [security-model.md](security-model.md).
 
 Otherwise the harness tries two things, in order, against that text:
 
