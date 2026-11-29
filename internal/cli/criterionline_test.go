@@ -30,3 +30,16 @@ func TestCriterionLineShowsTheLastRun(t *testing.T) {
 		t.Fatalf("passed run: %q", got)
 	}
 }
+
+// Agent output reaches the terminal through last_run and park reasons; it must
+// not carry escape sequences that retitle the window or clear the screen.
+func TestTermSafeDropsEscapes(t *testing.T) {
+	in := "ok\x1b]0;pwned\x07 \x1b[2J\x1b[31mred\x1b[0m\rbell\x07\u009b\x9b done\ttab\nnext"
+	got := termSafe(in)
+	if strings.ContainsAny(got, "\x1b\x07\r\u009b\ufffd") || strings.Contains(got, "pwned") {
+		t.Fatalf("termSafe(%q) = %q", in, got)
+	}
+	if got != "ok redbell done\ttab\nnext" {
+		t.Fatalf("termSafe kept the wrong text: %q", got)
+	}
+}

@@ -110,7 +110,7 @@ func (e *Engine) priorCheckFeedback(ctx context.Context, prior []domain.ChangeSe
 	// output: every one of them is a reason the task came back.
 	extra := ""
 	if cfg.Autopilot.Enabled {
-		extra = e.autopilotBriefSection(ctx, latest, findings)
+		extra = e.autopilotBriefSection(ctx, latest, findings) + e.earlierRoundsSection(ctx, prior, latest)
 	} else if v := strings.TrimRight(e.failedVerifySection(ctx, latest), "\n"); v != "" {
 		// A failed verify command is the reason the task came back whether or
 		// not autopilot is on (autopilot's section above already carries it).

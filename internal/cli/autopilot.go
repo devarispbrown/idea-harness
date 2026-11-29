@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
 	"github.com/devarispbrown/idea-harness/internal/git"
@@ -262,7 +264,7 @@ func followAutopilot(c *client, projectID, iniID string, st cliAPStatus, jsonOut
 					fmt.Fprintln(stdout, row)
 				}
 			}
-			if line := st.State + ": " + st.Why; line != lastState && (!first || st.State != "waiting") {
+			if line := st.State + ": " + termSafe(st.Why); line != lastState && (!first || st.State != "waiting") {
 				lastState = line
 				fmt.Fprintln(stdout, muted(line))
 			}
@@ -324,7 +326,7 @@ func attachAutopilot(c *client, projectID, iniID string, stdout, stderr io.Write
 		if nerr != nil {
 			return nerr
 		}
-		fmt.Fprintln(stdout, muted(st.Why))
+		fmt.Fprintln(stdout, muted(termSafe(st.Why)))
 		return renderNextAction(step, stdout)
 	}
 	if err != nil {
@@ -374,7 +376,7 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	if r.Demo {
 		fmt.Fprintln(w, warn("DEMO")+muted(" — the demo provider wrote this; the output is synthetic. Configure a model with `idea setup model set <provider/model>`."))
 	}
-	fmt.Fprintln(w, muted("state    ")+st.State+muted(" — "+st.Why))
+	fmt.Fprintln(w, muted("state    ")+st.State+muted(" — "+termSafe(st.Why)))
 
 	fmt.Fprintln(w, bold("\nRequirements"))
 	if len(r.Requirements) == 0 {
@@ -413,13 +415,13 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 		fmt.Fprintln(w, muted("  nothing"))
 	}
 	for _, p := range r.Parked {
-		fmt.Fprintf(w, "  %s %s: %s\n", warn(p.Task), p.Reason, p.Why)
+		fmt.Fprintf(w, "  %s %s: %s\n", warn(p.Task), p.Reason, termSafe(p.Why))
 	}
 
 	if len(r.Satisfied) > 0 {
 		fmt.Fprintln(w, bold("\nSatisfied, nothing to change"))
 		for _, s := range r.Satisfied {
-			fmt.Fprintf(w, "  %s %s\n", s.Task, muted(s.Why))
+			fmt.Fprintf(w, "  %s %s\n", s.Task, muted(termSafe(s.Why)))
 		}
 	}
 
@@ -492,7 +494,7 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 }
 
 func criterionLine(cr cliAPCriterion) string {
-	cmd := cr.Command
+	cmd := termSafe(cr.Command)
 	switch cr.Status {
 	case "pass":
 		return ok("✓") + " " + cmdWithExit(cmd, cr.ExitCode, "passed")
@@ -516,7 +518,7 @@ func criterionLine(cr cliAPCriterion) string {
 			}
 			s := errText("✗") + " " + cmd + muted(fmt.Sprintf(" (exit %d on %s)", lr.ExitCode, lr.ChangeSet))
 			if lr.Line != "" {
-				s += "\n        " + errText(lr.Line)
+				s += "\n        " + errText(termSafe(lr.Line))
 			}
 			return s
 		}
@@ -941,3 +943,21 @@ func checkRunNote(action string, untilDone bool) error {
 		return usageErrorf("--note steers the next task `idea run` starts, and the next step is %q, not a task: add --until-done to go on to the task, or run `idea run` first", action)
 	}
 }
+
+// termSafe drops escape sequences and control characters (all but newline and
+// tab) from daemon text that came from a model or an agent's output, so it
+// cannot move the cursor, retitle the window or rewrite what is on screen.
+func termSafe(s string) string {
+	s = termEscape.ReplaceAllString(s, "")
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+var termEscape = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)

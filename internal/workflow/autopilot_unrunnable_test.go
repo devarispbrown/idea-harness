@@ -94,3 +94,9 @@ func TestAutopilotNestedShErrorIsAFixRound(t *testing.T) {
 		t.Fatalf("parked as an unrunnable command: %s", why)
 	}
 }
+
+func TestFailureLineStripsControl(t *testing.T) {
+	if got := failureLine("\x1b]0;x\x07\x1b[31mError: boom\x1b[0m\r"); got != "Error: boom" {
+		t.Fatalf("failureLine = %q", got)
+	}
+}

@@ -212,6 +212,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Autopilot fix rounds build on the previous attempt.** A change set autopilot sends back is
+  never applied, and each round's work root was a fresh copy of the workspace, so every round
+  started over. In the sixth real-model run, round 2 added the test case round 1 was sent back for,
+  and round 3 rewrote the test from the workspace and lost it. Round 3's brief named only round 2's
+  finding. Under autopilot a fix round now starts from the files of the attempt it was sent back
+  for; an attempt with a hard stop, or one a person rejected, is never carried, and a file whose
+  workspace copy changed since is skipped and named in the brief. The new change set is still the whole change
+  against the workspace, and a `carried_over` observation says which attempt it continued. The
+  brief also lists the findings of the task's earlier rounds ("keep them fixed").
 - **A verify command `sh` cannot run no longer burns every fix round.** The fifth real-model run's
   PRD wrote `grep -q … <(find …)`, which is bash process substitution. Verify commands run as
   `sh -c`, and in the check images `sh` is dash, so it failed with `sh: 1: Syntax error: "("
@@ -228,6 +237,11 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
     words (`REQ-1 AC-2 failed: <error line>`), not `criterion:<id>:1, finding:acceptance@#<hash>`.
   - The scan skips quoted text, comments and here-document bodies, so a valid command is not
     blocked.
+- **Agent output printed by the CLI cannot carry terminal escape sequences.** `last_run`'s error
+  line and the autopilot park reasons come from the agent's code's output. The report strips
+  control characters from the line, and `idea release show`, `idea run` and `idea watch` drop
+  escape sequences and control characters (all but newline and tab) from those fields before
+  printing them.
 - **The run report showed `(not run)` for criteria that ran.** Evidence is recorded only when a
   change set is applied, so in a run that parked every criterion read `(not run)`. A criterion with
   no evidence now carries `last_run` (change set, passed, exit code, the error line) from the

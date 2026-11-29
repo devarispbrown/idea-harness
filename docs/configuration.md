@@ -1228,10 +1228,16 @@ CHG-n`; `parked` means nothing automatic is left):
   worktree.
 - **Everything else goes back to the agent.** A failed check, a failed `verify`, any blocking review
   finding, a suppression, a verify tamper and a protected path all re-run the same task, as a *fix
-  round*. The brief carries what the harness verified about the attempt: the failing checks'
-  output (as today), the open blocking findings (code, severity, `path:line`, one line, the
-  recommendation) and the failing criteria with their command and exit code. It never carries a
-  transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
+  round*. A fix round starts from the attempt it was sent back for: that change set's files are
+  written into the fresh work root, so the agent edits forward instead of starting over, and the
+  new change set is still the whole change against the workspace, checked and reviewed as one. An
+  attempt with a hard stop on it, or one a person rejected, is never carried, and a file whose
+  workspace copy changed since (another task applied there) is not carried; the brief names it.
+  The brief says where the round starts, and carries what the harness verified about the attempt:
+  the failing checks' output (as today), the open blocking findings (code, severity, `path:line`,
+  one line, the recommendation), the failing criteria with their command and exit code, and the
+  findings earlier rounds of the task were sent back for, so a fix is not undone. It never carries
+  a transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
   verify command runs asserts the criterion's metric, target and condition) goes back like any
   other; a repeat is no progress. The check is made in both modes, but only when a change set's
   task implements a criterion that has a `verify` command: only then is the reviewer shown the

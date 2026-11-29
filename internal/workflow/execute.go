@@ -706,6 +706,9 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// previous change set (checkfeedback.go). A section of its own, not part of
 	// the note: the run's recorded note stays what a human wrote.
 	checkFeedback := e.priorCheckFeedback(ctx, prior)
+	// Under autopilot a fix round starts from the attempt it was sent back
+	// for (autopilot_carry.go), and the brief says so.
+	carryFrom, carryPrior := e.priorAttemptToCarry(ctx, prior)
 	if checkFeedback.Text != "" {
 		brief += "\n\n" + checkFeedback.Text
 	}
@@ -796,6 +799,14 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	// Continue a stopped run of this task, if one left files (runstate.go).
 	// After the before snapshot, so what is carried is part of the diff.
 	carried := e.resumePartial(initiativeID, task.ID, req.WorkRoot)
+	if carried == nil && carryPrior {
+		carried = e.carryPriorAttempt(req.WorkRoot, carryFrom)
+		// Said after the carry, from what was written: a patch that would not
+		// load or files whose base moved are not claimed.
+		if note := carryBriefNote(carried); note != "" {
+			req.Brief = note + "\n\n" + req.Brief
+		}
+	}
 
 	// The spending cap, checked once more right before the agent starts: the
 	// planner's model call above may be the one that reached it, and an
@@ -1146,7 +1157,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			Category:       "agent_output",
 			Finding:        "The coding agent finished without changing any file.",
 			Evidence:       evidence,
-			Impact:         "This change set is empty. If the task was not already done, the agent's model call most likely failed.",
+			Impact:         emptyRunImpact(carried),
 			Recommendation: "Read the agent output. A 401 means the provider key is wrong; a 404 means the model id is retired. Fix it and retry, or approve the empty change set if the task was already done.",
 		}
 		if err := e.db.CreateFinding(ctx, &f); err != nil {
@@ -1155,7 +1166,7 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 	}
 
 	// The change set now carries the kept files, so the record can go.
-	if carried != nil {
+	if carried != nil && carried.from == "" {
 		_ = os.Remove(e.partialPath(initiativeID, task.ID))
 	}
 	if f := e.carriedFinding(cs, carried); f != nil {
@@ -4514,3 +4525,12 @@ func priorReviewNote(prior []domain.ChangeSet) string {
 }
 
 func isOutputSpace(b byte) bool { return b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+// emptyRunImpact is the Impact of the "agent changed nothing" finding.
+func emptyRunImpact(carried *carryResult) string {
+	if carried != nil && carried.from != "" {
+		return "The agent changed nothing beyond what it was given from " + carried.from + ", so this change set is that attempt again. " +
+			"If its findings were not already fixed, the agent's model call most likely failed."
+	}
+	return "This change set is empty. If the task was not already done, the agent's model call most likely failed."
+}
