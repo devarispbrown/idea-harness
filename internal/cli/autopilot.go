@@ -106,6 +106,7 @@ type cliAPReport struct {
 		Suppression    []string `json:"suppression"`
 		Tamper         []string `json:"tamper"`
 		ProtectedPaths []string `json:"protected_paths"`
+		WeakVerify     []string `json:"weak_verify"`
 		TestCountDelta *int     `json:"test_count_delta"`
 	} `json:"hotspots"`
 	Merge           *cliAPMerge `json:"merge"`
@@ -450,6 +451,7 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	listOrNone("suppression", h.Suppression)
 	listOrNone("verify tamper", h.Tamper)
 	listOrNone("protected paths", h.ProtectedPaths)
+	listOrNone("weak verify", h.WeakVerify)
 	if h.TestCountDelta != nil {
 		fmt.Fprintf(w, "  %-16s %+d\n", "test count", *h.TestCountDelta)
 	} else {

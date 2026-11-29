@@ -80,7 +80,7 @@ export function groupByRequirement(
   return out;
 }
 
-export type HotspotKind = "suppression" | "tamper" | "test_delta" | "protected_path" | "manual";
+export type HotspotKind = "suppression" | "tamper" | "test_delta" | "protected_path" | "weak_verify" | "manual";
 
 export interface Hotspot {
   kind: HotspotKind;
@@ -88,7 +88,7 @@ export interface Hotspot {
   detail: string;
 }
 
-const HOTSPOT_ORDER: HotspotKind[] = ["suppression", "tamper", "test_delta", "protected_path", "manual"];
+const HOTSPOT_ORDER: HotspotKind[] = ["suppression", "tamper", "test_delta", "protected_path", "weak_verify", "manual"];
 
 const TAMPER = /tamper|hollow/i;
 
@@ -131,6 +131,12 @@ export function hotspots(findings: ReleaseFinding[], report: AutopilotReport | n
       detail: "",
     });
   }
+  // Weak verify commands: the PRD's frozen command does not check what its
+  // criterion says. Advisory (no fix round), so the report is the only place
+  // it shows; a PRD revision fixes it.
+  for (const w of report?.hotspots?.weak_verify ?? []) {
+    out.push({ kind: "weak_verify", title: w, detail: "" });
+  }
   for (const m of report?.manual_criteria ?? []) {
     out.push({
       kind: "manual",
@@ -149,6 +155,7 @@ export const HOTSPOT_LABEL: Record<HotspotKind, string> = {
   tamper: "Verify tamper",
   test_delta: "Test count",
   protected_path: "Protected path",
+  weak_verify: "Weak verify command",
   manual: "Manual criterion",
 };
 

@@ -140,3 +140,88 @@ func TestInitConfigEnablesAutopilot(t *testing.T) {
 		}
 	})
 }
+
+// A symlink at a config path is kept, not written through.
+func TestInitConfigDoesNotWriteThroughASymlink(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".idea-harness")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside.yaml")
+	if err := os.Symlink(target, filepath.Join(dir, "harness.yaml")); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if err := InitConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("init wrote through the symlink to %s", target)
+	}
+}
+
+// A cloned repository can carry .idea-harness/ with symlinks in it: init
+// writes through none of them.
+func TestInitConfigRefusesSymlinksInTheConfigTree(t *testing.T) {
+	outside := t.TempDir()
+	victim := filepath.Join(outside, "bashrc")
+	if err := os.WriteFile(victim, []byte("keep me\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// .gitignore symlinked to a file outside: replaced, not written through.
+	root := t.TempDir()
+	dir := filepath.Join(root, ".idea-harness")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(dir, ".gitignore")); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if err := InitConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "keep me\n" {
+		t.Fatalf("init wrote through the .gitignore symlink: %q", b)
+	}
+	if fi, _ := os.Lstat(filepath.Join(dir, ".gitignore")); fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatal(".gitignore is still a symlink")
+	}
+	// A symlinked .idea-harness/ or roles/ is refused.
+	for _, link := range []string{".idea-harness", ".idea-harness/roles"} {
+		root := t.TempDir()
+		if link != ".idea-harness" {
+			if err := os.MkdirAll(filepath.Join(root, ".idea-harness"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(outside, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+		if err := InitConfig(root); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("%s symlinked: err = %v", link, err)
+		}
+	}
+}
+
+// An empty harness.yaml (a crash between create and write) is replaced, so
+// the project does not load defaults from it forever.
+func TestInitConfigRepairsAnEmptyFile(t *testing.T) {
+	root := t.TempDir()
+	if err := InitConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(root, ".idea-harness", "harness.yaml")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	existed, err := InitConfigReport(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if existed {
+		t.Fatal("an empty harness.yaml counted as existing config")
+	}
+	if fi, _ := os.Stat(p); fi.Size() == 0 {
+		t.Fatal("the empty harness.yaml was kept")
+	}
+}

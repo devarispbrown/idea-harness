@@ -213,7 +213,7 @@ paths:
       tags: [projects]
       operationId: createProject
       summary: Register a project
-      description: Registers a workspace `root_path`, creating its state on first use, and returns the project id.
+      description: Registers a workspace `root_path`, creating its state and `.idea-harness/` config on first use, and returns the project id. Calling it again for a registered folder (the same path after symlinks are resolved, or the same folder on a case-insensitive volume) returns the same id with `existing` true, and keeps every config file already there.
       requestBody:
         required: true
         content:
@@ -235,7 +235,9 @@ paths:
                 type: object
                 properties:
                   project_id: { type: string }
-                required: [project_id]
+                  existing: { type: boolean, description: "True when the folder was registered already: nothing new was created, and the config files were kept." }
+                  root_path: { type: string, description: "The folder as the registry holds it: the registered path when `existing`, else the normalized `root_path`." }
+                required: [project_id, existing, root_path]
         "400":
           description: "`root_path is required` - the body was unparseable or `root_path` was empty."
           content:
@@ -6224,8 +6226,9 @@ components:
         suppression: { type: array, items: { type: string }, description: "Open suppression findings, one line each." }
         tamper: { type: array, items: { type: string }, description: "Open verify-tamper findings, one line each." }
         protected_paths: { type: array, items: { type: string }, description: "Files the release changed that run automatically (CI workflows, git hooks)." }
+        weak_verify: { type: array, items: { type: string }, description: "Criteria whose frozen verify command does not check what the criterion says (advisory; it never blocked a task)." }
         test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed; null, because the harness does not measure it yet." }
-      required: [suppression, tamper, protected_paths, test_count_delta]
+      required: [suppression, tamper, protected_paths, weak_verify, test_count_delta]
 
     AutopilotReport:
       type: object

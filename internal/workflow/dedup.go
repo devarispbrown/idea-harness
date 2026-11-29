@@ -24,7 +24,9 @@ func normalizeJudgment(text string) string {
 		s = strings.TrimSpace(s[end+1:])
 	}
 	s = strings.ToLower(strings.Join(strings.Fields(s), " "))
-	return strings.TrimRight(s, "?!.;: ")
+	// Sentence-ending marks only: a trailing % or # is content ("churn to
+	// 5%" is not "churn to 5"), and outcomes and metrics share this.
+	return strings.TrimRightFunc(s, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("?!.;:,…？！。", r) })
 }
 
 var stopWords = map[string]bool{

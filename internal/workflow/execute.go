@@ -4343,6 +4343,20 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	}
 	for i := range findings {
 		classifyDiffEvidence(&findings[i], changeFiles, e.rootFor(cs.InitiativeID))
+		if findings[i].Category == categoryVerifyWeakCommand {
+			if e.weakCommandRunsWrittenTests(ctx, cs, changeFiles, findings[i]) {
+				// A command that runs tests this change set writes is only as
+				// strong as those tests, which the implementer can change: a
+				// label must not turn a hollow test into an advisory.
+				findings[i].Category = "verify_hollow"
+				findings[i].Note = strings.TrimSpace(findings[i].Note + " Reported as " + categoryVerifyWeakCommand +
+					"; kept blocking as verify_hollow because the criterion's command runs tests this change set writes.")
+				continue
+			}
+			// The frozen verify command is what is weak; the implementer
+			// cannot change it, so it never blocks and never costs a round.
+			findings[i].Advisory = true
+		}
 	}
 	findings = capFindings(findings, findingCap(rigor), rigor)
 	return runID, findings, rigor, nil

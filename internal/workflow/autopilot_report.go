@@ -74,6 +74,9 @@ type ReportHotspots struct {
 	Suppression    []string `json:"suppression"`
 	Tamper         []string `json:"tamper"`
 	ProtectedPaths []string `json:"protected_paths"`
+	// WeakVerify lists criteria whose frozen verify command the reviewer found
+	// does not check what the criterion says. Advisory: it never blocked a task.
+	WeakVerify []string `json:"weak_verify"`
 	// TestCountDelta is nil: the harness does not measure the number of tests
 	// before and after a release yet, and the report says so rather than
 	// printing a zero.
@@ -219,7 +222,7 @@ func (e *Engine) reportRequirements(ctx context.Context, initiativeID string) ([
 // change set was applied, or is the newest of a task autopilot parked, and
 // nothing resolved it.
 func (e *Engine) reportHotspots(ctx context.Context, initiativeID string, st apState) (ReportHotspots, error) {
-	hs := ReportHotspots{Suppression: []string{}, Tamper: []string{}, ProtectedPaths: []string{}}
+	hs := ReportHotspots{Suppression: []string{}, Tamper: []string{}, ProtectedPaths: []string{}, WeakVerify: []string{}}
 	sets, err := e.db.ListChangeSets(ctx, initiativeID)
 	if err != nil {
 		return hs, err
@@ -265,6 +268,11 @@ func (e *Engine) reportHotspots(ctx context.Context, initiativeID string, st apS
 			}
 		case f.Category == "suppression" && !f.Advisory && !f.ResolvesBlocking() && live(cs):
 			hs.Suppression = append(hs.Suppression, line)
+		case f.Category == categoryVerifyWeakCommand && live(cs):
+			if l := cs.HumanID + " weak verify command: " + oneLine(f.Finding, 140); !seen[l] {
+				seen[l] = true
+				hs.WeakVerify = append(hs.WeakVerify, l)
+			}
 		case strings.HasPrefix(f.Finding, tamperFindingLead) && !f.ResolvesBlocking() && live(cs):
 			hs.Tamper = append(hs.Tamper, cs.HumanID+" verify tamper: "+oneLine(f.Evidence, 140))
 		}
@@ -272,6 +280,7 @@ func (e *Engine) reportHotspots(ctx context.Context, initiativeID string, st apS
 	sort.Strings(hs.Suppression)
 	sort.Strings(hs.Tamper)
 	sort.Strings(hs.ProtectedPaths)
+	sort.Strings(hs.WeakVerify)
 	return hs, nil
 }
 

@@ -1004,7 +1004,12 @@ func (e *Engine) createDecisionIfNew(ctx context.Context, initiativeID string, d
 		// re-asked with more wording drift than similarJudgment's pure-text
 		// threshold tolerates, PROVIDED it offers materially the same
 		// options -- see similarDecision's doc for the false-merge guard.
-		if x.Type == d.Type && (normalizeJudgment(x.Question) == norm || similarDecision(x.Question, d.Question, x.Options, d.Options)) {
+		// Exact normalized equality merges within a scope (sameDecisionScope:
+		// the same type, or architecture with design -- run 7 raised one
+		// question as each, DEC-1 and DEC-2), or across any types when the new
+		// question cites the existing one ([Source: DEC-n]). The fuzzy match
+		// stays scoped to the same type.
+		if (normalizeJudgment(x.Question) == norm && (sameDecisionScope(x.Type, d.Type) || citesDecision(d.Question, x.Code))) || (x.Type == d.Type && similarDecision(x.Question, d.Question, x.Options, d.Options)) {
 			return x.ID, nil
 		}
 	}

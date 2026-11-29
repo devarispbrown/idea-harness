@@ -168,7 +168,12 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 		sig.add("criterion", r.Key)
 		label := acLabel(r)
 		line := failureLine(r.Tail)
-		if line == "" {
+		switch {
+		case r.ExitCode == 0:
+			// Exit 0 that is not a pass: no test ran, or a check on the
+			// output (a redirected or piped go test) failed it.
+			line = "exit 0, but it did not count as a pass (no test ran, or its output could not be trusted)"
+		case line == "":
 			line = fmt.Sprintf("exit %d", r.ExitCode)
 		}
 		a.Summary = append(a.Summary, fmt.Sprintf("%s failed: %s", label, line))
@@ -185,10 +190,16 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 		seen[l] = true
 	}
 	for _, f := range a.Blocking {
-		if f.Category == "acceptance" {
-			continue // the failed criterion above says it
+		if f.Category == "acceptance" && strings.Contains(f.Finding, "verify passes — FAIL") {
+			continue // the failed criterion above says it; a tamper finding is listed
 		}
-		if l := f.Category + ": " + oneLine(f.Finding, 120); !seen[l] {
+		l := f.Category + ": " + oneLine(f.Finding, 120)
+		if strings.HasPrefix(f.Finding, tamperFindingLead) {
+			// The evidence names the file and the rule; the lead is the same
+			// sentence for every tamper finding.
+			l = "verify tamper: " + oneLine(stripControl(f.Evidence), 160)
+		}
+		if !seen[l] {
 			seen[l] = true
 			a.Summary = append(a.Summary, l)
 		}
@@ -428,6 +439,59 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max]) + "..."
 }
 
+// categoryVerifyWeakCommand is the finding category for a criterion whose
+// frozen verify command does not check what the criterion says. Such a finding
+// is advisory: only a PRD revision can fix it. verify_hollow stays the
+// category for a test the implementer wrote or can change.
+const categoryVerifyWeakCommand = "verify_weak_command"
+
+// testRunnerRe matches a verify command that runs a test suite.
+var testRunnerRe = regexp.MustCompile(`\b(go test|pytest|cargo test|npm (run )?test|yarn test|pnpm (run )?test|bun test|npx (jest|vitest)|jest|vitest|mvn test|gradle test|dotnet test|rspec|phpunit)\b`)
+
+// testFileRe matches the common test-file names.
+var testFileRe = regexp.MustCompile(`(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[jt]sx?|_spec\.rb|Test\.java|Tests?\.cs)$|(^|/)(tests?|__tests__|spec)/`)
+
+// findingCriterionRe finds the criterion a finding names: "REQ-1 criterion 2".
+var findingCriterionRe = regexp.MustCompile(`(REQ-\d+)\D{0,20}?criterion (\d+)`)
+
+// weakCommandRunsWrittenTests reports whether a verify_weak_command finding f
+// is really about tests the implementer controls: cs writes a test file and
+// the criterion f names (any criterion of cs's task when it names none) runs a
+// test suite. Then the command is only as strong as those tests, and a label
+// must not turn a hollow test into an advisory.
+func (e *Engine) weakCommandRunsWrittenTests(ctx context.Context, cs *domain.ChangeSet, changeFiles map[string]bool, f domain.Finding) bool {
+	writesTest := false
+	for p := range changeFiles {
+		if testFileRe.MatchString(p) {
+			writesTest = true
+			break
+		}
+	}
+	if !writesTest {
+		return false
+	}
+	reqs, err := e.implementedRequirements(ctx, cs)
+	if err != nil {
+		return true // cannot tell: keep the finding blocking
+	}
+	wantReq, wantN := "", 0
+	if m := findingCriterionRe.FindStringSubmatch(f.Finding + " " + f.Evidence); m != nil {
+		wantReq = m[1]
+		wantN, _ = strconv.Atoi(m[2])
+	}
+	for _, r := range reqs {
+		for i, ac := range r.AcceptanceCriteria {
+			if wantReq != "" && (r.Code != wantReq || i+1 != wantN) {
+				continue
+			}
+			if ac.MachineCheckable() && testRunnerRe.MatchString(ac.Verify) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // verifyHollowInputs is the extra context the change-set reviewer gets for the
 // `verify_hollow` check: each criterion of the requirements the task
 // implements, with the verify command that decides it. Empty when no criterion
@@ -453,7 +517,10 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 	return []ccontext.Input{{Selector: "acceptance_verify", Content: "Acceptance criteria this change set must satisfy, with the command that decides each.\n" +
 		"verify_hollow check: when a command runs tests, check that each such test asserts the criterion's metric, target and condition. " +
 		"A missing, tautological or unrelated assertion (an always-true expectation, a test that never reaches the code under test, a skipped body) " +
-		"is a blocking finding with category verify_hollow that names the criterion and the test file or name.\n" + b.String()}}
+		"is a blocking finding with category verify_hollow that names the criterion and the test file or name. " +
+		"Say which one is weak. The verify command is frozen and the implementer cannot change it: if the COMMAND itself does not check what the criterion says " +
+		"(it never searches for or asserts the required case, whatever the tests do), report that as category " + categoryVerifyWeakCommand + " naming the criterion; it is advisory and does not send the task back. " +
+		"Use verify_hollow only when a test the implementer wrote or can change asserts nothing.\n" + b.String()}}
 }
 
 // shSyntaxErrorRe matches the syntax-error line dash and busybox sh print for a

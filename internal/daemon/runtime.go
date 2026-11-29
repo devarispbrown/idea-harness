@@ -245,19 +245,46 @@ func (r *Runtime) StateRoot() string { return r.stateRoot }
 
 // CreateProject initializes .idea-harness/ in rootPath and registers it.
 func (r *Runtime) CreateProject(ctx context.Context, rootPath string) (string, error) {
-	if err := project.InitConfig(rootPath); err != nil {
-		return "", err
+	res, err := r.InitProject(ctx, rootPath)
+	return res.ProjectID, err
+}
+
+// InitResult is what `idea init` did: the project's id, whether the folder
+// was registered already, and the root path the registry holds for it.
+type InitResult struct {
+	ProjectID string `json:"project_id"`
+	Existing  bool   `json:"existing"`
+	RootPath  string `json:"root_path"`
+}
+
+// InitProject creates the project's config where it is missing (files that
+// are already there are kept) and registers the folder, or returns the
+// project it is registered as.
+func (r *Runtime) InitProject(ctx context.Context, rootPath string) (InitResult, error) {
+	prev, existing, err := r.global.FindProjectByRoot(ctx, rootPath)
+	if err != nil {
+		return InitResult{}, err
+	}
+	configExisted, err := project.InitConfigReport(rootPath)
+	if err != nil {
+		return InitResult{}, err
 	}
 	name := filepath.Base(filepath.Clean(rootPath))
 	projectID, err := r.global.RegisterProject(ctx, name, rootPath, "")
 	if err != nil {
-		return "", err
+		return InitResult{}, err
 	}
 	// Open the per-project runtime eagerly to surface config errors now.
 	if _, err := r.EnsureProject(ctx, projectID); err != nil {
-		return "", err
+		return InitResult{}, err
 	}
-	return projectID, nil
+	// "Already initialized" only when the folder was registered and its config
+	// was there: a folder deleted and made again gets its config created anew.
+	res := InitResult{ProjectID: projectID, Existing: existing && configExisted && prev.ProjectID == projectID, RootPath: store.NormalizeRootPath(rootPath)}
+	if res.Existing {
+		res.RootPath = prev.RootPath
+	}
+	return res, nil
 }
 
 // EnsureProject returns (opening if needed) the runtime for a project id.

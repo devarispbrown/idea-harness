@@ -283,7 +283,10 @@ requirement the change set's task implements:
 - a change set that deletes, skips (`t.Skip`, `.skip`, `xit`, `xdescribe`) or focuses (`.only`) a
   test a verify command references, or edits a script, Makefile target or `package.json` script it
   runs, gets a blocking `acceptance` finding, signed off with `--accept-findings` like any
-  `suppression` finding.
+  `suppression` finding. An edit to a Go program the command runs (`go run ./cmd/x`) counts too,
+  unless the idea or the task names that directory and it is not named like a checker (`check`,
+  `verify`, `lint`, `test`, …): then the program is what the work builds, and the edit is an
+  advisory observation.
 
 A command that exits 0 without running a test is not a pass: a `go test` command is run with
 `-json` and fails unless a test matching its `-run` pattern passed, and output saying "no tests
@@ -1239,9 +1242,14 @@ CHG-n`; `parked` means nothing automatic is left):
   findings earlier rounds of the task were sent back for, so a fix is not undone. It never carries
   a transcript. The first `verify_hollow` finding (the adversarial reviewer's check that a test a
   verify command runs asserts the criterion's metric, target and condition) goes back like any
-  other; a repeat is no progress. The check is made in both modes, but only when a change set's
-  task implements a criterion that has a `verify` command: only then is the reviewer shown the
-  criteria and asked for it.
+  other; a repeat is no progress. A finding about the frozen verify command itself, one the
+  implementer cannot change, is category `verify_weak_command`: advisory, it never sends the task
+  back or parks it, and `idea release show` lists it under "weak verify" (`hotspots.weak_verify`
+  in the report) so a person can tighten the command in the next PRD. When the criterion it names
+  runs a test suite and the change set writes a test file, the finding stays blocking as
+  `verify_hollow`: the command is then only as strong as tests the implementer controls. The check
+  is made in both modes, but only when a change set's task implements a criterion that has a
+  `verify` command: only then is the reviewer shown the criteria and asked for it.
 - **Limits.** `max_rounds_per_task` counts agent runs of one task; `max_rounds_per_release`, all of
   them. After at least two rounds, a round that fails with the same failures as the round before
   or a superset of them made no progress and parks the task. Failures are compared by identity:

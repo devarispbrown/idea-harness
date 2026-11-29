@@ -1,0 +1,179 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/devarispbrown/idea-harness/internal/config"
+	"github.com/devarispbrown/idea-harness/internal/workflow"
+)
+
+// Thresholds for the Docker disk warning. A run needs room for the check
+// image's layers and every container's writable layer; below this a container
+// start fails with "no space left on device".
+const (
+	dockerLowFreeBytes = 5 << 30
+	dockerHighUsedPct  = 95
+	dockerProbeTimeout = 8 * time.Second
+)
+
+// dockerRunner runs `docker <args>` and returns its combined output. It is a
+// variable so tests answer for Docker without a daemon.
+var dockerRunner = func(ctx context.Context, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	return string(out), err
+}
+
+const (
+	diskImpact = "Check containers and agent containers cannot start when it is full."
+	diskFix    = "Free space with `docker builder prune` or `docker image prune` (doctor never runs them)."
+)
+
+// doctorDocker runs two best-effort environment checks, both warnings that
+// never fail doctor: the free space where Docker keeps images and containers,
+// and whether the project's check image matches the daemon's architecture.
+//
+// It never pulls and never prunes. With Docker missing or not answering it
+// says so once and stops.
+func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer) {
+	ctx, cancel := context.WithTimeout(context.Background(), dockerProbeTimeout)
+	defer cancel()
+
+	info, err := dockerRunner(ctx, "info", "--format", "{{.Architecture}}")
+	if err != nil {
+		fmt.Fprintln(stdout, muted("• docker: unavailable — disk space and check image architecture not checked"))
+		return
+	}
+	daemonArch := normalizeArch(info)
+
+	image := ""
+	if cfgErr == nil {
+		image = cfg.Harness.Check.Image
+		if image == "" {
+			image, _ = workflow.DetectToolchainImage(root)
+		}
+	}
+	present := image != "" && imageIsLocal(ctx, image)
+
+	// Architecture: only for an image that is already pulled.
+	imageMatches := false
+	if present && daemonArch != "" {
+		if out, err := dockerRunner(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", image); err == nil {
+			msg := archMismatch(image, strings.TrimSpace(out), daemonArch)
+			if msg != "" {
+				fmt.Fprintln(stdout, warn("• docker image: ")+msg)
+			}
+			imageMatches = msg == ""
+		}
+	}
+
+	// Disk: a local image built for the daemon's architecture will do. Run
+	// with --pull never and that platform, so the probe never pulls a layer
+	// and never runs under emulation.
+	if daemonArch == "" {
+		return
+	}
+	probe := ""
+	if imageMatches {
+		probe = image
+	} else if out, err := dockerRunner(ctx, "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"); err == nil {
+		tried := 0
+		for _, l := range strings.Fields(out) {
+			if strings.Contains(l, "<none>") {
+				continue
+			}
+			if tried++; tried > 5 {
+				break
+			}
+			if ins, err := dockerRunner(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", l); err == nil &&
+				archMismatch(l, strings.TrimSpace(ins), daemonArch) == "" {
+				probe = l
+				break
+			}
+		}
+	}
+	if probe == "" {
+		return
+	}
+	out, err := dockerRunner(ctx, "run", "--rm", "--pull", "never", "--platform", "linux/"+daemonArch,
+		"--network", "none", "--entrypoint", "df", probe, "-P", "/")
+	if err != nil {
+		if strings.Contains(strings.ToLower(out), "no space left on device") {
+			fmt.Fprintln(stdout, warn("• docker disk: ")+"Docker has no space left on device. "+diskImpact+" "+diskFix)
+		}
+		return
+	}
+	free, usedPct, ok := parseDF(out)
+	if !ok {
+		return
+	}
+	if free < dockerLowFreeBytes || usedPct >= dockerHighUsedPct {
+		lead := "only "
+		if free >= dockerLowFreeBytes {
+			lead = ""
+		}
+		fmt.Fprintln(stdout, warn("• docker disk: ")+fmt.Sprintf("%s%.1f GB free (%d%% used) where Docker keeps images and containers. ",
+			lead, float64(free)/(1<<30), usedPct)+diskImpact+" "+diskFix)
+	}
+}
+
+// imageIsLocal reports whether image is already pulled.
+func imageIsLocal(ctx context.Context, image string) bool {
+	_, err := dockerRunner(ctx, "image", "inspect", "--format", "{{.Id}}", image)
+	return err == nil
+}
+
+// normalizeArch maps `docker info` architecture names (x86_64, aarch64) to
+// the GOARCH names images report (amd64, arm64).
+func normalizeArch(s string) string {
+	switch a := strings.ToLower(strings.TrimSpace(s)); a {
+	case "x86_64", "amd64":
+		return "amd64"
+	case "aarch64", "arm64":
+		return "arm64"
+	case "armv7l", "armv7", "armv6l", "armhf", "arm":
+		return "arm"
+	default:
+		return a
+	}
+}
+
+// archMismatch returns the warning text when inspected ("os/arch") differs
+// from the daemon's architecture, else "".
+func archMismatch(image, inspected, daemonArch string) string {
+	_, arch, ok := strings.Cut(inspected, "/")
+	arch = normalizeArch(arch)
+	if !ok || arch == "" || arch == daemonArch {
+		return ""
+	}
+	return fmt.Sprintf("%s is %s but Docker runs %s, so builds, tests and verify commands run under emulation and are much slower. "+
+		"Fix: `docker pull --platform linux/%s %s`, or pin check.image to an image built for %s.",
+		image, arch, daemonArch, daemonArch, image, daemonArch)
+}
+
+// parseDF reads `df -P /`: free bytes and the used percentage of the last
+// line. POSIX output is in 1024-byte blocks.
+func parseDF(out string) (free int64, usedPct int, ok bool) {
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 2 {
+		return 0, 0, false
+	}
+	f := strings.Fields(lines[len(lines)-1])
+	if len(f) < 5 {
+		return 0, 0, false
+	}
+	avail, err := strconv.ParseInt(f[3], 10, 64)
+	if err != nil {
+		return 0, 0, false
+	}
+	pct, err := strconv.Atoi(strings.TrimSuffix(f[4], "%"))
+	if err != nil {
+		return 0, 0, false
+	}
+	return avail * 1024, pct, true
+}
