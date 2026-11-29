@@ -1012,8 +1012,9 @@ func autopilotConfiguredAt(root string) bool {
 }
 
 // initAgentLine is `idea init`'s "agent:" line. With a coding agent already
-// configured (a repeat init keeps harness.yaml) it names that agent; only
-// with none (auto or internal) does it say runs write a placeholder (run 9).
+// configured (a repeat init keeps harness.yaml) it names that agent (run 9).
+// With auto or internal it points at setup: internal always writes a
+// placeholder, and auto does until it can resolve a usable agent.
 func initAgentLine(root string) string {
 	if cfg, err := config.Load(filepath.Join(root, config.Dir)); err == nil {
 		switch ex := cfg.Harness.Executor; ex.Kind {
@@ -1026,7 +1027,7 @@ func initAgentLine(root string) string {
 			return muted("agent: ") + what + muted(" configured; ") + bold("idea setup executor") + muted(" to change it")
 		}
 	}
-	return muted("agent: ") + bold("idea setup executor") + muted(" to wire a real coding agent (until then, runs write a placeholder)")
+	return muted("agent: ") + bold("idea setup executor") + muted(" to wire a real coding agent (until one is usable, runs write a placeholder)")
 }
 
 // initNewHint is the argument text of `idea init`'s "next:" line: the

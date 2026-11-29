@@ -1095,13 +1095,6 @@ func mentionsCode(text, code string) bool {
 	}
 }
 
-// contradictsDecision is a deliberately simple heuristic (review A2 #3: "the
-// resolution keyword check is advisory only"): a task's own words overlap
-// more with a REJECTED option of a decided decision than with the option
-// actually chosen. Keyword overlap proves nothing about semantics -- a task
-// can legitimately mention a rejected alternative to explain why it was not
-// used -- which is why every finding this produces is advisory (medium/low),
-// never blocking, and carries a Note saying so.
 // taskTouchesDecision reports whether a task is in scope for a decision: it
 // implements a requirement derived from the decision, or the decision has no
 // derived requirements to scope it by.
@@ -1117,6 +1110,13 @@ func taskTouchesDecision(taskReqs, decReqs map[string]bool) bool {
 	return false
 }
 
+// contradictsDecision is a deliberately simple heuristic (review A2 #3: "the
+// resolution keyword check is advisory only"): a task's own words overlap
+// more with a REJECTED option of a decided decision than with the option
+// actually chosen. Keyword overlap proves nothing about semantics -- a task
+// can legitimately mention a rejected alternative to explain why it was not
+// used -- which is why every finding this produces is advisory (medium/low),
+// never blocking, and carries a Note saying so.
 func contradictsDecision(taskText string, d domain.Decision) bool {
 	if d.Status != domain.DecisionDecided || strings.TrimSpace(d.Resolution) == "" {
 		return false

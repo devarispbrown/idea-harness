@@ -37,7 +37,7 @@ idea init
 ✓ initialized project 25c575815fba5c36a7565552f7290dd1 in /…/acme-api
 web UI: http://127.0.0.1:…
 next: idea new "<your idea>" --autopilot
-agent: idea setup executor to wire a real coding agent (until then, runs write a placeholder)
+agent: idea setup executor to wire a real coding agent (until one is usable, runs write a placeholder)
 channel: idea channel slack to be notified from anywhere
 ```
 

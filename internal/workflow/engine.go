@@ -2227,7 +2227,7 @@ func (e *Engine) injectRepoOverview(ctx context.Context, initiativeID string, in
 	if ov == "" {
 		return inputs
 	}
-	return append(inputs, ccontext.Input{Selector: "source_files", Content: e.redact(ov)})
+	return append(inputs, ccontext.Input{Selector: "source_files", Content: e.redactForModel(ov)})
 }
 
 // projectMemory assembles the project's accumulated decision memory as a

@@ -33,7 +33,7 @@ idea init
 ✓ initialized project 3215fbcba15e98e718dbca35fab19c97 in /…/recipes
 web UI: http://127.0.0.1:…
 next: idea new "<your idea>" --autopilot
-agent: idea setup executor to wire a real coding agent (until then, runs write a placeholder)
+agent: idea setup executor to wire a real coding agent (until one is usable, runs write a placeholder)
 channel: idea channel slack to be notified from anywhere
 ```
 

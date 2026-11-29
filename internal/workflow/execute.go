@@ -159,7 +159,7 @@ func (e *Engine) executorFor(kind config.ExecutorKind, image string) (executor.E
 		// every run, with no signal until the agent produced nothing). An
 		// untested combination is only logged -- Execute is not the place to
 		// block on "nobody has tried this yet".
-		if compat := executor.CheckModelCompat(string(kind), model); compat.Message != "" {
+		if compat := executor.CheckCompat(string(kind), model, e.cfg.Executor.ACP.Command); compat.Message != "" {
 			if compat.Blocked {
 				return nil, fmt.Errorf("executor: %s", compat.Message)
 			}

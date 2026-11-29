@@ -235,7 +235,8 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   placeholder" even with a coding agent configured; it now says which agent is configured.
 - **`acp` with `anthropic/claude-sonnet-5` is verified.** Claude Code over ACP
   (`@agentclientprotocol/claude-agent-acp` 0.95.0) passed `--smoke` and ran a full autopilot
-  release, so that combination no longer warns "untested". See docs/agents.md.
+  release, so that agent with that model (and `ANTHROPIC_MODEL={bare_model}` in its command) no
+  longer warns "untested". Other ACP agents with the same model still do. See docs/agents.md.
 
 - **The reviewer can no longer use up every fix round with new `verify_hollow` nits.** In the
   eighth real-model run (8b) each round raised a new high `verify_hollow` on tests that did assert

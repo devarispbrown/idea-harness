@@ -64,7 +64,7 @@ func (s *Server) handleExecutorConfig(w http.ResponseWriter, r *http.Request) {
 	if model == "" {
 		model = h.DefaultModel
 	}
-	if c := executor.CheckModelCompat(kind, model); c.Message != "" {
+	if c := executor.CheckCompat(kind, model, h.Executor.ACP.Command); c.Message != "" {
 		view.Compat = &ExecutorCompat{Kind: kind, Model: model, Blocked: c.Blocked, Message: c.Message}
 	}
 

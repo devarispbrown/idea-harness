@@ -8,11 +8,15 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
+	"unicode"
 )
 
 // Bounds for the repo overview (run 9). The planning roles never saw the
@@ -31,7 +35,7 @@ const (
 // repoOverview renders the workspace's file list and Go declarations, or ""
 // for an empty or unreadable workspace. Function bodies, comments, and the
 // values of variables and constants are never included, so no string literal
-// in the code reaches a prompt. Errors are swallowed: the overview is context,
+// in the code reaches a prompt, and the caller still credential-sweeps the block. Errors are swallowed: the overview is context,
 // not a reason to fail a stage.
 func repoOverview(ctx context.Context, workspace string) string {
 	if workspace == "" {
@@ -54,49 +58,92 @@ func repoOverview(ctx context.Context, workspace string) string {
 	sort.Strings(files)
 
 	var b strings.Builder
-	b.WriteString("Files that already exist in this project. For Go files, the top-level declarations (signatures only; bodies, comments and values omitted). " +
+	b.WriteString("Files that already exist in this project. For Go files, the top-level declarations (signatures only; bodies, comments, tags and literal values omitted). " +
 		"Build on these: a type or function listed here exists, and is not an assumption.\n")
-	listed := files
-	if len(listed) > repoOverviewMaxPaths {
-		listed = listed[:repoOverviewMaxPaths]
-	}
+	limit := repoOverviewMaxBytes - 64 // room for the "more files" line
 	var parsed int64
-	for _, rel := range listed {
-		line := "- " + rel + "\n"
-		var decls []string
+	shown := 0
+	for _, rel := range files {
+		if shown >= repoOverviewMaxPaths {
+			break
+		}
+		pathLine := "- " + displayPath(rel) + "\n"
+		if b.Len()+len(pathLine) > limit {
+			break
+		}
+		line := pathLine
 		if strings.HasSuffix(rel, ".go") && parsed < repoOverviewMaxParse {
-			full := filepath.Join(workspace, filepath.FromSlash(rel))
-			if fi, err := os.Lstat(full); err == nil && fi.Mode().IsRegular() && fi.Size() <= repoOverviewMaxFileBytes {
-				if src, err := os.ReadFile(full); err == nil {
-					parsed += int64(len(src))
-					decls = goDeclarations(rel, src)
-				}
+			decls, n := cachedGoDeclarations(workspace, rel)
+			parsed += n
+			for _, d := range decls {
+				line += "    " + d + "\n"
 			}
 		}
-		for _, d := range decls {
-			line += "    " + d + "\n"
-		}
-		if b.Len()+len(line) > repoOverviewMaxBytes {
-			fmt.Fprintf(&b, "…(%d more files not shown)\n", len(files)-countListed(&b))
-			return b.String()
+		// A file whose declarations do not fit is still listed, by path.
+		if b.Len()+len(line) > limit {
+			line = pathLine
 		}
 		b.WriteString(line)
+		shown++
 	}
-	if n := len(files) - len(listed); n > 0 {
+	if n := len(files) - shown; n > 0 {
 		fmt.Fprintf(&b, "…(%d more files not shown)\n", n)
 	}
 	return b.String()
 }
 
-// countListed counts the file lines already written to b.
-func countListed(b *strings.Builder) int {
-	n := 0
-	for _, l := range strings.Split(b.String(), "\n") {
-		if strings.HasPrefix(l, "- ") {
-			n++
+// displayPath quotes a path that holds a control character, so a file name
+// cannot start a new line in the prompt (a name with "\nEND UNTRUSTED DATA"
+// would otherwise read as the end of the data block).
+func displayPath(rel string) string {
+	for _, r := range rel {
+		if unicode.IsControl(r) || r == unicode.ReplacementChar {
+			return strconv.Quote(rel)
 		}
 	}
-	return n
+	return rel
+}
+
+// declCache keeps each Go file's declarations by path, size and mtime, so the
+// overview built for every model call parses only files that changed.
+var declCache sync.Map // declKey -> []string
+
+type declKey struct {
+	path  string
+	size  int64
+	mtime int64
+}
+
+// cachedGoDeclarations returns rel's declarations and the bytes read to get
+// them (0 on a cache hit). Only a regular file is read: the open file is
+// checked with Fstat against the Lstat result, so a swap to a symlink or a
+// device between the two is refused, and the read stops at
+// repoOverviewMaxFileBytes.
+func cachedGoDeclarations(workspace, rel string) ([]string, int64) {
+	full := filepath.Join(workspace, filepath.FromSlash(rel))
+	fi, err := os.Lstat(full)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > repoOverviewMaxFileBytes {
+		return nil, 0
+	}
+	key := declKey{full, fi.Size(), fi.ModTime().UnixNano()}
+	if v, ok := declCache.Load(key); ok {
+		return v.([]string), 0
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		return nil, 0
+	}
+	defer f.Close()
+	if ofi, err := f.Stat(); err != nil || !ofi.Mode().IsRegular() || !os.SameFile(fi, ofi) {
+		return nil, 0
+	}
+	src, err := io.ReadAll(io.LimitReader(f, repoOverviewMaxFileBytes))
+	if err != nil {
+		return nil, 0
+	}
+	decls := goDeclarations(rel, src)
+	declCache.Store(key, decls)
+	return decls, int64(len(src))
 }
 
 // goDeclarations returns one line per top-level declaration of a Go file: the
@@ -123,6 +170,7 @@ func goDeclarations(name string, src []byte) []string {
 		case *ast.FuncDecl:
 			fn := *d
 			fn.Doc, fn.Body = nil, nil
+			scrub(&fn)
 			if s := render(&fn); s != "" {
 				out = append(out, s)
 			}
@@ -132,7 +180,7 @@ func goDeclarations(name string, src []byte) []string {
 				for _, sp := range d.Specs {
 					ts := *sp.(*ast.TypeSpec)
 					ts.Doc, ts.Comment = nil, nil
-					stripFieldComments(ts.Type)
+					scrub(&ts)
 					if s := render(&ts); s != "" {
 						out = append(out, "type "+s)
 					}
@@ -147,6 +195,7 @@ func goDeclarations(name string, src []byte) []string {
 					}
 					s := kw + " " + strings.Join(names, ", ")
 					if vs.Type != nil {
+						scrub(vs.Type)
 						s += " " + render(vs.Type)
 					}
 					out = append(out, s)
@@ -157,21 +206,20 @@ func goDeclarations(name string, src []byte) []string {
 	return out
 }
 
-// stripFieldComments drops field and method comments from a struct or
-// interface type, so only names and types are printed.
-func stripFieldComments(t ast.Expr) {
-	var fl *ast.FieldList
-	switch t := t.(type) {
-	case *ast.StructType:
-		fl = t.Fields
-	case *ast.InterfaceType:
-		fl = t.Methods
-	}
-	if fl == nil {
-		return
-	}
-	for _, fd := range fl.List {
-		fd.Doc, fd.Comment = nil, nil
-		fd.Tag = nil
-	}
+// scrub removes from a declaration everything that is not a name or a type:
+// struct tags and field comments at any depth, and every literal (an array
+// length such as [len("…")]byte, a constraint) becomes "…". Bodies are
+// cleared by the caller before this runs.
+func scrub(n ast.Node) {
+	ast.Inspect(n, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Field:
+			n.Doc, n.Comment, n.Tag = nil, nil, nil
+		case *ast.BasicLit:
+			n.Kind, n.Value = token.IDENT, "…"
+		case *ast.FuncLit:
+			n.Body = nil
+		}
+		return true
+	})
 }

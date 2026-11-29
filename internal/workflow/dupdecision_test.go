@@ -198,4 +198,16 @@ func TestQuestionWithTrailingRemarkIsNotAskedTwice(t *testing.T) {
 	if !sameQuestionStem(asks[0], asks[1]) || sameQuestionStem(asks[0], asks[2]) || sameQuestionStem("Use X?", "Use Y?") {
 		t.Fatal("sameQuestionStem")
 	}
+	// Generic stems never merge on their own (review): the remarks are the question.
+	for _, pair := range [][2]string{
+		{"Which database? For analytics.", "Which database? For the CLI cache."},
+		{"Why?", "Why? Export fails on empty lists."},
+	} {
+		if sameQuestionStem(pair[0], pair[1]) {
+			t.Fatalf("merged %q and %q", pair[0], pair[1])
+		}
+	}
+	if got := questionStem("Should /items?page=2 return the second page of results? It returns the first."); got != "Should /items?page=2 return the second page of results?" {
+		t.Fatalf("URL ? cut the stem: %q", got)
+	}
 }

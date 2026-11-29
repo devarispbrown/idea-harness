@@ -861,10 +861,12 @@ page had was an unscoped generalisation, not a typo.
   receives the workspace's file paths and, for Go files, their top-level
   declarations (package, func and method signatures, type definitions, and var and
   const names with declared types) as `source_files`. Function bodies, comments,
-  struct tags and the values of vars and consts are never included, `.env` files and
-  `.idea-harness/` are skipped, the block is capped at 12,000 bytes and
-  credential-swept, and it is framed as untrusted data because it is read from the
-  live workspace. File names and signatures still leave the machine on every model
+  struct tags at any depth, the values of vars and consts, and every literal inside a
+  type (an array length, a constraint) are never included. `.env` files,
+  `.idea-harness/` and symlinked or oversized files are skipped. The block is capped
+  at 12,000 bytes and credential-swept. It is framed as untrusted data because it is
+  read from the live workspace: a file name with a control character is quoted, and
+  a data marker inside any untrusted content is defused so it cannot close its frame. File names and signatures still leave the machine on every model
   call.
 - **A root daemon's containers run as the project's owner.** That uid is
   unprivileged, but it owns your files, so a container escape lands as you, as it
