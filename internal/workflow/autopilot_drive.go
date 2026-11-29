@@ -358,8 +358,11 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 			if prev == "verify" {
 				// The gate ran and the initiative is still not complete: what is
 				// missing is evidence only a person can supply.
-				res, err = e.apParkRun(ctx, initiativeID, domain.JudgmentVerification,
-					"every task is done but the verification gate is not met; `idea verify` says what is missing")
+				why := "every task is done but the verification gate is not met; `idea verify` says what is missing"
+				if unmet := e.apVerifyUnmet(ctx, initiativeID); unmet != "" {
+					why = "every task is done but the verification gate is not met (" + oneLine(unmet, 300) + ")"
+				}
+				res, err = e.apParkRun(ctx, initiativeID, domain.JudgmentVerification, why)
 			} else {
 				err = e.apVerify(ctx, initiativeID)
 			}
@@ -505,7 +508,37 @@ func (e *Engine) apVerify(ctx context.Context, initiativeID string) error {
 		return err
 	}
 	defer release()
+	// Real run 12: a repo over 200 files calibrates to thorough rigor, which
+	// gates the core quality dimensions, and only the HTTP endpoint ever
+	// measured them. Every requirement verified, the gate read "not measured"
+	// forever, and the run parked with an empty inbox. Autopilot measures a
+	// gated dimension that is missing or stale before it runs the gate.
+	if sc, err := e.QualityScorecard(ctx, initiativeID); err == nil && len(sc.GateUnmet) > 0 {
+		if _, err := e.MeasureQuality(ctx, initiativeID); err != nil && e.log != nil {
+			e.log.Warn("autopilot: could not measure quality", "initiative", initiativeID, "err", err)
+		}
+	}
 	return e.VerifyInitiative(ctx, initiativeID)
+}
+
+// apVerifyUnmet says why the verification gate is still not met, for the
+// park: the quality gates that are not satisfied, else the requirements not
+// verified. "" when neither explains it.
+func (e *Engine) apVerifyUnmet(ctx context.Context, initiativeID string) string {
+	var why []string
+	if sc, err := e.QualityScorecard(ctx, initiativeID); err == nil {
+		for _, g := range sc.GateUnmet {
+			why = append(why, "quality: "+g)
+		}
+	}
+	if reqs, err := e.db.ListRequirements(ctx, initiativeID); err == nil {
+		for _, r := range reqs {
+			if r.Status != domain.RequirementVerified && r.Status != domain.RequirementWaived && r.Status != domain.RequirementRemoved {
+				why = append(why, r.Code+" not verified")
+			}
+		}
+	}
+	return strings.Join(why, "; ")
 }
 
 func (e *Engine) apFinish(ctx context.Context, initiativeID string) (*DriveResult, error) {

@@ -482,9 +482,14 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	}
 
 	fmt.Fprintln(w)
-	if r.InboxCount > 0 {
+	switch {
+	case r.InboxCount > 0:
 		fmt.Fprintf(w, "%s %s\n", warn(fmt.Sprintf("%d item(s) need you", r.InboxCount)), muted("— idea inbox"))
-	} else {
+	case st.State == "parked":
+		// Real run 12: a run parked on the verification gate has no inbox item,
+		// and this printed "nothing needs you" under a park that needed one.
+		fmt.Fprintln(w, warn("the run is parked and needs you")+": "+termSafe(st.Why))
+	default:
 		fmt.Fprintln(w, ok("✓ nothing needs you"))
 	}
 	if st.Merge != nil && !st.Merge.Merged && st.Branch != "" {

@@ -135,9 +135,23 @@ type OpenAPIOperation struct {
 	Described               bool
 }
 
+// readmeRemoved reports whether the change deleted a root README, or may
+// have: a README the change touched that is gone afterwards, whose state
+// before the change is unknown, counts as deleted (fail closed).
+func readmeRemoved(changed []ChangedFile) bool {
+	for _, cf := range changed {
+		if !cf.AfterExists && (cf.BeforeExists || !cf.BeforeKnown) && FindReadme([]string{cf.Path}) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // DocsChecks runs docs_completeness's deterministic checks:
 //
-//  1. readme: a README exists at the workspace root (fail otherwise).
+//  1. readme: a README exists at the workspace root (fail when the change
+//     deleted it; warn when it was already missing, a gap the change did not
+//     cause).
 //  2. readme_install / readme_usage: it has a section whose heading names
 //     installation/setup and one naming usage/examples (warn otherwise).
 //  3. readme_configuration: when the change added environment-variable
@@ -157,9 +171,18 @@ func DocsChecks(in DocsInput) []domain.QualityCheck {
 	det := domain.QualityMethodDeterministic
 	var out []domain.QualityCheck
 	readme := FindReadme(in.Paths)
+	// The checks judge the change (real run 12b): a README that was already
+	// missing before it is a gap the change did not cause, so it warns and
+	// does not hold the gate. A change that deletes the README still fails.
+	removed := readmeRemoved(in.Changed)
+	missing := domain.QualityWarn
+	missingWhy := " (it was missing before this change)"
+	if removed {
+		missing, missingWhy = domain.QualityFail, " (this change deleted it)"
+	}
 	if readme == "" {
-		out = append(out, domain.QualityCheck{Name: "readme", Status: domain.QualityFail, Method: det,
-			Detail: "no README at the workspace root: a fresh clone has nothing telling a reader how to install, use or configure it"})
+		out = append(out, domain.QualityCheck{Name: "readme", Status: missing, Method: det,
+			Detail: "no README at the workspace root: a fresh clone has nothing telling a reader how to install, use or configure it" + missingWhy})
 	} else {
 		out = append(out, domain.QualityCheck{Name: "readme", Status: domain.QualityPass, Method: det,
 			Detail: readme + " exists", Citations: []domain.QualityCitation{{Path: readme}}})
@@ -168,7 +191,7 @@ func DocsChecks(in DocsInput) []domain.QualityCheck {
 
 	section := func(name, what string, re *regexp.Regexp) domain.QualityCheck {
 		if readme == "" {
-			return domain.QualityCheck{Name: name, Status: domain.QualityFail, Method: det, Detail: "no README to hold a " + what + " section"}
+			return domain.QualityCheck{Name: name, Status: missing, Method: det, Detail: "no README to hold a " + what + " section" + missingWhy}
 		}
 		if h, ok := findHeading(hs, re); ok {
 			return domain.QualityCheck{Name: name, Status: domain.QualityPass, Method: det,

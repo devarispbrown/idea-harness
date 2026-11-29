@@ -857,6 +857,12 @@ page had was an unscoped generalisation, not a typo.
   They are not secrets: decision text is credential-swept before it is stored, and
   the constitution is the operator's own config — but their content leaves the
   machine on every model call.
+- **A coding agent's spend is what the agent says it is.** An agent's reported cost (an ACP
+  `usage_update`, an OpenHands metric, a "cost: $" line in its output) counts toward the costs, the
+  run report and the budget caps, but nothing verifies it: an agent can under-report. The caps are a
+  guard against runaway cost from an honest agent, not a boundary against a hostile one. A single
+  reported event above $100 is not believed, and that run's spend shows as not measured. An agent
+  that reports nothing is shown as unmeasured, never as $0.
 - **A repo overview is injected into every model call.** Each stage and reviewer
   receives the workspace's file paths and, for Go files, their top-level
   declarations (package, func and method signatures, type definitions, and var and

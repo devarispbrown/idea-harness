@@ -585,9 +585,9 @@ func passRequirement(t *testing.T, f *qualityFixture) {
 func TestGatedDimensionHoldsCompletionAndAdvisoryDoesNot(t *testing.T) {
 	cfg := config.HarnessConfig{Verify: config.VerifyConfig{Dimensions: map[string]string{
 		"docs_completeness": "gate", "setup_reproducibility": "off", "api_compatibility": "off"}}}
-	base := goModBase()
-	delete(base, "README.md")
-	f := newQualityFixture(t, cfg, base, map[string]string{"lib.go": "package widgets\n"})
+	// The failure is the change's own (an HTTP route it added that no doc
+	// mentions): a README missing before the change only warns.
+	f := newQualityFixture(t, cfg, goModBase(), map[string]string{"lib.go": "package widgets\n\nfunc routes() {\n\tmux.HandleFunc(\"GET /v1/undocumented\", get)\n}\n"})
 	passRequirement(t, f)
 
 	// Gated and never measured: not complete.
@@ -597,7 +597,7 @@ func TestGatedDimensionHoldsCompletionAndAdvisoryDoesNot(t *testing.T) {
 	if ini, _ := f.db.GetInitiative(f.ctx, f.ini); ini.Status == domain.InitiativeComplete {
 		t.Fatal("an unmeasured gated dimension must hold completion")
 	}
-	// Measured and failing (no README): still not complete.
+	// Measured and failing (an undocumented route): still not complete.
 	sc := f.measure(t)
 	if len(sc.GateUnmet) != 1 || !strings.Contains(sc.GateUnmet[0], "docs_completeness fail") {
 		t.Fatalf("gate unmet: %v", sc.GateUnmet)

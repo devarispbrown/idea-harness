@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
+	"github.com/devarispbrown/idea-harness/internal/store"
 )
 
 // TestBuildCostsByPhase pins C3: model-call runs are grouped by stage, summed
@@ -403,5 +404,56 @@ func TestAgentCostFromRuns_NoModelMeansNoTokenEstimate(t *testing.T) {
 	}
 	if agent.Note == "" {
 		t.Error("expected a note explaining usd is nil")
+	}
+}
+
+// Real run 11: claude-agent-acp reported each run's cost as an ACP
+// usage_update ($0.1753 and $0.0982, stored as cost events), printed no
+// "cost: $" line, and the report still said "agent spend not measured". The
+// agent's own cost events now count when every agent run reported one; a run
+// with only token counts, or no report, keeps the total unmeasured.
+func TestAgentCostFromRunEvents(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T, perRun [][]domain.RunEvent) (*store.DB, string) {
+		db := openProjTestDB(t)
+		ini := &domain.Initiative{Title: "i", Description: "i"}
+		if err := db.CreateInitiative(ctx, ini); err != nil {
+			t.Fatal(err)
+		}
+		for i, evs := range perRun {
+			runID, err := db.CreateRun(ctx, domain.RunAgent, "", "implementer", ini.ID, "agent:TASK-"+string(rune('1'+i)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.CreateRunManifest(ctx, &domain.RunManifest{RunID: runID, Usage: domain.RunUsage{DurationMS: 1000}}); err != nil {
+				t.Fatal(err)
+			}
+			if len(evs) > 0 {
+				if _, err := db.AppendRunEvents(ctx, runID, evs); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return db, ini.ID
+	}
+	cost := func(usd float64) domain.RunEvent { return domain.RunEvent{Kind: domain.RunEventCost, CostUSD: usd} }
+	tokens := domain.RunEvent{Kind: domain.RunEventCost, InputTokens: 16, OutputTokens: 3528}
+	note := domain.RunEvent{Kind: domain.RunEventMessage, Title: "cost: $9.99 in a message is not a report"}
+
+	db, id := setup(t, [][]domain.RunEvent{{cost(0.1753), tokens}, {cost(0.05), cost(0.0482), note}})
+	stats, _ := db.ListAgentRunStats(ctx, id)
+	if got := AgentCostFromRuns(ctx, db, id, stats); got.USD == nil || *got.USD < 0.2734 || *got.USD > 0.2736 {
+		t.Fatalf("usd = %v, want 0.2735", got.USD)
+	}
+	for name, runs := range map[string][][]domain.RunEvent{
+		"one run reported nothing":  {{cost(0.1753)}, nil},
+		"one run reported tokens":   {{cost(0.1753)}, {tokens}},
+		"one report is implausible": {{cost(0.1753)}, {cost(0.01), cost(5000)}},
+	} {
+		db, id := setup(t, runs)
+		stats, _ := db.ListAgentRunStats(ctx, id)
+		if got := AgentCostFromRuns(ctx, db, id, stats); got.USD != nil {
+			t.Fatalf("%s: usd = %v, want unmeasured", name, *got.USD)
+		}
 	}
 }

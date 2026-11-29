@@ -69,10 +69,29 @@ func TestDocsChecksFailOnUndocumentedRouteAndFlag(t *testing.T) {
 	}
 }
 
-func TestDocsChecksMissingReadmeFails(t *testing.T) {
+// The checks judge the change (real run 12b): a README already missing
+// before it warns and does not hold the gate; a change that deletes the
+// README fails.
+func TestDocsChecksMissingReadme(t *testing.T) {
 	checks := DocsChecks(DocsInput{Paths: []string{"main.go"}, Docs: map[string]string{}})
-	if c := checkByName(t, checks, "readme"); c.Status != domain.QualityFail {
-		t.Fatalf("no README must fail: %+v", c)
+	for _, name := range []string{"readme", "readme_install", "readme_usage"} {
+		if c := checkByName(t, checks, name); c.Status != domain.QualityWarn || !strings.Contains(c.Detail, "missing before this change") {
+			t.Fatalf("a README missing before the change warns: %+v", c)
+		}
+	}
+	deleted := DocsChecks(DocsInput{Paths: []string{"main.go"}, Docs: map[string]string{},
+		Changed: []ChangedFile{{Path: "README.md", Before: "# x\n", BeforeExists: true, BeforeKnown: true}}})
+	for _, name := range []string{"readme", "readme_install", "readme_usage"} {
+		if c := checkByName(t, deleted, name); c.Status != domain.QualityFail {
+			t.Fatalf("a change that deletes the README fails: %+v", c)
+		}
+	}
+	// Security review: a touched README that is gone, with its before-state
+	// unknown, fails closed.
+	unknown := DocsChecks(DocsInput{Paths: []string{"main.go"}, Docs: map[string]string{},
+		Changed: []ChangedFile{{Path: "README.md"}}})
+	if c := checkByName(t, unknown, "readme"); c.Status != domain.QualityFail {
+		t.Fatalf("an unknown README deletion must fail closed: %+v", c)
 	}
 	if c := checkByName(t, checks, "routes_documented"); c.Status != domain.QualityNotApplicable {
 		t.Errorf("nothing added is not_applicable: %+v", c)
