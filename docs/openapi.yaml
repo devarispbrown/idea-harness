@@ -6224,8 +6224,9 @@ components:
         suppression: { type: array, items: { type: string }, description: "Open suppression findings, one line each." }
         tamper: { type: array, items: { type: string }, description: "Open verify-tamper findings, one line each." }
         protected_paths: { type: array, items: { type: string }, description: "Files the release changed that run automatically (CI workflows, git hooks)." }
+        weak_verify: { type: array, items: { type: string }, description: "Criteria whose frozen verify command does not check what the criterion says (advisory; it never blocked a task)." }
         test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed; null, because the harness does not measure it yet." }
-      required: [suppression, tamper, protected_paths, test_count_delta]
+      required: [suppression, tamper, protected_paths, weak_verify, test_count_delta]
 
     AutopilotReport:
       type: object

@@ -212,6 +212,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A weak verify command no longer costs a fix round.** In the seventh real-model run the
+  reviewer raised `verify_hollow` (high) against a criterion's frozen verify command, which the
+  implementer cannot change, so the fix round could not fix it. The reviewer now says which is
+  weak: `verify_hollow` for a test the implementer can fix (still goes back), and the new advisory
+  category `verify_weak_command` for the command itself. It never blocks or parks, and shows as
+  "weak verify" in the run report hotspots (`hotspots.weak_verify`, `idea release show`).
+  Reviewer contract 1.5.0; an older reviewer's `verify_hollow` behaves as before.
 - **Autopilot fix rounds build on the previous attempt.** A change set autopilot sends back is
   never applied, and each round's work root was a fresh copy of the workspace, so every round
   started over. In the sixth real-model run, round 2 added the test case round 1 was sent back for,

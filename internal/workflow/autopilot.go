@@ -428,6 +428,12 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max]) + "..."
 }
 
+// categoryVerifyWeakCommand is the finding category for a criterion whose
+// frozen verify command does not check what the criterion says. Such a finding
+// is advisory: only a PRD revision can fix it. verify_hollow stays the
+// category for a test the implementer wrote or can change.
+const categoryVerifyWeakCommand = "verify_weak_command"
+
 // verifyHollowInputs is the extra context the change-set reviewer gets for the
 // `verify_hollow` check: each criterion of the requirements the task
 // implements, with the verify command that decides it. Empty when no criterion
@@ -453,7 +459,10 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 	return []ccontext.Input{{Selector: "acceptance_verify", Content: "Acceptance criteria this change set must satisfy, with the command that decides each.\n" +
 		"verify_hollow check: when a command runs tests, check that each such test asserts the criterion's metric, target and condition. " +
 		"A missing, tautological or unrelated assertion (an always-true expectation, a test that never reaches the code under test, a skipped body) " +
-		"is a blocking finding with category verify_hollow that names the criterion and the test file or name.\n" + b.String()}}
+		"is a blocking finding with category verify_hollow that names the criterion and the test file or name. " +
+		"Say which one is weak. The verify command is frozen and the implementer cannot change it: if the COMMAND itself does not check what the criterion says " +
+		"(it never searches for or asserts the required case, whatever the tests do), report that as category " + categoryVerifyWeakCommand + " naming the criterion; it is advisory and does not send the task back. " +
+		"Use verify_hollow only when a test the implementer wrote or can change asserts nothing.\n" + b.String()}}
 }
 
 // shSyntaxErrorRe matches the syntax-error line dash and busybox sh print for a
