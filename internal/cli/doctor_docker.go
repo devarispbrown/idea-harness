@@ -129,7 +129,7 @@ func archMismatch(image, inspected, daemonArch string) string {
 		return ""
 	}
 	return fmt.Sprintf("%s is %s but Docker runs %s, so builds, tests and verify commands run under emulation and are much slower. "+
-		"Fix: `docker pull --platform linux/%s %s`, or pin check.image to a %s image.",
+		"Fix: `docker pull --platform linux/%s %s`, or pin check.image to an image built for %s.",
 		image, arch, daemonArch, daemonArch, image, daemonArch)
 }
 
