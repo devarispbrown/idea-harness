@@ -220,6 +220,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **The reviewer can no longer use up every fix round with new `verify_hollow` nits.** In the
+  eighth real-model run (8b) each round raised a new high `verify_hollow` on tests that did assert
+  the behaviour ("does not assert it adds exactly one item", then "does not assert Item.Due has
+  type time.Time", which the compiler enforces); different findings count as progress, so the task
+  used all three rounds and parked. Two changes: the reviewer is told `verify_hollow` is for a test
+  that cannot fail (always true, never reaching the code, skipped), that a weaker-than-ideal
+  assertion is low severity at most, and that what the compiler enforces needs no test
+  (`adversarial_reviewer` 1.6.0); and under autopilot a task gets one fix round for
+  `verify_hollow` — later ones are advisory and listed in the report as "test may be weak".
 - **Editing the program a verify command runs is not tamper when that program is the work.** The
   verify-tamper rule flags any edit to a Go program the command runs (`go run ./cmd/x`), to catch
   a rigged checker. In the eighth real-model run the criterion was
@@ -255,7 +264,8 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   the design stage's DEC-2, and autopilot resolved and reported both. A product and an operations
   decision with the same words stay two (review B4 #8). Matching is exact after case-folding,
   collapsing whitespace and stripping trailing sentence marks (a trailing `%` or `#` is content);
-  similar but differently worded questions still merge only within one type. A decided decision
+  similar but differently worded questions with the same options merge within one type or the
+  architecture/design pair. A decided decision
   stays decided and requirements link to the reused decision.
 
 - **Autopilot fix rounds build on the previous attempt.** A change set autopilot sends back is

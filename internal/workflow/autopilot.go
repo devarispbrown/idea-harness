@@ -451,6 +451,35 @@ var testRunnerRe = regexp.MustCompile(`\b(go test|pytest|cargo test|npm (run )?t
 // testFileRe matches the common test-file names.
 var testFileRe = regexp.MustCompile(`(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[jt]sx?|_spec\.rb|Test\.java|Tests?\.cs)$|(^|/)(tests?|__tests__|spec)/`)
 
+// hollowRoundSpent reports whether, under autopilot, an earlier change set of
+// cs's task was sent back by autopilot with a blocking verify_hollow finding:
+// the task has had its one verify_hollow round.
+func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) bool {
+	if !e.snapshotConfig().cfg.Autopilot.Enabled || cs.TaskID == "" {
+		return false
+	}
+	prior, err := e.db.ListChangeSetsByTask(ctx, cs.TaskID)
+	if err != nil {
+		return false
+	}
+	for _, p := range prior {
+		if p.ID == cs.ID || p.Status != domain.ChangeSetRejected {
+			continue
+		}
+		fs, err := e.db.ListFindingsByTarget(ctx, "change_set", p.ID)
+		if err != nil {
+			continue
+		}
+		for _, f := range fs {
+			if f.Category == "verify_hollow" && !f.Advisory && f.Severity.Blocking() &&
+				f.Disposition == domain.DispositionRejected && f.DispositionActor == store.ActorAutopilot {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // findingCriterionRe finds the criterion a finding names: "REQ-1 criterion 2".
 var findingCriterionRe = regexp.MustCompile(`(REQ-\d+)\D{0,20}?criterion (\d+)`)
 
@@ -516,8 +545,10 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 	}
 	return []ccontext.Input{{Selector: "acceptance_verify", Content: "Acceptance criteria this change set must satisfy, with the command that decides each.\n" +
 		"verify_hollow check: when a command runs tests, check that each such test asserts the criterion's metric, target and condition. " +
-		"A missing, tautological or unrelated assertion (an always-true expectation, a test that never reaches the code under test, a skipped body) " +
-		"is a blocking finding with category verify_hollow that names the criterion and the test file or name. " +
+		"verify_hollow is for a test that cannot fail when the code is wrong: an always-true or tautological expectation, a test that never reaches the code under test, " +
+		"a skipped or empty body, or an assertion about something unrelated. That is a blocking finding with category verify_hollow that names the criterion and the test file or name. " +
+		"A test that asserts the behaviour but could be stricter (one more case, an exact count, checking through main instead of a helper) is not hollow: report it as low severity, or not at all. " +
+		"Never ask a test to assert what the compiler already enforces (a field's or a function's type, a signature). " +
 		"Say which one is weak. The verify command is frozen and the implementer cannot change it: if the COMMAND itself does not check what the criterion says " +
 		"(it never searches for or asserts the required case, whatever the tests do), report that as category " + categoryVerifyWeakCommand + " naming the criterion; it is advisory and does not send the task back. " +
 		"Use verify_hollow only when a test the implementer wrote or can change asserts nothing.\n" + b.String()}}

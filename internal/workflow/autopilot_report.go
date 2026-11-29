@@ -75,7 +75,8 @@ type ReportHotspots struct {
 	Tamper         []string `json:"tamper"`
 	ProtectedPaths []string `json:"protected_paths"`
 	// WeakVerify lists criteria whose frozen verify command the reviewer found
-	// does not check what the criterion says. Advisory: it never blocked a task.
+	// does not check what the criterion says, and verify_hollow doubts raised
+	// after a task's one verify_hollow round. Advisory: they never blocked a task.
 	WeakVerify []string `json:"weak_verify"`
 	// TestCountDelta is nil: the harness does not measure the number of tests
 	// before and after a release yet, and the report says so rather than
@@ -268,6 +269,11 @@ func (e *Engine) reportHotspots(ctx context.Context, initiativeID string, st apS
 			}
 		case f.Category == "suppression" && !f.Advisory && !f.ResolvesBlocking() && live(cs):
 			hs.Suppression = append(hs.Suppression, line)
+		case f.Category == "verify_hollow" && f.Advisory && live(cs):
+			if l := cs.HumanID + " test may be weak: " + oneLine(f.Finding, 140); !seen[l] {
+				seen[l] = true
+				hs.WeakVerify = append(hs.WeakVerify, l)
+			}
 		case f.Category == categoryVerifyWeakCommand && live(cs):
 			if l := cs.HumanID + " weak verify command: " + oneLine(f.Finding, 140); !seen[l] {
 				seen[l] = true

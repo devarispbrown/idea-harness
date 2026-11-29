@@ -1009,7 +1009,7 @@ func (e *Engine) createDecisionIfNew(ctx context.Context, initiativeID string, d
 		// question as each, DEC-1 and DEC-2), or across any types when the new
 		// question cites the existing one ([Source: DEC-n]). The fuzzy match
 		// stays scoped to the same type.
-		if (normalizeJudgment(x.Question) == norm && (sameDecisionScope(x.Type, d.Type) || citesDecision(d.Question, x.Code))) || (x.Type == d.Type && similarDecision(x.Question, d.Question, x.Options, d.Options)) {
+		if (normalizeJudgment(x.Question) == norm && (sameDecisionScope(x.Type, d.Type) || citesDecision(d.Question, x.Code))) || (sameDecisionScope(x.Type, d.Type) && similarDecision(x.Question, d.Question, x.Options, d.Options)) {
 			return x.ID, nil
 		}
 	}
