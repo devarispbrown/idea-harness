@@ -4,7 +4,9 @@ package project
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -113,13 +115,30 @@ func InitConfig(rootPath string) error {
 // `idea init` again in a project must keep its project.yaml, harness.yaml
 // (model, executor, caps) and role contracts: it used to overwrite all three
 // with defaults.
+//
+// The file is created with O_EXCL, so the check and the create are one step:
+// a file (or a symlink) that appears at path in between is kept, never
+// written through.
 func writeYAMLIfAbsent(path string, v any) error {
-	if _, err := os.Lstat(path); err == nil {
-		return nil
-	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("project: stat %s: %w", path, err)
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return fmt.Errorf("project: marshal %s: %w", path, err)
 	}
-	return writeYAML(path, v)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("project: create %s: %w", path, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("project: write %s: %w", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("project: write %s: %w", path, err)
+	}
+	return nil
 }
 
 func writeYAML(path string, v any) error {

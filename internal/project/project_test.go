@@ -140,3 +140,22 @@ func TestInitConfigEnablesAutopilot(t *testing.T) {
 		}
 	})
 }
+
+// A symlink at a config path is kept, not written through.
+func TestInitConfigDoesNotWriteThroughASymlink(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, ".idea-harness")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside.yaml")
+	if err := os.Symlink(target, filepath.Join(dir, "harness.yaml")); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+	if err := InitConfig(root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("init wrote through the symlink to %s", target)
+	}
+}
