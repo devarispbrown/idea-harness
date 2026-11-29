@@ -443,8 +443,35 @@ func (e *Engine) apAdvance(ctx context.Context, initiativeID string) error {
 	if _, err := e.apClaim(ctx, initiativeID, domain.InitiativeApproved); err != nil {
 		return err
 	}
-	_, err := e.Advance(ctx, initiativeID)
+	_, err := e.Advance(apDrivingContext(ctx), initiativeID)
 	return err
+}
+
+// apDriving marks a context as autopilot's own Advance (or re-plan), so the
+// plan stages can settle the decisions the design stages just raised. A person
+// running `idea advance` never carries it, so autopilot.enabled alone does not
+// let autopilot decide inside a manual step.
+type apDriving struct{}
+
+func apDrivingContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, apDriving{}, true)
+}
+
+// apSettleBeforePlan resolves, under autopilot, the decisions the design stages
+// raised, before the plan is written. Advance runs architecture, design,
+// verification design, the plan and its review in one autopilot step, and
+// autopilot used to settle decisions only between steps: in run 10, DEC-2
+// (raised by architecture) stayed open while the plan cited it, and reached
+// project_memory only after the plan review. With the plan gate on, the
+// decisions stay open for a person, and the plan and its reviewer see them as
+// open, with their recommendation. The gate is checked here, not left to
+// apResolveDecisions: the initiative is claimed (running) during the step,
+// which apPlanPhase does not count as the plan phase.
+func (e *Engine) apSettleBeforePlan(ctx context.Context, initiativeID string) {
+	if driving, _ := ctx.Value(apDriving{}).(bool); !driving || e.snapshotConfig().cfg.Autopilot.PlanGate {
+		return
+	}
+	e.apResolveDecisions(ctx, initiativeID)
 }
 
 // apReplan regenerates a plan whose review blocked it, once, and parks the run
@@ -468,7 +495,7 @@ func (e *Engine) apReplan(ctx context.Context, initiativeID, act string) (*Drive
 		return nil, err
 	}
 	e.apAppend(ctx, initiativeID, apEvReplan, apRecord{Reason: ini.JudgmentReason, Why: "the plan review blocked the plan"})
-	_, err = e.RevisePlan(ctx, initiativeID)
+	_, err = e.RevisePlan(apDrivingContext(ctx), initiativeID)
 	return nil, err
 }
 

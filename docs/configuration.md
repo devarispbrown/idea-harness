@@ -1186,6 +1186,8 @@ answer, recorded as `autopilot`) unless `prd_gate` is on, so a zero-touch run le
 person has to judge. It does the same for decisions: at the start and after every step, each open
 decision whose recommendation names exactly one of its options (the match `idea accept-recommendations`
 uses) is resolved as `autopilot`, including ones raised during planning or execution. A decision
+the architecture, design or verification-design stage raises is resolved before the execution plan
+is written, so the plan and its review read it as decided. A decision
 with no options, no recommendation, or a recommendation that matches no option (or several) stays
 open in the inbox and the run goes on. `prd_gate` keeps decisions a person's until the PRD is
 approved, and `plan_gate` until the plan is (`prd_gate` likewise holds the open questions until the
