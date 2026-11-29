@@ -469,6 +469,7 @@ type verifyTamperCase struct {
 	setup   map[string]string // files in the workspace before the change set
 	changes func(t *testing.T, eng *Engine, post string) []domain.FileChange
 	want    string // "" means no tamper finding
+	idea    string // the initiative's idea, when the case needs one
 }
 
 func writeWorkspaceFile(t *testing.T, root, rel, content string) {
@@ -572,6 +573,11 @@ func runVerifyTamperCases(t *testing.T, cases []verifyTamperCase) {
 				writeWorkspaceFile(t, eng.workspaceRoot, rel, content)
 			}
 			ctx := context.Background()
+			if tc.idea != "" {
+				if _, err := db.SQL().Exec(`UPDATE initiatives SET description = ? WHERE id = ?`, tc.idea, iniID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			cs, err := eng.Execute(ctx, iniID)
 			if err != nil {
 				t.Fatal(err)

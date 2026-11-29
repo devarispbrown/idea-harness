@@ -190,10 +190,16 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 		seen[l] = true
 	}
 	for _, f := range a.Blocking {
-		if f.Category == "acceptance" {
-			continue // the failed criterion above says it
+		if f.Category == "acceptance" && strings.Contains(f.Finding, "verify passes — FAIL") {
+			continue // the failed criterion above says it; a tamper finding is listed
 		}
-		if l := f.Category + ": " + oneLine(f.Finding, 120); !seen[l] {
+		l := f.Category + ": " + oneLine(f.Finding, 120)
+		if strings.HasPrefix(f.Finding, tamperFindingLead) {
+			// The evidence names the file and the rule; the lead is the same
+			// sentence for every tamper finding.
+			l = "verify tamper: " + oneLine(stripControl(f.Evidence), 160)
+		}
+		if !seen[l] {
 			seen[l] = true
 			a.Summary = append(a.Summary, l)
 		}

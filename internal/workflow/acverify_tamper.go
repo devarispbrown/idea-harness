@@ -496,6 +496,7 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 	for _, fc := range files {
 		changed[fc.Path] = fc
 	}
+	productText := e.buildTargetText(ctx, cs)
 
 	var hits []tamperHit
 	seen := map[string]bool{}
@@ -601,9 +602,16 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 					}
 				}
 			}
-			// A Go program the command runs (`go run ./pkg`): any edit to it.
+			// A Go program the command runs (`go run ./pkg`): any edit to it,
+			// unless the program is what the work is building -- the task, its
+			// requirements or the idea name its directory (run 8:
+			// `go run ./cmd/todo overdue | awk …` checked the CLI the task had
+			// to change). Then it is product code, not a checker.
 			if fc.BaseDigest != "" && strings.HasSuffix(p, ".go") {
 				for d := range er.refs.runDirs {
+					if namesDir(productText, d) {
+						continue
+					}
 					if path.Dir(p) == d || (d == "" && path.Dir(p) == ".") {
 						add(tamperHit{p, "Go program the verify command runs edited", er.entry.label()})
 					}
@@ -728,4 +736,51 @@ func sortedKeys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// buildTargetText is what the change set's work is asked to build: its task's
+// title and statement, the statements of the requirements it implements, and
+// the initiative's idea. Errors leave it empty, which keeps every rule on.
+func (e *Engine) buildTargetText(ctx context.Context, cs *domain.ChangeSet) string {
+	var b strings.Builder
+	if cs.TaskID != "" {
+		if t, err := e.db.GetTask(ctx, cs.TaskID); err == nil {
+			b.WriteString(t.Title + "\n" + t.Statement + "\n")
+		}
+	}
+	if reqs, err := e.implementedRequirements(ctx, cs); err == nil {
+		for _, r := range reqs {
+			b.WriteString(r.Statement + "\n")
+		}
+	}
+	if ini, err := e.db.GetInitiative(ctx, cs.InitiativeID); err == nil {
+		b.WriteString(ini.Description + "\n")
+	}
+	return b.String()
+}
+
+// namesDir reports whether text names directory d as a path ("cmd/todo",
+// "./cmd/todo"), not as part of a longer one ("cmd/todoist"). The root is
+// never named this way.
+func namesDir(text, d string) bool {
+	if d == "" || d == "." || !strings.Contains(d, "/") {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], d)
+		if j < 0 {
+			return false
+		}
+		start, end := i+j, i+j+len(d)
+		okStart := start == 0 || strings.ContainsRune(" \t\n'\"`(./", rune(text[start-1]))
+		okEnd := end == len(text) || !(isPathByte(text[end]))
+		if okStart && okEnd {
+			return true
+		}
+		i = end
+	}
+}
+
+func isPathByte(b byte) bool {
+	return b == '_' || b == '-' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
