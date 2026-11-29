@@ -212,6 +212,14 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **One decision per distinct question.** A question already on record for the initiative, open
+  or decided, is reused when another stage raises it again, whatever decision type the repeat
+  carries; before, only a same-type repeat merged, so a real-model run showed the same question
+  as DEC-1 and DEC-2 and autopilot resolved and reported both. Matching is exact after
+  case-folding, collapsing whitespace and stripping trailing punctuation (any, not only `?!.;:`);
+  similar but differently worded questions still merge only within one type. A decided decision
+  stays decided and requirements link to the reused decision.
+
 - **Autopilot fix rounds build on the previous attempt.** A change set autopilot sends back is
   never applied, and each round's work root was a fresh copy of the workspace, so every round
   started over. In the sixth real-model run, round 2 added the test case round 1 was sent back for,
