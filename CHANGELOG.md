@@ -224,9 +224,11 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   verify-tamper rule flags any edit to a Go program the command runs (`go run ./cmd/x`), to catch
   a rigged checker. In the eighth real-model run the criterion was
   `go run ./cmd/todo overdue | awk …`, and the task was to add that mode to `cmd/todo`, so every
-  round was blocked as tamper and the task parked. A `go run` directory the task, its requirements
-  or the idea name (`cmd/todo`) is now product code for this rule; every other tamper rule still
-  applies, and an unnamed program is still a checker. The fix-loop park reason now names a tamper
+  round was blocked as tamper and the task parked. A `go run` directory the idea or the task names
+  (`cmd/todo`) is now product code for this rule: the edit is an advisory observation instead.
+  Requirement text does not count (the same PRD writes the verify commands), a directory named
+  like a checker (`check`, `verify`, `lint`, `test`, …) never qualifies, and every other tamper
+  rule still applies. The fix-loop park reason now names a tamper
   finding by its file and rule instead of `finding:acceptance@#<hash>`.
 - **Running `idea init` again no longer overwrites the project's config.** Every init rewrote
   `.idea-harness/project.yaml`, `harness.yaml` (model, executor, caps, autopilot) and the role

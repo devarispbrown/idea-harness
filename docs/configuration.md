@@ -284,8 +284,9 @@ requirement the change set's task implements:
   test a verify command references, or edits a script, Makefile target or `package.json` script it
   runs, gets a blocking `acceptance` finding, signed off with `--accept-findings` like any
   `suppression` finding. An edit to a Go program the command runs (`go run ./cmd/x`) counts too,
-  unless the task, its requirements or the idea name that directory: then the program is what the
-  work builds, not a checker.
+  unless the idea or the task names that directory and it is not named like a checker (`check`,
+  `verify`, `lint`, `test`, …): then the program is what the work builds, and the edit is an
+  advisory observation.
 
 A command that exits 0 without running a test is not a pass: a `go test` command is run with
 `-json` and fails unless a test matching its `-run` pattern passed, and output saying "no tests

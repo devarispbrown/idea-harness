@@ -94,6 +94,8 @@ func TestVerifyTamperRunnerAndModuleFiles(t *testing.T) {
 		// idea does not name (cmd/todoist is not cmd/todo) is still a checker.
 		{name: "go run of a program the idea builds", verify: "go run ./cmd/todo overdue", idea: "The cmd/todo CLI gets an overdue mode.",
 			changes: modified("cmd/todo/main.go", "package main\n\nfunc main() {}\n", "package main\n\nfunc main() { println(1) }\n")},
+		{name: "go run of a checker the idea names", verify: "go run ./cmd/check", idea: "Build the feature; cmd/check verifies it.",
+			changes: modified("cmd/check/main.go", "package main\n\nfunc main() { panic(1) }\n", "package main\n\nfunc main() {}\n"), want: "Go program the verify command runs edited"},
 		{name: "go run of a program the idea does not name", verify: "go run ./cmd/todo overdue", idea: "Extend cmd/todoist with an overdue mode.",
 			changes: modified("cmd/todo/main.go", "package main\n\nfunc main() {}\n", "package main\n\nfunc main() { println(1) }\n"), want: "Go program the verify command runs edited"},
 		{name: "skip after cd", verify: "cd sub && go test ./p", changes: modified("sub/p/parse_test.go", parseTestBase, skipped), want: "test_skip"},

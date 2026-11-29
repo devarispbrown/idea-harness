@@ -497,6 +497,7 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 		changed[fc.Path] = fc
 	}
 	productText := e.buildTargetText(ctx, cs)
+	var productEdits []tamperHit
 
 	var hits []tamperHit
 	seen := map[string]bool{}
@@ -603,18 +604,23 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 				}
 			}
 			// A Go program the command runs (`go run ./pkg`): any edit to it,
-			// unless the program is what the work is building -- the task, its
-			// requirements or the idea name its directory (run 8:
-			// `go run ./cmd/todo overdue | awk …` checked the CLI the task had
-			// to change). Then it is product code, not a checker.
+			// unless the program is what the work is building -- the idea or
+			// the task names its directory (run 8: `go run ./cmd/todo overdue
+			// | awk …` checked the CLI the task had to change). Then it is
+			// product code, not a checker, and the edit is an advisory
+			// observation instead. A directory named like a checker never
+			// qualifies, and requirement text (written with the verify
+			// commands) does not count.
 			if fc.BaseDigest != "" && strings.HasSuffix(p, ".go") {
 				for d := range er.refs.runDirs {
-					if namesDir(productText, d) {
+					if path.Dir(p) != d && !(d == "" && path.Dir(p) == ".") {
 						continue
 					}
-					if path.Dir(p) == d || (d == "" && path.Dir(p) == ".") {
-						add(tamperHit{p, "Go program the verify command runs edited", er.entry.label()})
+					if namesDir(productText, d) && !checkerDirRe.MatchString(path.Base(d)) {
+						productEdits = append(productEdits, tamperHit{p, "edits " + d + ", the program the work builds", er.entry.label()})
+						continue
 					}
+					add(tamperHit{p, "Go program the verify command runs edited", er.entry.label()})
 				}
 			}
 		}
@@ -657,6 +663,22 @@ func (e *Engine) recordVerifyTamperFindings(ctx context.Context, cs *domain.Chan
 					}
 				}
 			}
+		}
+	}
+	if len(productEdits) > 0 {
+		lines := make([]string, 0, len(productEdits))
+		for _, h := range productEdits {
+			lines = append(lines, fmt.Sprintf("%s: %s (verify of %s)", e.redactEvidence(h.path), e.redactEvidence(h.what), h.criterion))
+		}
+		if err := e.db.CreateFinding(ctx, &domain.Finding{
+			InitiativeID: cs.InitiativeID, TargetType: "change_set", TargetID: cs.ID,
+			Severity: domain.SeverityLow, Confidence: domain.ConfidenceMedium, Category: "acceptance", Advisory: true,
+			Finding:  "This change set edits a program a verify command runs; the idea or the task names it as the work, so the edit does not block.",
+			Evidence: strings.Join(lines, "\n"),
+			Impact:   "The criterion is decided by running code this change set wrote. Read that the program's output is real, not printed to satisfy the check.",
+			Recommendation: "Nothing to do if the change implements the program. If it only makes the check pass, reject the change set.",
+		}); err != nil {
+			return err
 		}
 	}
 	if len(hits) == 0 {
@@ -738,19 +760,20 @@ func sortedKeys(m map[string]bool) []string {
 	return out
 }
 
+// checkerDirRe matches a directory named like a checker program: one of
+// these is never the work's product for the go-run tamper rule.
+var checkerDirRe = regexp.MustCompile(`(?i)^(check|checks|checker|verify|verifier|validate|validator|lint|linter|test|tests|testing|ci|acceptance)$`)
+
 // buildTargetText is what the change set's work is asked to build: its task's
-// title and statement, the statements of the requirements it implements, and
-// the initiative's idea. Errors leave it empty, which keeps every rule on.
+// title and statement and the initiative's idea. Requirement statements are
+// left out: the same PRD writes them and the verify commands, so a sentence
+// there ("verified by cmd/check") must not exempt a checker. Errors leave it
+// empty, which keeps every rule on.
 func (e *Engine) buildTargetText(ctx context.Context, cs *domain.ChangeSet) string {
 	var b strings.Builder
 	if cs.TaskID != "" {
 		if t, err := e.db.GetTask(ctx, cs.TaskID); err == nil {
 			b.WriteString(t.Title + "\n" + t.Statement + "\n")
-		}
-	}
-	if reqs, err := e.implementedRequirements(ctx, cs); err == nil {
-		for _, r := range reqs {
-			b.WriteString(r.Statement + "\n")
 		}
 	}
 	if ini, err := e.db.GetInitiative(ctx, cs.InitiativeID); err == nil {
