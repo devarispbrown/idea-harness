@@ -11,6 +11,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **`idea doctor` warns about two Docker problems.** When Docker's disk has under 5 GB free or is 95%
+  or more used, doctor warns that check and agent containers cannot start and suggests
+  `docker builder prune` or `docker image prune` (it never runs them). When the project's check image
+  (`check.image`, else the one derived from toolchain markers) is already pulled for a different
+  architecture than the Docker daemon's, doctor warns that it runs under emulation and suggests
+  `docker pull --platform`. Both are warnings that do not change the exit code, never pull, and are
+  skipped when Docker is unavailable. See [docs/failure-modes.md](docs/failure-modes.md) section 8.
 - **The autopilot experience on the CLI and the API (milestone 10, slice S4).**
   `idea new "<idea>" --autopilot` now follows the run to its end and prints a **run report**; in a
   project with autopilot off the flag writes `autopilot.enabled: true` and the default caps to
