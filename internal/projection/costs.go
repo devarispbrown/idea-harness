@@ -78,13 +78,24 @@ func BuildCosts(ctx context.Context, db *store.DB, initiativeID string) (domain.
 	return out, nil
 }
 
-// AgentCostFromRuns fills in the agent cost's USD/note from the initiative's
-// change sets' AgentOutput, given the run count/duration already computed.
+// AgentCostFromRuns fills in the agent cost's USD/note, given the run
+// count/duration already computed: from the cost events the agent runs
+// reported when every run reported one, else from the initiative's change
+// sets' AgentOutput.
 // Exported for tests that want to exercise the parsing rule directly.
 func AgentCostFromRuns(ctx context.Context, db *store.DB, initiativeID string, stats store.AgentRunStats) domain.AgentCost {
 	out := domain.AgentCost{Runs: stats.Runs, Seconds: float64(stats.DurationMS) / 1000}
 	if stats.Runs == 0 {
 		out.Note = "agent spend not measured"
+		return out
+	}
+	// The agent's own structured report wins: an ACP agent's usage_update
+	// (claude-agent-acp sends its running total_cost_usd) is stored as cost
+	// events, which this used to ignore, so real run 11 reported "agent
+	// spend not measured" for two runs that had reported $0.18 and $0.10.
+	// Every run must have reported, as below: a partial sum would understate.
+	if n, usd, err := db.AgentRunEventCosts(ctx, initiativeID); err == nil && n == stats.Runs {
+		out.USD = &usd
 		return out
 	}
 	changeSets, err := db.ListChangeSets(ctx, initiativeID)

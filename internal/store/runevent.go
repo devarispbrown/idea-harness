@@ -216,6 +216,25 @@ func (db *DB) RunEventCostTotals(ctx context.Context, runID string) (in, out int
 	return i.Int64, o.Int64, c.Float64, nil
 }
 
+// AgentRunEventCosts sums the dollar cost the initiative's coding-agent runs
+// reported as structured cost events (an ACP agent's usage_update, an
+// OpenHands watcher's metrics), and counts the agent runs that reported any.
+// A run whose events carry only token counts is not counted: its dollars are
+// unknown.
+func (db *DB) AgentRunEventCosts(ctx context.Context, initiativeID string) (runs int, usd float64, err error) {
+	var c sql.NullFloat64
+	err = db.sql.QueryRowContext(ctx, `SELECT COUNT(*), SUM(cost) FROM (
+		SELECT SUM(json_extract(e.body_json, '$.cost_usd')) AS cost
+		FROM run_events e JOIN runs r ON r.id = e.run_id
+		WHERE r.initiative_id = ? AND r.kind = ? AND e.kind = ?
+		  AND COALESCE(json_extract(e.body_json, '$.cost_usd'), 0) > 0
+		GROUP BY e.run_id)`, initiativeID, string(domain.RunAgent), string(domain.RunEventCost)).Scan(&runs, &c)
+	if err != nil {
+		return 0, 0, fmt.Errorf("store: run events: agent costs: %w", err)
+	}
+	return runs, c.Float64, nil
+}
+
 // MaxRunEventID is the newest project-wide run event id (0 when none).
 func (db *DB) MaxRunEventID(ctx context.Context) (int64, error) {
 	var n sql.NullInt64

@@ -332,8 +332,9 @@ executor:
 ```
 
 `claude-agent-acp` reads its model from `ANTHROPIC_MODEL`, so the command sets it from
-`executor.model`. The agent reports no cost to the harness, so its spend shows as unmeasured agent
-minutes. The check matches the agent and the model variable in `executor.acp.command`, not the model
+`executor.model`. The agent reports its running cost in ACP `usage_update` messages, so its spend is
+counted in the initiative's costs, the budget cap and the run report (real run 11: $0.27 for two
+agent runs). The check matches the agent and the model variable in `executor.acp.command`, not the model
 alone: another ACP agent with the same model, or `claude-agent-acp` without `ANTHROPIC_MODEL`, is
 still reported as untested. Run `--smoke` before relying on one.
 
@@ -660,7 +661,13 @@ coding agent's own spend is different: OMP/Hermes run as an opaque subprocess in
 harness only has whatever that subprocess printed to stdout (redacted, kept as the change set's
 `agent_output`) to work with.
 
-The harness tries two things, in order, against that text:
+First, the cost the agent run reported itself as structured events: an ACP agent's `usage_update`
+(`cost.amount`, a running total; `claude-agent-acp` sends its `total_cost_usd`) and an OpenHands
+watcher's metrics are stored as `cost` run events. When every agent run of the initiative reported
+a dollar cost this way, their sum is the agent spend. A run whose events carry only token counts
+does not count.
+
+Otherwise the harness tries two things, in order, against that text:
 
 1. An explicit dollar figure ("cost: $0.42", "total cost: $1.20") — used verbatim.
 2. Failing that, a reported token count (`input_tokens`/`output_tokens`, or the OpenAI-shaped
@@ -668,10 +675,10 @@ The harness tries two things, in order, against that text:
    (`internal/model/pricing.go`, the same table `review.max_cost_usd` enforcement uses), via
    `model.CostUSD`.
 
-Neither is guaranteed: an agent that prints neither leaves `agent.usd: null` with
+None is guaranteed: an agent that reports none leaves `agent.usd: null` with
 `agent.note: "agent spend not measured"` (`idea status` and the UI both show this as a caveat next
 to the total, not as a silent zero — review defect #5). A run's total cost is only ever reported
-once EVERY agent run in the initiative was priced one of these two ways; a partial sum would
+once EVERY agent run in the initiative was priced one of these ways; a partial sum would
 understate the real spend, which is worse than admitting it is not measured.
 
 **Spending caps count only what is measured.** A [budget](configuration.md#budget) is checked

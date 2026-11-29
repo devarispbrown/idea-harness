@@ -220,6 +220,14 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A coding agent's reported cost is counted.** `claude-agent-acp` reports its running cost in ACP
+  `usage_update` messages, which the ACP client already stored as `cost` run events. The costs
+  projection, the budget and the run report read agent spend only from a "cost: $" line in the
+  agent's console output, so real run 11 said "3.1 agent minutes unmeasured" for two runs that had
+  reported $0.18 and $0.10. The agent's own cost events now count when every agent run reported a
+  dollar cost; otherwise the console parse runs as before. This spend now also counts toward
+  `budget.default_initiative_usd` and the other spend caps.
+
 - **Autopilot decides design-stage decisions before it writes the plan.** Architecture, design,
   verification design, the plan and the plan review run in one autopilot step, and autopilot
   settled open decisions only between steps. In real run 10 the architecture stage raised DEC-2,
