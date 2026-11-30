@@ -1465,6 +1465,10 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 		// A verify command sh cannot run would fail every fix round the same
 		// way; the PRD revision rewrites it before anything is built on it.
 		detFindings = append(detFindings, review.VerifyShellChecks(initiativeID, active)...)
+		// A verify command that only greps source text passes on code that
+		// merely contains the text (real run 13); the revision makes it check
+		// behavior.
+		detFindings = append(detFindings, review.VerifySourceGrepChecks(initiativeID, active)...)
 		outcomeRefs, outcomeCodes := e.outcomeCitables(ctx, initiativeID)
 		e.setStage(ctx, initiativeID, fmt.Sprintf("Reviewing the PRD (cycle %d)", cycle))
 		var extra []ccontext.Input

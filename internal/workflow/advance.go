@@ -1130,16 +1130,49 @@ func contradictsDecision(taskText string, d domain.Decision) bool {
 	for _, tok := range taskTokens {
 		taskSet[tok] = true
 	}
-	resolutionOverlap := overlapCount(taskSet, tokenize(d.Resolution))
+	// Only the words that tell the options apart count (real run 13): DEC-2's
+	// two options shared "exit", "missing", "unrecognized" and "mode", and a
+	// task about Shuffle and Sample matched the rejected one on those. A word
+	// in both the chosen and a rejected option says nothing about which was
+	// chosen, and one distinctive word in common is chance, not a
+	// contradiction. (The question is not excluded: it often restates the
+	// options in their own words.)
+	chosen := distinct(tokenize(d.Resolution), nil)
 	for _, opt := range d.Options {
 		if normalizeJudgment(opt) == normalizeJudgment(d.Resolution) {
 			continue // the chosen option itself, not a rejected one
 		}
-		if n := overlapCount(taskSet, tokenize(opt)); n > 0 && n > resolutionOverlap {
+		rejected := distinct(tokenize(opt), chosen)
+		chosenOnly := distinct(chosen, tokenize(opt))
+		need := min(contradictionMinWords, len(rejected)) // "MongoDB" is one word
+		if n := overlapCount(taskSet, rejected); n > 0 && n >= need && n > overlapCount(taskSet, chosenOnly) {
 			return true
 		}
 	}
 	return false
+}
+
+// contradictionMinWords is how many distinctive words of a rejected option a
+// task must use before it is reported as contradicting the decision (all of
+// them, for an option with fewer).
+const contradictionMinWords = 2
+
+// distinct returns the unique tokens that are not in other.
+func distinct(tokens, other []string) []string {
+	skip := map[string]bool{}
+	for _, t := range other {
+		skip[t] = true
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range tokens {
+		if skip[t] || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out
 }
 
 // overlapCount counts how many tokens appear in both set and tokens.

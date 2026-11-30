@@ -259,6 +259,12 @@ A command runs as `sh -c`, and in the usual toolchain images that `sh` is dash (
 `(( ))`, `<<<`, `|&`, `&>`, `==` inside `[ ]`, an array, `function` or `source`) is a blocking `verify_not_posix`
 finding on the PRD review, so the PRD revision rewrites it before anything is built on it.
 
+A `verify` command that is nothing but a text search over source files (`grep -q 'todo.Item{'
+cmd/todo/main.go`, every `&&`/`||`/`;` segment a `grep`/`rg` whose last word is a source file) is a
+blocking `verify_source_grep` finding on the PRD review: code that merely contains the text passes
+whether or not it works. The revision checks behavior instead, by running the program or a test. A
+grep over a program's output, a doc or a log is not affected.
+
 The commands are model output, so they run only where the build and tests checks run: the check
 sandbox, in `check.image` (or the image derived from the toolchain markers), with no network, the
 `check_timeout_seconds` bound, output redaction and the credential sweep, and **no `/repo` mount**
