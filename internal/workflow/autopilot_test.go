@@ -716,6 +716,27 @@ func TestAutopilotFixLoop(t *testing.T) {
 		}
 	})
 
+	t.Run("renaming the flagged hollow test does not address it", func(t *testing.T) {
+		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
+		f.agent = func(_ string, n int, root string) {
+			name := "core_test.go"
+			if n > 1 {
+				name = "core_renamed_test.go"
+				_ = os.Remove(filepath.Join(root, "core_test.go"))
+			}
+			if err := os.WriteFile(filepath.Join(root, name), []byte("package core // the same hollow test\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_test.go", "verify_hollow", "TestReverse asserts got != got"))
+		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_renamed_test.go", "verify_hollow", "TestReverse asserts got != got"))
+		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_renamed_test.go", "verify_hollow", "TestReverse asserts got != got"))
+		res := f.drive()
+		if res.Outcome != DriveParked {
+			t.Fatalf("outcome %s (%s): a renamed but unchanged hollow test must not merge", res.Outcome, res.Why)
+		}
+	})
+
 	t.Run("a critical verify_hollow after the round stays blocking", func(t *testing.T) {
 		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
 		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_test.go", "verify_hollow", "TestExport asserts nothing"))

@@ -503,9 +503,11 @@ func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) hol
 // hollowUnaddressed reports whether the round after a verify_hollow round left
 // the flagged tests as they were (real run 15: the agent changed nothing, the
 // same never-failing test was flagged again, and the one-round limit merged
-// it as verified). A test file the earlier findings named, or failing that
-// any test file, with the same content in both change sets is unaddressed.
-// A patch that cannot be read counts as unaddressed: keep the finding.
+// it as verified). A file in the new change set with the same content as one
+// the earlier findings named (or, when they named none, as one of that
+// round's test files), under any path, is unaddressed. A patch that cannot be
+// read counts as unaddressed: keep the finding. A cosmetic edit changes the
+// content and passes this check; a critical finding stays blocking anyway.
 func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 	if !hr.Spent || hr.Prior == nil {
 		return false
@@ -514,14 +516,18 @@ func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 	if err != nil || patch == nil {
 		return true
 	}
-	digests := map[string]string{}
+	// The flagged content, by digest: what the earlier findings named, or
+	// every test file of that round when they named none. Matched by content
+	// alone (security review): renaming the flagged test does not address it.
+	flagged := map[string]bool{}
 	for _, fc := range before.Files {
-		digests[normalizeFindingPath(fc.Path, "")] = fc.Digest
+		p := normalizeFindingPath(fc.Path, "")
+		if fc.Digest != "" && (hr.Files[p] || (len(hr.Files) == 0 && testFileRe.MatchString(p))) {
+			flagged[fc.Digest] = true
+		}
 	}
 	for _, fc := range patch.Files {
-		p := normalizeFindingPath(fc.Path, "")
-		named := hr.Files[p] || (len(hr.Files) == 0 && testFileRe.MatchString(p))
-		if named && fc.Digest != "" && digests[p] == fc.Digest {
+		if flagged[fc.Digest] {
 			return true
 		}
 	}
