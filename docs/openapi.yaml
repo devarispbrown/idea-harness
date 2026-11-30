@@ -6227,7 +6227,7 @@ components:
         tamper: { type: array, items: { type: string }, description: "Open verify-tamper findings, one line each." }
         protected_paths: { type: array, items: { type: string }, description: "Files the release changed that run automatically (CI workflows, git hooks)." }
         weak_verify: { type: array, items: { type: string }, description: "Criteria whose frozen verify command does not check what the criterion says (advisory; it never blocked a task)." }
-        test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed; null, because the harness does not measure it yet." }
+        test_count_delta: { type: [integer, "null"], description: "Test functions added minus test functions removed across the applied change sets (subtests are not counted); null when nothing was applied or a test file could not be read." }
       required: [suppression, tamper, protected_paths, weak_verify, test_count_delta]
 
     AutopilotReport:
@@ -6303,7 +6303,7 @@ components:
         inbox_count: { type: integer, description: "Open items that need a person." }
         demo: { type: boolean, description: "The project runs on the demo provider; the output is synthetic." }
         commits_unsigned: { type: boolean, description: "Always true: harness commits are made with `commit.gpgsign=false`." }
-        test_count_delta: { type: [integer, "null"], description: "Tests added minus tests removed across the release; null because the harness has no cheap source for it yet." }
+        test_count_delta: { type: [integer, "null"], description: "Test functions added minus test functions removed across the release (subtests are not counted); null when nothing was applied or a test file could not be read." }
         summary: { type: string, description: "One line, for notifications." }
       required: [rounds_per_task, rounds, parked, replans, resumes, agent_minutes, spend_usd, agent_spend_measured, unmeasured_agent_minutes, commits, manual_criteria, decided, max_rounds_per_task, max_rounds, max_minutes, branch, start_branch, requirements, hotspots, merge, inbox_count, demo, commits_unsigned, summary]
 
