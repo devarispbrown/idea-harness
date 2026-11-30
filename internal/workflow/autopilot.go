@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/devarispbrown/idea-harness/internal/fsdiff"
+	"go/scanner"
+	"go/token"
 	"regexp"
 	"sort"
 	"strconv"
@@ -248,7 +250,15 @@ func shortHash(s string) string {
 // no-progress rule: the code or category, the file, and a hash of the message
 // with its numbers (line numbers, counts) and spacing removed. Two rounds that
 // both say "correctness" about different things are different findings.
+//
+// A verify_hollow finding is named by its category and file alone: it judges
+// the test in that file, and the reviewer words it differently every round
+// (real run 15c), so a message hash made the same unaddressed test look new
+// and cost a round before the park.
 func findingIdentity(f domain.Finding) string {
+	if f.Category == "verify_hollow" {
+		return findingKey(f) + "@" + normalizeFindingPath(f.Path, "")
+	}
 	msg := strings.ToLower(strings.Join(strings.Fields(f.Finding), " "))
 	return findingKey(f) + "@" + normalizeFindingPath(f.Path, "") + "#" + shortHash(apNumbers.ReplaceAllString(msg, "0"))
 }
@@ -506,8 +516,9 @@ func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) hol
 // it as verified). A file in the new change set with the same content as one
 // the earlier findings named (or, when they named none, as one of that
 // round's test files), under any path, is unaddressed. A patch that cannot be
-// read counts as unaddressed: keep the finding. A cosmetic edit changes the
-// content and passes this check; a critical finding stays blocking anyway.
+// read counts as unaddressed: keep the finding. Content is compared by its
+// code shape too, so respacing the test or adding a comment does not count
+// as addressing it.
 func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 	if !hr.Spent || hr.Prior == nil {
 		return false
@@ -524,14 +535,60 @@ func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 		p := normalizeFindingPath(fc.Path, "")
 		if fc.Digest != "" && (hr.Files[p] || (len(hr.Files) == 0 && testFileRe.MatchString(p))) {
 			flagged[fc.Digest] = true
+			if k := e.codeShape(fc); k != "" {
+				flagged[k] = true
+			}
 		}
 	}
 	for _, fc := range patch.Files {
+		if fc.Digest == "" {
+			continue
+		}
 		if flagged[fc.Digest] {
+			return true
+		}
+		if k := e.codeShape(fc); k != "" && flagged[k] {
 			return true
 		}
 	}
 	return false
+}
+
+// codeShape is a key for a file's content with layout and comments removed
+// (Go: its token stream; any other file: its words), so a cosmetic edit to a
+// flagged test (respacing it, adding a comment) leaves it the same test. ""
+// when the content cannot be read.
+func (e *Engine) codeShape(fc domain.FileChange) string {
+	if fc.Digest == "" || e.contentBlobs() == nil {
+		return ""
+	}
+	data, err := e.contentBlobs().Get(fc.Digest)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	if strings.HasSuffix(fc.Path, ".go") {
+		var sc scanner.Scanner
+		fset := token.NewFileSet()
+		sc.Init(fset.AddFile("", fset.Base(), len(data)), data, nil, 0) // comments skipped
+		for {
+			_, tok, lit := sc.Scan()
+			if tok == token.EOF {
+				break
+			}
+			if tok == token.SEMICOLON {
+				continue // a newline and a ; are the same statement break
+			}
+			b.WriteString(tok.String())
+			b.WriteByte(' ')
+			b.WriteString(lit)
+			b.WriteByte('\n')
+		}
+	} else {
+		b.WriteString(strings.Join(strings.Fields(string(data)), " "))
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return "shape:" + hex.EncodeToString(sum[:])
 }
 
 // findingCriterionRe finds the criterion a finding names: "REQ-1 criterion 2".

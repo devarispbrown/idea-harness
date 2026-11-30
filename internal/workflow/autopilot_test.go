@@ -671,7 +671,7 @@ func TestAutopilotFixLoop(t *testing.T) {
 		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
 		// The agent changes the flagged file each round, as in run 8b.
 		f.agent = func(_ string, n int, root string) {
-			if err := os.WriteFile(filepath.Join(root, "core_test.go"), []byte(fmt.Sprintf("package core // round %d\n", n)), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(root, "core_test.go"), []byte(fmt.Sprintf("package core\n\nvar round = %d\n", n)), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -716,6 +716,31 @@ func TestAutopilotFixLoop(t *testing.T) {
 		}
 	})
 
+	t.Run("a cosmetic edit to the flagged hollow test does not address it, and a reworded finding is the same finding", func(t *testing.T) {
+		// Gaps after run 15c: respacing the test or adding a comment changed its
+		// digest, and the reviewer's rewording made the repeat look new, so the
+		// task spent a third round before parking.
+		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
+		src := []string{
+			"package core\n\nfunc TestReverse(t *T) { got := 1; if got != got { t.Fatal() } }\n",
+			"package core\n\n// TestReverse checks Reverse.\nfunc TestReverse(t *T) {\n\tgot := 1\n\tif got != got {\n\t\tt.Fatal()\n\t}\n}\n",
+		}
+		f.agent = func(_ string, n int, root string) {
+			if err := os.WriteFile(filepath.Join(root, "core_test.go"), []byte(src[min(n, 2)-1]), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_test.go", "verify_hollow", "TestReverse asserts got != got"))
+		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_test.go", "verify_hollow", "The only check in TestReverse compares got with itself"))
+		res := f.drive()
+		if res.Outcome != DriveParked {
+			t.Fatalf("outcome %s (%s): a respaced hollow test must not merge", res.Outcome, res.Why)
+		}
+		if got := f.attempts["Implement core"]; got != 2 {
+			t.Fatalf("the agent ran %d times, want 2: the reworded repeat is no progress", got)
+		}
+	})
+
 	t.Run("renaming the flagged hollow test does not address it", func(t *testing.T) {
 		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
 		f.agent = func(_ string, n int, root string) {
@@ -742,15 +767,15 @@ func TestAutopilotFixLoop(t *testing.T) {
 		f.fp.EnqueueResponse("change_set_review", hollowReviewAt("core_test.go", "verify_hollow", "TestExport asserts nothing"))
 		f.fp.EnqueueResponse("change_set_review", strings.Replace(hollowReviewAt("core_test.go", "verify_hollow", "TestExport can never fail"), `"high"`, `"critical"`, 1))
 		f.agent = func(_ string, n int, root string) {
-			if err := os.WriteFile(filepath.Join(root, "core_test.go"), []byte(fmt.Sprintf("package core // round %d\n", n)), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(root, "core_test.go"), []byte(fmt.Sprintf("package core\n\nvar round = %d\n", n)), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
-		f.drive()
-		// The file changed, but the finding is critical: it stays blocking and
-		// costs another round instead of turning advisory.
-		if got := f.attempts["Implement core"]; got != 3 {
-			t.Fatalf("the agent ran %d times, want 3: a critical verify_hollow is never made advisory", got)
+		res := f.drive()
+		// The file changed, but the finding is critical: it stays blocking, and
+		// the repeat on the same test parks instead of merging.
+		if res.Outcome != DriveParked {
+			t.Fatalf("outcome %s (%s): a critical verify_hollow is never made advisory", res.Outcome, res.Why)
 		}
 	})
 

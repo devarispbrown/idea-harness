@@ -220,6 +220,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A respaced hollow test is still unaddressed, and a reworded repeat parks a round sooner.** After
+  a task's verify_hollow round, a flagged test is now compared by its code shape (Go: its tokens
+  without comments or layout), so respacing it or adding a comment does not count as a fix. A
+  verify_hollow finding is now identified by its file for the no-progress rule; the reviewer
+  rewords it every round, which in real run 15c made the same unaddressed test look new and cost a
+  third round before the park.
+
 - **An unaddressed hollow test no longer merges as verified.** Real run 15 used a scripted agent
   that writes a test that can never fail (`got != got`) and a real reviewer. Round 1 flagged it
   `verify_hollow` and autopilot sent it back. The agent changed nothing, the same findings came back
