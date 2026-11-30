@@ -38,7 +38,10 @@ func TestSourceGrepOnly(t *testing.T) {
 		{"grep -rq Shuffle todo/", true}, // security review: a recursive grep over the repo
 		{"rg -q Shuffle .", true},
 		{"grep -rq Shuffle /var/log", false},
-		{"grep -q Shuffle todo", false}, // not recursive: todo is a file name
+		{"grep -q Shuffle todo", false},         // not recursive: todo is a file name
+		{"grep -rq Shuffle internal.v2/", true}, // security review: a dotted directory
+		{"grep -rq 'Usage' docs/", false},
+		{"grep -rq ERROR build.log", false},
 	} {
 		if got := SourceGrepOnly(tc.cmd); (len(got) > 0) != tc.flag {
 			t.Errorf("SourceGrepOnly(%q) = %v, want flagged=%v", tc.cmd, got, tc.flag)

@@ -220,6 +220,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **An unaddressed hollow test no longer merges as verified.** Real run 15 used a scripted agent
+  that writes a test that can never fail (`got != got`) and a real reviewer. Round 1 flagged it
+  `verify_hollow` and autopilot sent it back. The agent changed nothing, the same findings came back
+  as critical, and the one-round limit made them advisory, so the task merged with every
+  requirement "verified". After a task's verify_hollow round, a finding on a test file the round
+  left unchanged, or a critical finding, now stays blocking; the repeat parks the task for a person.
+  A new doubt about a test the agent did change is still advisory, as run 8b's treadmill fix
+  intended.
+
 - **A verify command that only greps source text is sent back at PRD review.** In real run 13 a
   criterion was verified by `grep -q 'todo.Item{' cmd/todo/main.go`, and the coding agent added
   unused `todo.Item{}` values so it would pass; the change-set reviewer could only call the frozen

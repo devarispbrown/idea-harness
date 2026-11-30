@@ -107,7 +107,7 @@ func SourceGrepOnly(cmd string) []string {
 			return nil
 		}
 		last := operands[len(operands)-1]
-		if !sourceExtRe.MatchString(last) && !(recursive(words) && repoDir(last)) {
+		if !sourceExtRe.MatchString(last) && !(recursive(words) && repoPath(last)) {
 			return nil
 		}
 		files = append(files, path.Clean(last))
@@ -130,14 +130,24 @@ func recursive(words []string) bool {
 	return false
 }
 
-// repoDir reports whether p names a directory of the repository: ".", or a
-// relative path with no extension (todo/, internal/x).
-func repoDir(p string) bool {
-	if p == "." || p == "./" {
-		return true
+// repoPath reports whether a recursive grep's target is part of the
+// repository that is not plainly docs or logs: any relative path (security
+// review: deciding "directory" by a missing extension let internal.v2/
+// through) except a docs directory or a doc, text or log file.
+func repoPath(p string) bool {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "$") || strings.HasPrefix(p, "~") {
+		return false
 	}
-	return !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "$") && path.Ext(strings.TrimSuffix(p, "/")) == ""
+	clean := path.Clean(strings.TrimSuffix(p, "/"))
+	switch path.Base(clean) {
+	case "docs", "doc", "documentation", "logs", "log":
+		return false
+	}
+	return !docOrLogExtRe.MatchString(clean)
 }
+
+// docOrLogExtRe is a file a grep over docs, text or logs reads.
+var docOrLogExtRe = regexp.MustCompile(`(?i)\.(md|mdx|rst|adoc|txt|log|out|json|ya?ml|toml|csv|html)$`)
 
 // VerifyVacuous is the category of the finding VerifyVacuousChecks raises for
 // a verify command that exits 0 whatever happens.

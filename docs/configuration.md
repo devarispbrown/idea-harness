@@ -1259,7 +1259,9 @@ CHG-n`; `parked` means nothing automatic is left):
   goes back like any other, once per task: after one round sent back for `verify_hollow`, later
   ones on that task are advisory and listed under "weak verify" in the run report ("test may be
   weak"), so a reviewer that finds a new way each round for a passing test to assert more cannot
-  use up every round. A finding about the frozen verify command itself, one the
+  use up every round. Two exceptions stay blocking: a critical `verify_hollow`, and one on a test
+  file the round left unchanged (the agent did not try). The repeat then parks the task for a
+  person rather than merging a test that cannot fail. A finding about the frozen verify command itself, one the
   implementer cannot change, is category `verify_weak_command`: advisory, it never sends the task
   back or parks it, and `idea release show` lists it under "weak verify" (`hotspots.weak_verify`
   in the report) so a person can tighten the command in the next PRD. When the criterion it names

@@ -4341,7 +4341,8 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	if err != nil {
 		return "", nil, "", err
 	}
-	hollowRoundSpent := e.hollowRoundSpent(ctx, cs)
+	hollowRound := e.hollowRoundSpent(ctx, cs)
+	hollowUnaddressed := e.hollowUnaddressed(hollowRound, patch)
 	for i := range findings {
 		classifyDiffEvidence(&findings[i], changeFiles, e.rootFor(cs.InitiativeID))
 		if findings[i].Category == categoryVerifyWeakCommand {
@@ -4358,13 +4359,24 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 				findings[i].Advisory = true
 			}
 		}
-		if findings[i].Category == "verify_hollow" && hollowRoundSpent && !findings[i].Advisory {
-			// The treadmill guard (run 8b): each round the reviewer found a new
-			// way a passing test "could assert more", and the task used every
-			// round. One round is spent on verify_hollow per task; later ones
-			// are advisory and listed in the run report.
-			findings[i].Advisory = true
-			findings[i].Note = strings.TrimSpace(findings[i].Note + " Advisory: this task already had a fix round for verify_hollow.")
+		if findings[i].Category == "verify_hollow" && hollowRound.Spent && !findings[i].Advisory {
+			switch {
+			case findings[i].Severity == domain.SeverityCritical || hollowUnaddressed:
+				// Real run 15: the agent changed nothing in its verify_hollow
+				// round, the same never-failing test came back as critical, and
+				// the guard below merged it as verified. A test the round left
+				// as it was, or a critical finding, stays blocking; the task's
+				// next round fails the same way and parks for a person.
+				findings[i].Note = strings.TrimSpace(findings[i].Note +
+					" Kept blocking: the flagged test was not changed after this task's verify_hollow round, or the finding is critical.")
+			default:
+				// The treadmill guard (run 8b): each round the reviewer found a
+				// new way a passing test "could assert more", and the task used
+				// every round. One round is spent on verify_hollow per task;
+				// later ones are advisory and listed in the run report.
+				findings[i].Advisory = true
+				findings[i].Note = strings.TrimSpace(findings[i].Note + " Advisory: this task already had a fix round for verify_hollow.")
+			}
 		}
 	}
 	findings = capFindings(findings, findingCap(rigor), rigor)
