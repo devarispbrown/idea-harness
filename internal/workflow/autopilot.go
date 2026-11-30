@@ -8,6 +8,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/fsdiff"
 	"go/scanner"
 	"go/token"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -555,9 +556,11 @@ func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 }
 
 // codeShape is a key for a file's content with layout and comments removed
-// (Go: its token stream; any other file: its words), so a cosmetic edit to a
-// flagged test (respacing it, adding a comment) leaves it the same test. ""
-// when the content cannot be read.
+// (Go: its token stream; any other file: its words, with //, /* */ or #
+// comments stripped by its extension and trailing commas dropped), so a
+// cosmetic edit to a flagged test (respacing it, adding a comment) leaves it
+// the same test. Python docstrings are code here, not comments. "" when the
+// content cannot be read.
 func (e *Engine) codeShape(fc domain.FileChange) string {
 	if fc.Digest == "" || e.contentBlobs() == nil {
 		return ""
@@ -599,7 +602,8 @@ func (e *Engine) codeShape(fc domain.FileChange) string {
 			b.WriteByte('\n')
 		}
 	} else {
-		b.WriteString(strings.Join(strings.Fields(string(data)), " "))
+		text := stripComments(string(data), commentStyleFor(fc.Path))
+		b.WriteString(layoutFree(text))
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return "shape:" + hex.EncodeToString(sum[:])
@@ -775,4 +779,74 @@ func stripControl(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// layoutFree is text with every space removed and a comma before a closing
+// bracket dropped. Joining two words can only make two different files look
+// the same, which keeps a finding blocking (fail closed), never the reverse.
+func layoutFree(text string) string {
+	text = strings.Join(strings.Fields(text), "")
+	return trailingCommaRe.ReplaceAllString(text, "$1")
+}
+
+// trailingCommaRe is a comma before a closing bracket.
+var trailingCommaRe = regexp.MustCompile(`,([)\]}])`)
+
+// commentStyle is how a file type writes comments: "c" for // and /* */,
+// "hash" for #, "" for none known.
+func commentStyleFor(p string) string {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".cs", ".rs", ".swift",
+		".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".php", ".dart":
+		return "c"
+	case ".py", ".rb", ".sh", ".bash", ".ex", ".exs", ".r":
+		return "hash"
+	}
+	return ""
+}
+
+// stripComments removes the comments of style from src, outside single,
+// double and backtick quotes (a backslash escapes the next byte in a quote).
+// It is a scan, not a lexer: enough to tell a comment edit from a code edit.
+func stripComments(src, style string) string {
+	if style == "" {
+		return src
+	}
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if quote != 0 {
+			b.WriteByte(ch)
+			switch {
+			case ch == '\\' && i+1 < len(src):
+				i++
+				b.WriteByte(src[i])
+			case ch == quote:
+				quote = 0
+			}
+			continue
+		}
+		switch {
+		case ch == '\'' || ch == '"' || ch == '`':
+			quote = ch
+			b.WriteByte(ch)
+		case style == "hash" && ch == '#',
+			style == "c" && ch == '/' && i+1 < len(src) && src[i+1] == '/':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			b.WriteByte('\n')
+		case style == "c" && ch == '/' && i+1 < len(src) && src[i+1] == '*':
+			end := strings.Index(src[i+2:], "*/")
+			if end < 0 {
+				return b.String()
+			}
+			i += end + 3
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
 }
