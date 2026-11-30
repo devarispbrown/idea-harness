@@ -1274,3 +1274,20 @@ func TestDecisionContradictionScopedToDerivedRequirements(t *testing.T) {
 		t.Fatalf("want only %s flagged, got %v", inScope.Code, flagged)
 	}
 }
+
+// Real run 13: DEC-2 (what the CLI does with no mode) was flagged against a
+// task about Shuffle and Sample. Words the options share, or the question
+// uses, do not tell the options apart, and one distinctive word is chance.
+func TestContradictsDecisionIgnoresSharedWords(t *testing.T) {
+	d := domain.Decision{Status: domain.DecisionDecided,
+		Question:   "When `todo` is invoked with no mode argument or an unrecognized mode (anything other than known modes like 'pick'), should the CLI print a usage/error message to stderr and exit non-zero, or silently exit 0 doing nothing?",
+		Options:    []string{"Print a usage/help message to stderr and exit with a non-zero status for missing or unrecognized mode", "Silently do nothing and exit 0 for missing or unrecognized mode"},
+		Resolution: "Print a usage/help message to stderr and exit with a non-zero status for missing or unrecognized mode"}
+	task := "Implement List.Shuffle and List.Sample with unit tests. For n negative or n > len(l.items), return an error without mutating the list; when nothing is to be sampled return nil. Exit codes are unchanged for a missing mode."
+	if contradictsDecision(task, d) {
+		t.Fatal("a task sharing only generic or common words was flagged")
+	}
+	if !contradictsDecision("When the mode is missing, silently do nothing and return.", d) {
+		t.Fatal("a task taking the rejected option in its own words must still be flagged")
+	}
+}

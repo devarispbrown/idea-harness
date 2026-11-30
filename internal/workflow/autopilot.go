@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"github.com/devarispbrown/idea-harness/internal/fsdiff"
 	"regexp"
 	"sort"
 	"strconv"
@@ -451,18 +452,30 @@ var testRunnerRe = regexp.MustCompile(`\b(go test|pytest|cargo test|npm (run )?t
 // testFileRe matches the common test-file names.
 var testFileRe = regexp.MustCompile(`(_test\.go|_test\.py|(^|/)test_[^/]*\.py|\.(test|spec)\.[jt]sx?|_spec\.rb|Test\.java|Tests?\.cs)$|(^|/)(tests?|__tests__|spec)/`)
 
+// hollowRound is the verify_hollow fix round a task already had under
+// autopilot: the change set autopilot sent back with a blocking verify_hollow
+// finding, and the files those findings named. Spent is false when there was
+// none.
+type hollowRound struct {
+	Spent bool
+	Prior *domain.ChangeSet
+	Files map[string]bool
+}
+
 // hollowRoundSpent reports whether, under autopilot, an earlier change set of
 // cs's task was sent back by autopilot with a blocking verify_hollow finding:
 // the task has had its one verify_hollow round.
-func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) bool {
+func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) hollowRound {
 	if !e.snapshotConfig().cfg.Autopilot.Enabled || cs.TaskID == "" {
-		return false
+		return hollowRound{}
 	}
 	prior, err := e.db.ListChangeSetsByTask(ctx, cs.TaskID)
 	if err != nil {
-		return false
+		return hollowRound{}
 	}
-	for _, p := range prior {
+	var out hollowRound
+	for i := range prior {
+		p := &prior[i]
 		if p.ID == cs.ID || p.Status != domain.ChangeSetRejected {
 			continue
 		}
@@ -473,8 +486,49 @@ func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) boo
 		for _, f := range fs {
 			if f.Category == "verify_hollow" && !f.Advisory && f.Severity.Blocking() &&
 				f.Disposition == domain.DispositionRejected && f.DispositionActor == store.ActorAutopilot {
-				return true
+				if !out.Spent || p.CreatedAt.After(out.Prior.CreatedAt) {
+					out.Spent, out.Prior, out.Files = true, p, map[string]bool{}
+				}
+				if p == out.Prior {
+					if norm := normalizeFindingPath(f.Path, ""); norm != "" {
+						out.Files[norm] = true
+					}
+				}
 			}
+		}
+	}
+	return out
+}
+
+// hollowUnaddressed reports whether the round after a verify_hollow round left
+// the flagged tests as they were (real run 15: the agent changed nothing, the
+// same never-failing test was flagged again, and the one-round limit merged
+// it as verified). A file in the new change set with the same content as one
+// the earlier findings named (or, when they named none, as one of that
+// round's test files), under any path, is unaddressed. A patch that cannot be
+// read counts as unaddressed: keep the finding. A cosmetic edit changes the
+// content and passes this check; a critical finding stays blocking anyway.
+func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
+	if !hr.Spent || hr.Prior == nil {
+		return false
+	}
+	before, err := e.loadPatch(hr.Prior)
+	if err != nil || patch == nil {
+		return true
+	}
+	// The flagged content, by digest: what the earlier findings named, or
+	// every test file of that round when they named none. Matched by content
+	// alone (security review): renaming the flagged test does not address it.
+	flagged := map[string]bool{}
+	for _, fc := range before.Files {
+		p := normalizeFindingPath(fc.Path, "")
+		if fc.Digest != "" && (hr.Files[p] || (len(hr.Files) == 0 && testFileRe.MatchString(p))) {
+			flagged[fc.Digest] = true
+		}
+	}
+	for _, fc := range patch.Files {
+		if flagged[fc.Digest] {
+			return true
 		}
 	}
 	return false

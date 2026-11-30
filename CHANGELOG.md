@@ -220,6 +220,29 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **An unaddressed hollow test no longer merges as verified.** Real run 15 used a scripted agent
+  that writes a test that can never fail (`got != got`) and a real reviewer. Round 1 flagged it
+  `verify_hollow` and autopilot sent it back. The agent changed nothing, the same findings came back
+  as critical, and the one-round limit made them advisory, so the task merged with every
+  requirement "verified". After a task's verify_hollow round, a finding on a test file the round
+  left unchanged, or a critical finding, now stays blocking; the repeat parks the task for a person.
+  A new doubt about a test the agent did change is still advisory, as run 8b's treadmill fix
+  intended.
+
+- **A verify command that only greps source text is sent back at PRD review.** In real run 13 a
+  criterion was verified by `grep -q 'todo.Item{' cmd/todo/main.go`, and the coding agent added
+  unused `todo.Item{}` values so it would pass; the change-set reviewer could only call the frozen
+  command weak, which never blocks. Such a command is now a blocking `verify_source_grep` finding on
+  the PRD review, so the revision checks behavior before anything is built; a recursive grep over a
+  repository directory counts too. A verify command that can never fail (a trailing `|| true`,
+  `| true`, `| cat` or `; true`) is a blocking `verify_vacuous` finding. The product manager's
+  instructions no longer give `grep -q text file` as an example.
+- **Fewer false "may contradict decided DEC-n" plan findings.** The keyword check counted words the
+  chosen and rejected options share ("exit", "missing", "mode"), so in real run 13 a task about
+  Shuffle and Sample was flagged against a decision about the CLI's mode handling. Only words that
+  tell the options apart count now, and a rejected option with two or more such words needs two in
+  the task. The finding stays advisory.
+
 - **A README missing before the change no longer fails `docs_completeness`.** The other docs checks
   judge only what the change added, but a missing root README failed the dimension, so under
   thorough rigor (a repo over 200 files) a project without a README could never pass the gate

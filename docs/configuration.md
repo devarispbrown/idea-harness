@@ -259,6 +259,14 @@ A command runs as `sh -c`, and in the usual toolchain images that `sh` is dash (
 `(( ))`, `<<<`, `|&`, `&>`, `==` inside `[ ]`, an array, `function` or `source`) is a blocking `verify_not_posix`
 finding on the PRD review, so the PRD revision rewrites it before anything is built on it.
 
+A `verify` command that is nothing but a text search over source files (`grep -q 'todo.Item{'
+cmd/todo/main.go`, every `&&`/`||`/`;` segment a `grep`/`rg` whose last word is a source file) is a
+blocking `verify_source_grep` finding on the PRD review: code that merely contains the text passes
+whether or not it works; so is a recursive grep over a repository directory. The revision checks
+behavior instead, by running the program or a test. A grep over a program's output, a doc or a log
+is not affected. A command that exits 0 whatever happens (a trailing `|| true`, `| true`, `| cat`
+or `; true`) is a blocking `verify_vacuous` finding.
+
 The commands are model output, so they run only where the build and tests checks run: the check
 sandbox, in `check.image` (or the image derived from the toolchain markers), with no network, the
 `check_timeout_seconds` bound, output redaction and the credential sweep, and **no `/repo` mount**
@@ -1251,7 +1259,10 @@ CHG-n`; `parked` means nothing automatic is left):
   goes back like any other, once per task: after one round sent back for `verify_hollow`, later
   ones on that task are advisory and listed under "weak verify" in the run report ("test may be
   weak"), so a reviewer that finds a new way each round for a passing test to assert more cannot
-  use up every round. A finding about the frozen verify command itself, one the
+  use up every round. Two exceptions stay blocking: a critical `verify_hollow`, and one whose
+  flagged test the round left as it was, matched by content under any path (the agent did not
+  try; a rename does not count). A cosmetic edit changes the content and is not caught. The repeat then parks the task for a
+  person rather than merging a test that cannot fail. A finding about the frozen verify command itself, one the
   implementer cannot change, is category `verify_weak_command`: advisory, it never sends the task
   back or parks it, and `idea release show` lists it under "weak verify" (`hotspots.weak_verify`
   in the report) so a person can tighten the command in the next PRD. When the criterion it names
