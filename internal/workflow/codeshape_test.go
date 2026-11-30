@@ -12,6 +12,9 @@ func TestStripCommentsKeepsCodeAndStrings(t *testing.T) {
 		{"x.test.ts", "expect(got).toBe(got)\n", "// the check\nexpect(got).toBe(got) /* same */\n"},
 		{"test_x.py", "assert got == got\n", "# the check\nassert got == got  # same\n"},
 		{"x.test.js", "f([1, 2])\n", "f([\n  1,\n  2,\n])\n"},
+		{"x_spec.lua", "assert(got == got)\n", "-- the check\nassert(got == got) -- same\n"},
+		{"XTest.groovy", "assert got == got\n", "// the check\nassert got == got\n"},
+		{"x.t", "ok($got == $got);\n", "# the check\nok($got == $got);\n"},
 	} {
 		norm := func(s string) string {
 			return layoutFree(stripComments(s, commentStyleFor(tc.file)))

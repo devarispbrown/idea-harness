@@ -792,16 +792,23 @@ func layoutFree(text string) string {
 // trailingCommaRe is a comma before a closing bracket.
 var trailingCommaRe = regexp.MustCompile(`,([)\]}])`)
 
-// commentStyle is how a file type writes comments: "c" for // and /* */,
-// "hash" for #, "" for none known.
+// commentStyleFor is how a file type writes comments: "c" for // and /* */,
+// "hash" for #, "dash" for --, "" for none known.
 func commentStyleFor(p string) string {
 	switch strings.ToLower(path.Ext(p)) {
 	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".cs", ".rs", ".swift",
-		".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".php", ".dart":
+		".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".php", ".dart", ".groovy", ".gradle", ".zig",
+		".fs", ".fsx", ".m", ".mm", ".vue", ".svelte", ".sol":
 		return "c"
-	case ".py", ".rb", ".sh", ".bash", ".ex", ".exs", ".r":
+	case ".py", ".rb", ".sh", ".bash", ".zsh", ".ex", ".exs", ".r", ".pl", ".pm", ".t", ".ps1",
+		".nim", ".jl", ".cr", ".yml", ".yaml", ".toml", ".tf":
 		return "hash"
+	case ".lua", ".sql", ".hs", ".elm", ".ada", ".adb":
+		return "dash"
 	}
+	// Unknown types keep their comments: failing closed here would treat
+	// every edit to such a test as no change, so a real fix could never
+	// clear the finding.
 	return ""
 }
 
@@ -832,7 +839,8 @@ func stripComments(src, style string) string {
 			quote = ch
 			b.WriteByte(ch)
 		case style == "hash" && ch == '#',
-			style == "c" && ch == '/' && i+1 < len(src) && src[i+1] == '/':
+			style == "c" && ch == '/' && i+1 < len(src) && src[i+1] == '/',
+			style == "dash" && ch == '-' && i+1 < len(src) && src[i+1] == '-':
 			for i < len(src) && src[i] != '\n' {
 				i++
 			}
