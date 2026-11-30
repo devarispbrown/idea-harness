@@ -571,6 +571,11 @@ func (e *Engine) codeShape(fc domain.FileChange) string {
 		var sc scanner.Scanner
 		fset := token.NewFileSet()
 		sc.Init(fset.AddFile("", fset.Base(), len(data)), data, nil, 0) // comments skipped
+		type tk struct {
+			tok token.Token
+			lit string
+		}
+		var toks []tk
 		for {
 			_, tok, lit := sc.Scan()
 			if tok == token.EOF {
@@ -579,9 +584,18 @@ func (e *Engine) codeShape(fc domain.FileChange) string {
 			if tok == token.SEMICOLON {
 				continue // a newline and a ; are the same statement break
 			}
-			b.WriteString(tok.String())
+			toks = append(toks, tk{tok, lit})
+		}
+		for i, t := range toks {
+			if t.tok == token.COMMA && i+1 < len(toks) {
+				switch toks[i+1].tok {
+				case token.RBRACE, token.RPAREN, token.RBRACK:
+					continue // a trailing comma is layout: gofmt adds it when a list wraps
+				}
+			}
+			b.WriteString(t.tok.String())
 			b.WriteByte(' ')
-			b.WriteString(lit)
+			b.WriteString(t.lit)
 			b.WriteByte('\n')
 		}
 	} else {

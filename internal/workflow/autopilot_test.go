@@ -722,8 +722,8 @@ func TestAutopilotFixLoop(t *testing.T) {
 		// task spent a third round before parking.
 		f := newAPFix(t, config.AutopilotConfig{MaxRoundsPerTask: 5}, []string{"Implement core"}, nil)
 		src := []string{
-			"package core\n\nfunc TestReverse(t *T) { got := 1; if got != got { t.Fatal() } }\n",
-			"package core\n\n// TestReverse checks Reverse.\nfunc TestReverse(t *T) {\n\tgot := 1\n\tif got != got {\n\t\tt.Fatal()\n\t}\n}\n",
+			"package core\n\nfunc TestReverse(t *T) { got := 1; if got != got { t.Fatal() }; _ = []int{1} }\n",
+			"package core\n\n// TestReverse checks Reverse.\nfunc TestReverse(t *T) {\n\tgot := 1\n\tif got != got {\n\t\tt.Fatal(\n\t\t)\n\t}\n\t_ = []int{\n\t\t1,\n\t}\n}\n",
 		}
 		f.agent = func(_ string, n int, root string) {
 			if err := os.WriteFile(filepath.Join(root, "core_test.go"), []byte(src[min(n, 2)-1]), 0o644); err != nil {
