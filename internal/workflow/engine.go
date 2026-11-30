@@ -1469,6 +1469,7 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 		// merely contains the text (real run 13); the revision makes it check
 		// behavior.
 		detFindings = append(detFindings, review.VerifySourceGrepChecks(initiativeID, active)...)
+		detFindings = append(detFindings, review.VerifyVacuousChecks(initiativeID, active)...)
 		outcomeRefs, outcomeCodes := e.outcomeCitables(ctx, initiativeID)
 		e.setStage(ctx, initiativeID, fmt.Sprintf("Reviewing the PRD (cycle %d)", cycle))
 		var extra []ccontext.Input

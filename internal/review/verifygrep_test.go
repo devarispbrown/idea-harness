@@ -35,6 +35,10 @@ func TestSourceGrepOnly(t *testing.T) {
 		{"grep -q 'main.go'", false},
 		{"go run . | grep -q 'main.go'", false},
 		{"true", false},
+		{"grep -rq Shuffle todo/", true}, // security review: a recursive grep over the repo
+		{"rg -q Shuffle .", true},
+		{"grep -rq Shuffle /var/log", false},
+		{"grep -q Shuffle todo", false}, // not recursive: todo is a file name
 	} {
 		if got := SourceGrepOnly(tc.cmd); (len(got) > 0) != tc.flag {
 			t.Errorf("SourceGrepOnly(%q) = %v, want flagged=%v", tc.cmd, got, tc.flag)
@@ -53,5 +57,27 @@ func TestVerifySourceGrepChecksBlocksTheCriterion(t *testing.T) {
 	}
 	if blocked, _ := EvaluateApproval(fs); !blocked {
 		t.Fatal("a source-grep verify command must block PRD approval")
+	}
+}
+
+func TestVerifyVacuousChecks(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		flag bool
+	}{
+		{"go test ./... || true", true},
+		{"go run ./cmd/todo next | cat", true},
+		{"go test ./...; true", true},
+		{"go vet ./... ; exit 0", true},
+		{"go run . | grep -q 'x'", false},
+		{"go test ./... && true", false}, // && true keeps go test's failure
+		{"grep -q 'a || true' f.txt", false},
+	} {
+		reqs := []domain.Requirement{{ID: "r", Code: "REQ-1", AcceptanceCriteria: []domain.AcceptanceCriterion{
+			{Metric: "m", Target: "t", Condition: "c", Verify: tc.cmd, VerifyKind: domain.VerifyCommand}}}}
+		fs := VerifyVacuousChecks("ini", reqs)
+		if (len(fs) == 1) != tc.flag || (tc.flag && (fs[0].Advisory || !fs[0].Severity.Blocking())) {
+			t.Errorf("%q: findings %+v, want flagged=%v", tc.cmd, fs, tc.flag)
+		}
 	}
 }

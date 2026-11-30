@@ -262,8 +262,10 @@ finding on the PRD review, so the PRD revision rewrites it before anything is bu
 A `verify` command that is nothing but a text search over source files (`grep -q 'todo.Item{'
 cmd/todo/main.go`, every `&&`/`||`/`;` segment a `grep`/`rg` whose last word is a source file) is a
 blocking `verify_source_grep` finding on the PRD review: code that merely contains the text passes
-whether or not it works. The revision checks behavior instead, by running the program or a test. A
-grep over a program's output, a doc or a log is not affected.
+whether or not it works; so is a recursive grep over a repository directory. The revision checks
+behavior instead, by running the program or a test. A grep over a program's output, a doc or a log
+is not affected. A command that exits 0 whatever happens (a trailing `|| true`, `| true`, `| cat`
+or `; true`) is a blocking `verify_vacuous` finding.
 
 The commands are model output, so they run only where the build and tests checks run: the check
 sandbox, in `check.image` (or the image derived from the toolchain markers), with no network, the

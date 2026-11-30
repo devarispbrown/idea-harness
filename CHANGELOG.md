@@ -224,7 +224,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   criterion was verified by `grep -q 'todo.Item{' cmd/todo/main.go`, and the coding agent added
   unused `todo.Item{}` values so it would pass; the change-set reviewer could only call the frozen
   command weak, which never blocks. Such a command is now a blocking `verify_source_grep` finding on
-  the PRD review, so the revision checks behavior before anything is built. The product manager's
+  the PRD review, so the revision checks behavior before anything is built; a recursive grep over a
+  repository directory counts too. A verify command that can never fail (a trailing `|| true`,
+  `| true`, `| cat` or `; true`) is a blocking `verify_vacuous` finding. The product manager's
   instructions no longer give `grep -q text file` as an example.
 - **Fewer false "may contradict decided DEC-n" plan findings.** The keyword check counted words the
   chosen and rejected options share ("exit", "missing", "mode"), so in real run 13 a task about

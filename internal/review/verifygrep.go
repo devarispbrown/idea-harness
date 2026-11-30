@@ -107,12 +107,68 @@ func SourceGrepOnly(cmd string) []string {
 			return nil
 		}
 		last := operands[len(operands)-1]
-		if !sourceExtRe.MatchString(last) {
+		if !sourceExtRe.MatchString(last) && !(recursive(words) && repoDir(last)) {
 			return nil
 		}
 		files = append(files, path.Clean(last))
 	}
 	return files
+}
+
+// recursive reports whether a grep's flags search directories (-r, -R,
+// --recursive; rg, ag and ack always do).
+func recursive(words []string) bool {
+	switch words[0] {
+	case "rg", "ag", "ack":
+		return true
+	}
+	for _, w := range words[1:] {
+		if w == "--recursive" || (strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.ContainsAny(w, "rR")) {
+			return true
+		}
+	}
+	return false
+}
+
+// repoDir reports whether p names a directory of the repository: ".", or a
+// relative path with no extension (todo/, internal/x).
+func repoDir(p string) bool {
+	if p == "." || p == "./" {
+		return true
+	}
+	return !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "$") && path.Ext(strings.TrimSuffix(p, "/")) == ""
+}
+
+// VerifyVacuous is the category of the finding VerifyVacuousChecks raises for
+// a verify command that exits 0 whatever happens.
+const VerifyVacuous = "verify_vacuous"
+
+// vacuousTailRe is a command ending that makes its exit status 0 always: a
+// || true, a pipe into true or cat (a pipeline's status is its last stage's
+// under sh), or a ; true / ; exit 0.
+var vacuousTailRe = regexp.MustCompile(`(\|\|\s*(true|:|exit\s+0)|[^|]\|\s*(true|:|cat)|;\s*(true|:|exit\s+0))\s*$`)
+
+// VerifyVacuousChecks reports acceptance criteria whose verify command can
+// never fail, so it proves nothing: the criterion passes whatever the code
+// does. Blocking on the PRD review, like verify_source_grep.
+func VerifyVacuousChecks(initiativeID string, reqs []domain.Requirement) []domain.Finding {
+	var out []domain.Finding
+	for _, r := range reqs {
+		for i, ac := range r.AcceptanceCriteria {
+			if !ac.MachineCheckable() || !vacuousTailRe.MatchString(unquoted(strings.TrimSpace(ac.Verify))) {
+				continue
+			}
+			out = append(out, domain.Finding{
+				InitiativeID: initiativeID, Severity: domain.SeverityHigh, Confidence: domain.ConfidenceHigh, Category: VerifyVacuous,
+				Finding:        fmt.Sprintf("%s acceptance criterion %d: the verify command ends so that it exits 0 whatever happens, so it cannot fail", r.Code, i+1),
+				Evidence:       strings.TrimSpace(ac.Verify),
+				Impact:         "the criterion passes whether or not the code does what it says",
+				Recommendation: "drop the trailing || true, | true, | cat or ; true so the command's exit status is the check's",
+				TargetType:     "requirement", TargetID: r.ID,
+			})
+		}
+	}
+	return out
 }
 
 // unquoted is c with the text inside quotes removed (the quotes kept).
