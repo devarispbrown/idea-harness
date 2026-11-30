@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/devarispbrown/idea-harness/internal/fsdiff"
+	"go/scanner"
+	"go/token"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -248,7 +251,15 @@ func shortHash(s string) string {
 // no-progress rule: the code or category, the file, and a hash of the message
 // with its numbers (line numbers, counts) and spacing removed. Two rounds that
 // both say "correctness" about different things are different findings.
+//
+// A verify_hollow finding is named by its category and file alone: it judges
+// the test in that file, and the reviewer words it differently every round
+// (real run 15c), so a message hash made the same unaddressed test look new
+// and cost a round before the park.
 func findingIdentity(f domain.Finding) string {
+	if f.Category == "verify_hollow" {
+		return findingKey(f) + "@" + normalizeFindingPath(f.Path, "")
+	}
 	msg := strings.ToLower(strings.Join(strings.Fields(f.Finding), " "))
 	return findingKey(f) + "@" + normalizeFindingPath(f.Path, "") + "#" + shortHash(apNumbers.ReplaceAllString(msg, "0"))
 }
@@ -506,8 +517,9 @@ func (e *Engine) hollowRoundSpent(ctx context.Context, cs *domain.ChangeSet) hol
 // it as verified). A file in the new change set with the same content as one
 // the earlier findings named (or, when they named none, as one of that
 // round's test files), under any path, is unaddressed. A patch that cannot be
-// read counts as unaddressed: keep the finding. A cosmetic edit changes the
-// content and passes this check; a critical finding stays blocking anyway.
+// read counts as unaddressed: keep the finding. Content is compared by its
+// code shape too, so respacing the test or adding a comment does not count
+// as addressing it.
 func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 	if !hr.Spent || hr.Prior == nil {
 		return false
@@ -524,14 +536,77 @@ func (e *Engine) hollowUnaddressed(hr hollowRound, patch *fsdiff.Patch) bool {
 		p := normalizeFindingPath(fc.Path, "")
 		if fc.Digest != "" && (hr.Files[p] || (len(hr.Files) == 0 && testFileRe.MatchString(p))) {
 			flagged[fc.Digest] = true
+			if k := e.codeShape(fc); k != "" {
+				flagged[k] = true
+			}
 		}
 	}
 	for _, fc := range patch.Files {
+		if fc.Digest == "" {
+			continue
+		}
 		if flagged[fc.Digest] {
+			return true
+		}
+		if k := e.codeShape(fc); k != "" && flagged[k] {
 			return true
 		}
 	}
 	return false
+}
+
+// codeShape is a key for a file's content with layout and comments removed
+// (Go: its token stream; any other file: its words, with //, /* */ or #
+// comments stripped by its extension and trailing commas dropped), so a
+// cosmetic edit to a flagged test (respacing it, adding a comment) leaves it
+// the same test. Python docstrings are code here, not comments. "" when the
+// content cannot be read.
+func (e *Engine) codeShape(fc domain.FileChange) string {
+	if fc.Digest == "" || e.contentBlobs() == nil {
+		return ""
+	}
+	data, err := e.contentBlobs().Get(fc.Digest)
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	if strings.HasSuffix(fc.Path, ".go") {
+		var sc scanner.Scanner
+		fset := token.NewFileSet()
+		sc.Init(fset.AddFile("", fset.Base(), len(data)), data, nil, 0) // comments skipped
+		type tk struct {
+			tok token.Token
+			lit string
+		}
+		var toks []tk
+		for {
+			_, tok, lit := sc.Scan()
+			if tok == token.EOF {
+				break
+			}
+			if tok == token.SEMICOLON {
+				continue // a newline and a ; are the same statement break
+			}
+			toks = append(toks, tk{tok, lit})
+		}
+		for i, t := range toks {
+			if t.tok == token.COMMA && i+1 < len(toks) {
+				switch toks[i+1].tok {
+				case token.RBRACE, token.RPAREN, token.RBRACK:
+					continue // a trailing comma is layout: gofmt adds it when a list wraps
+				}
+			}
+			b.WriteString(t.tok.String())
+			b.WriteByte(' ')
+			b.WriteString(t.lit)
+			b.WriteByte('\n')
+		}
+	} else {
+		text := stripComments(string(data), commentStyleFor(fc.Path))
+		b.WriteString(layoutFree(text))
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return "shape:" + hex.EncodeToString(sum[:])
 }
 
 // findingCriterionRe finds the criterion a finding names: "REQ-1 criterion 2".
@@ -704,4 +779,82 @@ func stripControl(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// layoutFree is text with every space removed and a comma before a closing
+// bracket dropped. Joining two words can only make two different files look
+// the same, which keeps a finding blocking (fail closed), never the reverse.
+func layoutFree(text string) string {
+	text = strings.Join(strings.Fields(text), "")
+	return trailingCommaRe.ReplaceAllString(text, "$1")
+}
+
+// trailingCommaRe is a comma before a closing bracket.
+var trailingCommaRe = regexp.MustCompile(`,([)\]}])`)
+
+// commentStyleFor is how a file type writes comments: "c" for // and /* */,
+// "hash" for #, "dash" for --, "" for none known.
+func commentStyleFor(p string) string {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".kt", ".kts", ".cs", ".rs", ".swift",
+		".scala", ".c", ".h", ".cc", ".cpp", ".hpp", ".php", ".dart", ".groovy", ".gradle", ".zig",
+		".fs", ".fsx", ".m", ".mm", ".vue", ".svelte", ".sol":
+		return "c"
+	case ".py", ".rb", ".sh", ".bash", ".zsh", ".ex", ".exs", ".r", ".pl", ".pm", ".t", ".ps1",
+		".nim", ".jl", ".cr", ".yml", ".yaml", ".toml", ".tf":
+		return "hash"
+	case ".lua", ".sql", ".hs", ".elm", ".ada", ".adb":
+		return "dash"
+	}
+	// Unknown types keep their comments: failing closed here would treat
+	// every edit to such a test as no change, so a real fix could never
+	// clear the finding.
+	return ""
+}
+
+// stripComments removes the comments of style from src, outside single,
+// double and backtick quotes (a backslash escapes the next byte in a quote).
+// It is a scan, not a lexer: enough to tell a comment edit from a code edit.
+func stripComments(src, style string) string {
+	if style == "" {
+		return src
+	}
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if quote != 0 {
+			b.WriteByte(ch)
+			switch {
+			case ch == '\\' && i+1 < len(src):
+				i++
+				b.WriteByte(src[i])
+			case ch == quote:
+				quote = 0
+			}
+			continue
+		}
+		switch {
+		case ch == '\'' || ch == '"' || ch == '`':
+			quote = ch
+			b.WriteByte(ch)
+		case style == "hash" && ch == '#',
+			style == "c" && ch == '/' && i+1 < len(src) && src[i+1] == '/',
+			style == "dash" && ch == '-' && i+1 < len(src) && src[i+1] == '-':
+			for i < len(src) && src[i] != '\n' {
+				i++
+			}
+			b.WriteByte('\n')
+		case style == "c" && ch == '/' && i+1 < len(src) && src[i+1] == '*':
+			end := strings.Index(src[i+2:], "*/")
+			if end < 0 {
+				return b.String()
+			}
+			i += end + 3
+			b.WriteByte(' ')
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
 }
