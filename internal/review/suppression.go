@@ -624,3 +624,45 @@ func DetectSuppression(files []SuppressionFile) SuppressionReport {
 	})
 	return rep
 }
+
+// TestCountDelta is the number of test functions (Go Test/Benchmark/Fuzz
+// functions, JS/TS it/test titles, Python test_ functions) a change set adds
+// minus the number it removes, counted the way DetectSuppression decides a
+// test was removed: a Go test by package directory and name, a JS or Python
+// test by name, so a test moved between files counts as neither. Subtests
+// (t.Run, table rows) are not counted. known is false when a test file's base
+// or post-image could not be read: the count would be a guess, so the caller
+// shows none.
+func TestCountDelta(files []SuppressionFile) (delta int, known bool) {
+	type langName struct {
+		l    lang
+		dir  string
+		name string
+	}
+	before, after := map[langName]bool{}, map[langName]bool{}
+	add := func(set map[langName]bool, p, content string) {
+		l := langOf(p)
+		for name := range testNames(p, content) {
+			k := langName{l, "", name}
+			if l == langGo {
+				k.dir = path.Dir(p)
+			}
+			set[k] = true
+		}
+	}
+	for _, f := range files {
+		if excludedPath(f.Path) || testNamePatterns[langOf(f.Path)] == nil || !isTestFile(f.Path) {
+			continue
+		}
+		if (f.HasBase && !f.BaseKnown) || (!f.Deleted && !f.PostKnown) {
+			return 0, false
+		}
+		if f.HasBase {
+			add(before, f.Path, f.Base)
+		}
+		if !f.Deleted {
+			add(after, f.Path, f.Post)
+		}
+	}
+	return len(after) - len(before), true
+}

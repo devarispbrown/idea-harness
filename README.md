@@ -113,7 +113,7 @@ Hotspots  (read these first)
   suppression      none open
   verify tamper    none open
   protected paths  none open
-  test count       not measured
+  test count       +0
 
 Spend
   $0.00 measured, 0.0 agent minutes unmeasured (the agent reported no cost)

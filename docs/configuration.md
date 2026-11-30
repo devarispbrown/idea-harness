@@ -1179,7 +1179,10 @@ release waiting for approval, change sets awaiting review), and `idea resolve <i
 the item's action. `idea release show` prints the report again. The report lists, per requirement,
 what was verified and with which command and exit code or manual reason, the commits (harness
 commits are unsigned), parked tasks with their reasons, the hotspots (open suppression and tamper
-findings, files that run automatically; the test-count delta is not measured), the spend (measured
+findings, files that run automatically, and the test-count delta: test functions added minus removed
+across the applied change sets -- Go `Test`/`Benchmark`/`Fuzz` functions, JS/TS `it`/`test` titles and
+Python `test_` functions, not subtests -- or "not measured" when a test file's content before or
+after a change set could not be read), the spend (measured
 dollars and the agent minutes whose cost was not reported) against the caps, how the branch ended,
 and the inbox count. A task whose change set changed nothing because every requirement it
 implements already passes its machine criteria is closed as satisfied (journal event

@@ -327,8 +327,11 @@ func TestAutopilotReportCriteria(t *testing.T) {
 	if rep.Requirements[0].Status != "needs_you" {
 		t.Fatalf("requirement status = %s, want needs_you", rep.Requirements[0].Status)
 	}
-	if !rep.Demo || !rep.CommitsUnsigned || rep.Hotspots.TestCountDelta != nil {
-		t.Fatalf("demo %v, unsigned %v, delta %v", rep.Demo, rep.CommitsUnsigned, rep.Hotspots.TestCountDelta)
+	if !rep.Demo || !rep.CommitsUnsigned {
+		t.Fatalf("demo %v, unsigned %v", rep.Demo, rep.CommitsUnsigned)
+	}
+	if d := rep.Hotspots.TestCountDelta; d == nil || *d != 0 || rep.TestCountDelta == nil || *rep.TestCountDelta != 0 {
+		t.Fatalf("test count delta = %v / %v, want 0 (the demo change adds no tests)", d, rep.TestCountDelta)
 	}
 	if rep.Hotspots.Suppression == nil || rep.Hotspots.Tamper == nil || rep.Hotspots.ProtectedPaths == nil {
 		t.Fatal("hotspot lists must be empty arrays, not null")

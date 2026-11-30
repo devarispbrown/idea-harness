@@ -12,6 +12,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/config"
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/git"
+	"github.com/devarispbrown/idea-harness/internal/review"
 )
 
 // The run report, the status read behind `idea watch`, and the notification
@@ -78,9 +79,11 @@ type ReportHotspots struct {
 	// does not check what the criterion says, and verify_hollow doubts raised
 	// after a task's one verify_hollow round. Advisory: they never blocked a task.
 	WeakVerify []string `json:"weak_verify"`
-	// TestCountDelta is nil: the harness does not measure the number of tests
-	// before and after a release yet, and the report says so rather than
-	// printing a zero.
+	// TestCountDelta is test functions added minus test functions removed
+	// across the release's applied change sets (review.TestCountDelta). It is
+	// nil when nothing was applied, or when a test file's content before or
+	// after a change set could not be read: the report says "not measured"
+	// rather than printing a guess.
 	TestCountDelta *int `json:"test_count_delta"`
 }
 
@@ -102,6 +105,10 @@ func (e *Engine) fillReport(ctx context.Context, initiativeID string, rep *Autop
 	if rep.Hotspots, err = e.reportHotspots(ctx, initiativeID, apFold(entries)); err != nil {
 		return err
 	}
+	if rep.Hotspots.TestCountDelta, err = e.releaseTestCountDelta(ctx, initiativeID); err != nil {
+		return err
+	}
+	rep.TestCountDelta = rep.Hotspots.TestCountDelta
 	rg := &relGit{e: e, ini: ini}
 	rep.Merge = e.releaseMerge(ctx, ini, entries, rg)
 	items, err := e.inboxFor(ctx, ini, rep, entries, rg)
@@ -509,4 +516,57 @@ func (e *Engine) latestVerifyRuns(ctx context.Context, initiativeID string) (map
 		}
 	}
 	return out, nil
+}
+
+// releaseTestCountDelta sums review.TestCountDelta over the initiative's
+// applied change sets. Each applied set's base is the tree the sets before it
+// left, so the sum is the release's net change. nil when nothing was applied,
+// or when any test file's content could not be read (a patch, a post-image
+// withheld by the secret sweep, or a base no longer in the blob store).
+func (e *Engine) releaseTestCountDelta(ctx context.Context, initiativeID string) (*int, error) {
+	sets, err := e.db.ListChangeSets(ctx, initiativeID)
+	if err != nil {
+		return nil, err
+	}
+	if e.contentBlobs() == nil {
+		return nil, nil
+	}
+	readPost := func(fc domain.FileChange) (string, bool) {
+		if fc.RedactedDigest != "" {
+			return "", false
+		}
+		d, err := e.contentBlobs().Get(fc.Digest)
+		return string(d), err == nil
+	}
+	readBase := func(fc domain.FileChange) (string, bool) {
+		d, ok := e.rawBaseContent(fc)
+		return string(d), ok
+	}
+	total, applied := 0, false
+	for i := range sets {
+		if sets[i].Status != domain.ChangeSetApplied {
+			continue
+		}
+		applied = true
+		patch, err := e.loadPatch(&sets[i])
+		if err != nil {
+			return nil, nil
+		}
+		// Only test files are read: the report is rebuilt on every status poll.
+		var tests []domain.FileChange
+		for _, fc := range patch.Files {
+			if review.IsTestFile(fc.Path) {
+				tests = append(tests, fc)
+			}
+		}
+		d, known := review.TestCountDelta(suppressionInputs(tests, readPost, readBase))
+		if !known {
+			return nil, nil
+		}
+		total += d
+	}
+	if !applied {
+		return nil, nil
+	}
+	return &total, nil
 }

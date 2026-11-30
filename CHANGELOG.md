@@ -169,6 +169,14 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Changed
 
+- **The autopilot run report measures the test-count delta.** The hotspots line "test count" said
+  "not measured" on every run. It now shows test functions added minus test functions removed across
+  the release's applied change sets (`report.hotspots.test_count_delta` and the release report's
+  `test_count_delta`): Go `Test`/`Benchmark`/`Fuzz` functions keyed by package, JS/TS `it`/`test`
+  titles and Python `test_` functions, counted like the removed-test check so a test moved between
+  files counts as neither. Subtests and table rows are not counted. It stays "not measured" (null)
+  when nothing was applied or when a test file's content before or after a change set could not be
+  read. Real run 16 now reports `+6`.
 - **The CLI is consolidated to 26 top-level commands (milestone 10, slice S6).** `idea help` listed
   61 commands (112 rows with their sub-commands); it now lists the loop: `init`, `new`, `run`,
   `watch`, `status`, `inbox`, `resolve`, `approve`, `reject`, `verify`, `revert`, `release`, `pr`,

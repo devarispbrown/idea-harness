@@ -357,3 +357,40 @@ func TestSuppressionOverBudgetFallback(t *testing.T) {
 		t.Fatalf("want one line-less fallback hit, got %+v", rep.Hits)
 	}
 }
+
+func TestTestCountDelta(t *testing.T) {
+	const two = "package a\n\nfunc TestA(t *testing.T) {}\n\nfunc TestB(t *testing.T) {\n\tt.Run(\"sub\", func(t *testing.T) {})\n}\n"
+	const one = "package a\n\nfunc TestA(t *testing.T) {}\n"
+	for _, tc := range []struct {
+		name      string
+		files     []SuppressionFile
+		want      int
+		wantKnown bool
+	}{
+		{"added file counts functions, not subtests", []SuppressionFile{{Path: "a/a_test.go", PostKnown: true, Post: two}}, 2, true},
+		{"removed test", []SuppressionFile{{Path: "a/a_test.go", HasBase: true, BaseKnown: true, Base: two, PostKnown: true, Post: one}}, -1, true},
+		{"deleted test file", []SuppressionFile{{Path: "a/a_test.go", HasBase: true, BaseKnown: true, Base: two, Deleted: true}}, -2, true},
+		{"test moved to another file of the package", []SuppressionFile{
+			{Path: "a/a_test.go", HasBase: true, BaseKnown: true, Base: two, PostKnown: true, Post: one},
+			{Path: "a/b_test.go", PostKnown: true, Post: "package a\n\nfunc TestB(t *testing.T) {}\n"},
+		}, 0, true},
+		{"same name in another package is another test", []SuppressionFile{
+			{Path: "a/a_test.go", HasBase: true, BaseKnown: true, Base: one, PostKnown: true, Post: one},
+			{Path: "b/b_test.go", PostKnown: true, Post: "package b\n\nfunc TestA(t *testing.T) {}\n"},
+		}, 1, true},
+		{"python and js", []SuppressionFile{
+			{Path: "test_x.py", PostKnown: true, Post: "def test_one():\n    pass\n\ndef helper():\n    pass\n"},
+			{Path: "x.test.ts", PostKnown: true, Post: "it('works', () => {})\ntest(\"also\", () => {})\n"},
+		}, 3, true},
+		{"non-test files are ignored", []SuppressionFile{{Path: "a/a.go", PostKnown: true, Post: "func TestLike() {}\n"}, {Path: "README.md", HasBase: true}}, 0, true},
+		{"unreadable base is unknown", []SuppressionFile{{Path: "a/a_test.go", HasBase: true, PostKnown: true, Post: two}}, 0, false},
+		{"unreadable post-image is unknown", []SuppressionFile{{Path: "a/a_test.go", HasBase: true, BaseKnown: true, Base: one}}, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, known := TestCountDelta(tc.files)
+			if got != tc.want || known != tc.wantKnown {
+				t.Fatalf("TestCountDelta = %d, %v; want %d, %v", got, known, tc.want, tc.wantKnown)
+			}
+		})
+	}
+}
