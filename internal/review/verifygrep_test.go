@@ -23,6 +23,18 @@ func TestSourceGrepOnly(t *testing.T) {
 		{"grep -q x $(ls *.go)", false},
 		{"grep -c TODO todo/todo.go > /tmp/n", false},
 		{"", false},
+		// Review: spellings a model writes that must still be caught.
+		{"grep -qE 'Shuffle|Sample' todo/todo.go", true},
+		{"grep -q 'List<T>' src/list.ts", true},
+		{"grep -q '`json:\"id\"`' item.go", true},
+		{"grep -q Item main.go 2>/dev/null", true},
+		{"grep -q Item main.go && true", true},
+		{"cd todo && grep -q Shuffle todo.go", true},
+		{"git grep -q Shuffle -- todo/todo.go", true},
+		// A pattern ending in .go with no file reads stdin.
+		{"grep -q 'main.go'", false},
+		{"go run . | grep -q 'main.go'", false},
+		{"true", false},
 	} {
 		if got := SourceGrepOnly(tc.cmd); (len(got) > 0) != tc.flag {
 			t.Errorf("SourceGrepOnly(%q) = %v, want flagged=%v", tc.cmd, got, tc.flag)

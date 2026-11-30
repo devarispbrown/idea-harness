@@ -54,33 +54,60 @@ func VerifySourceGrepChecks(initiativeID string, reqs []domain.Requirement) []do
 
 var (
 	// grepWordRe is a text-search command, optionally negated.
-	grepWordRe = regexp.MustCompile(`^(!\s+)?(grep|egrep|fgrep|rg|ag|ack)\s`)
+	grepWordRe = regexp.MustCompile(`^(!\s+)?(git\s+grep|grep|egrep|fgrep|rg|ag|ack)\s`)
 	// sourceExtRe is a source file a grep reads.
-	sourceExtRe = regexp.MustCompile(`\.(go|py|js|jsx|ts|tsx|mjs|cjs|rb|rs|java|kt|kts|cs|php|c|h|cc|cpp|hpp|swift|scala|ex|exs|dart|vue|svelte)$`)
+	sourceExtRe = regexp.MustCompile(`\.(go|py|js|jsx|ts|tsx|mjs|cjs|rb|rs|java|kt|kts|cs|php|c|h|cc|cpp|hpp|swift|scala|ex|exs|dart|vue|svelte|sh|sql|proto)$`)
+	// quietRedirectRe is a redirect that only silences a grep.
+	quietRedirectRe = regexp.MustCompile(`\s[12]?>\s*/dev/null|\s2>&1`)
 )
 
 // SourceGrepOnly returns the source files cmd searches when cmd is nothing but
 // text searches over source files: every segment joined by && || ; is a grep
-// family command whose last word is a source file. A pipe, a command
-// substitution, a redirect or any other command makes it something else, and
-// nil is returned; so does a grep over docs, output or a test log.
+// family command whose last operand is a source file, or a no-op (true, :,
+// echo, cd) that cannot make the check stronger. A pipe, a command
+// substitution, a redirect other than to /dev/null, or any other command
+// makes it something else, and nil is returned; so does a grep over docs,
+// output or a test log. Quoted text (a pattern such as 'Shuffle|Sample') is
+// not read as shell syntax.
 func SourceGrepOnly(cmd string) []string {
 	c := strings.TrimSpace(cmd)
-	if c == "" || !onlyOrOperators(c) {
+	if c == "" {
+		return nil
+	}
+	bare := quietRedirectRe.ReplaceAllString(" "+unquoted(c), " ")
+	if strings.ContainsAny(bare, "`<>") || strings.Contains(bare, "$(") ||
+		strings.Contains(strings.ReplaceAll(bare, "||", ""), "|") {
 		return nil
 	}
 	var files []string
 	for _, seg := range splitSequence(c) {
-		seg = strings.TrimSpace(seg)
-		if seg == "" {
+		seg = strings.TrimSpace(quietRedirectRe.ReplaceAllString(" "+seg, " "))
+		words := shellWords(seg)
+		if len(words) == 0 {
 			continue
+		}
+		switch words[0] {
+		case "true", ":", "echo", "cd", "printf":
+			continue // cannot make the check stronger
 		}
 		if !grepWordRe.MatchString(seg + " ") {
 			return nil
 		}
-		words := strings.Fields(seg)
-		last := strings.Trim(words[len(words)-1], `'"`)
-		if len(words) < 3 || !sourceExtRe.MatchString(last) || strings.HasPrefix(last, "-") {
+		var operands []string
+		for _, w := range words[1:] {
+			if w == "grep" && words[0] == "git" {
+				continue
+			}
+			if !strings.HasPrefix(w, "-") && w != "!" {
+				operands = append(operands, w)
+			}
+		}
+		// A pattern and at least one file: `grep -q 'main.go'` reads stdin.
+		if len(operands) < 2 || words[0] == "!" && len(operands) < 3 {
+			return nil
+		}
+		last := operands[len(operands)-1]
+		if !sourceExtRe.MatchString(last) {
 			return nil
 		}
 		files = append(files, path.Clean(last))
@@ -88,13 +115,61 @@ func SourceGrepOnly(cmd string) []string {
 	return files
 }
 
-// onlyOrOperators reports whether every | in c is part of ||, and c has no
-// other character SourceGrepOnly refuses.
-func onlyOrOperators(c string) bool {
-	if strings.ContainsAny(c, "`<>") || strings.Contains(c, "$(") {
-		return false
+// unquoted is c with the text inside quotes removed (the quotes kept).
+func unquoted(c string) string {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(c); i++ {
+		ch := c[i]
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+				b.WriteByte(ch)
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+			b.WriteByte(ch)
+		default:
+			b.WriteByte(ch)
+		}
 	}
-	return !strings.Contains(strings.ReplaceAll(c, "||", ""), "|")
+	return b.String()
+}
+
+// shellWords splits seg into words, keeping quoted text in one word without
+// its quotes. It is enough for the flags and operands of a grep, not a shell.
+func shellWords(seg string) []string {
+	var out []string
+	var cur strings.Builder
+	var quote byte
+	in := false
+	for i := 0; i < len(seg); i++ {
+		ch := seg[i]
+		switch {
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(ch)
+			}
+		case ch == '\'' || ch == '"':
+			quote, in = ch, true
+		case ch == ' ' || ch == '\t':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteByte(ch)
+			in = true
+		}
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	return out
 }
 
 // splitSequence splits c on && || ; and newline, outside quotes.
