@@ -2318,7 +2318,7 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 	// refusing to accept it. Empty is allowed for initiatives parked before the
 	// reason was recorded.
 	switch ini.JudgmentReason {
-	case "", domain.JudgmentPlanReview:
+	case "", domain.JudgmentPlanReview, domain.JudgmentPlanGate:
 	case domain.JudgmentBudget:
 		return "", preconditionf("this initiative stopped at its spending cap; raise the cap with `idea budget %s --set <usd>` first", initiativeID)
 	default:

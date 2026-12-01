@@ -378,6 +378,16 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 			res = &DriveResult{Outcome: DriveBusy}
 		case act == "parked":
 			res, err = e.apParkedResult(ctx, initiativeID)
+		case act == "resolve prd-gate" || act == "resolve plan-gate":
+			// The gate's stop, before the "resolve plan" prefix below: a plan
+			// that passed its review has no defect to regenerate it for. Real
+			// check 2026-12-01: plan_gate re-planned a converged plan once (a
+			// wasted model call) before it parked.
+			ini, gerr := e.db.GetInitiative(ctx, initiativeID)
+			if gerr != nil {
+				return nil, gerr
+			}
+			return &DriveResult{Outcome: DriveParked, Reason: ini.JudgmentReason, Why: apGateWhy(ini.JudgmentReason)}, nil
 		case strings.HasPrefix(act, "resolve plan"):
 			res, err = e.apReplan(ctx, initiativeID, act)
 		case strings.HasPrefix(act, "resolve"):
@@ -1297,4 +1307,17 @@ func apFailureText(summary, signals []string) string {
 		return strings.Join(signals, ", ")
 	}
 	return strings.Join(append(append([]string(nil), summary...), extra...), "; ")
+}
+
+// apGateWhy says what a gate stop waits for, for the run's park record and
+// its status line: the artifact passed its review, and the project's gate
+// keeps the approval for a person.
+func apGateWhy(reason domain.JudgmentReason) string {
+	switch reason {
+	case domain.JudgmentPRDGate:
+		return "autopilot.prd_gate is on: the PRD passed its review and waits for your approval (`idea approve PRD`, or `idea reject PRD` to regenerate it)"
+	case domain.JudgmentPlanGate:
+		return "autopilot.plan_gate is on: the plan passed its review and waits for your approval (`idea approve PLAN`, or `idea reject PLAN` to regenerate it)"
+	}
+	return ""
 }

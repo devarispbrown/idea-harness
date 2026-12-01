@@ -3,6 +3,7 @@ package workflow
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
@@ -33,5 +34,19 @@ func TestAutopilotReportTestCountDelta(t *testing.T) {
 	}
 	if d := rep.TestCountDelta; d == nil || *d != 4 {
 		t.Fatalf("report test count delta = %v, want 4", d)
+	}
+}
+
+// TestReviewVerifyCommandKeepsEveryLine is real run 17: a verify command whose
+// expected output spans two lines reached the reviewer cut after the first, and
+// was reported as a weak command "truncated mid-string".
+func TestReviewVerifyCommandKeepsEveryLine(t *testing.T) {
+	multi := "test \"$(go run ./cmd/todo --pending a b c)\" = \"2 b\n3 c\""
+	got := reviewVerifyCommand(multi)
+	if !strings.Contains(got, multi) || !strings.Contains(got, "```") {
+		t.Fatalf("reviewVerifyCommand(multi-line) = %q; want the whole command, fenced", got)
+	}
+	if got := reviewVerifyCommand("  go test ./...  "); got != "go test ./..." {
+		t.Fatalf("reviewVerifyCommand(one line) = %q", got)
 	}
 }

@@ -920,8 +920,10 @@ paths:
         regenerate; approving locks in an incomplete graph and leaves a blocking finding that
         wedges completion), `resolve plan` (the plan review raised blocking findings - approve or
         regenerate), `resolve verification` (a requirement was failed after completion -
-        re-verify) and `resolve budget` (the initiative reached its spending cap - raise it with
-        `PUT .../budget`, which returns the initiative to where it stopped). A bare `resolve`, with no reason, is what an initiative parked before the reason was
+        re-verify), `resolve budget` (the initiative reached its spending cap - raise it with
+        `PUT .../budget`, which returns the initiative to where it stopped), and `resolve prd-gate`
+        / `resolve plan-gate` (autopilot's `prd_gate` / `plan_gate` is on: the PRD or plan passed
+        its review and waits for a person's approval; nothing is open). A bare `resolve`, with no reason, is what an initiative parked before the reason was
         recorded reports - every initiative parked in 0.3.0 or earlier included; clients should
         render it as "see `idea status`" rather than guessing.
 
@@ -6355,10 +6357,16 @@ components:
           description: |
             Unique in the project and stable: `<initiative id>:<kind>:<ref>`, for example
             `01HX…:decision:DEC-3`, `01HX…:question:<question id>`, `01HX…:finding:<finding id>`,
-            `01HX…:review:CHG-2`, `01HX…:parked:TASK-2`, `01HX…:manual:REQ-1#0` and
-            `01HX…:release`. The CLI also accepts the form without the initiative prefix when it
+            `01HX…:review:CHG-2`, `01HX…:parked:TASK-2`, `01HX…:manual:REQ-1#0`,
+            `01HX…:approval:PRD` / `01HX…:approval:PLAN` and `01HX…:release`. The CLI also accepts the form without the initiative prefix when it
             names one item.
-        kind: { type: string, enum: [decision, question, finding, parked_task, manual_criterion, release, change_set] }
+        kind:
+          type: string
+          enum: [decision, question, finding, parked_task, manual_criterion, release, change_set, approval]
+          description: |
+            `approval` is a PRD or plan stopped at `autopilot.prd_gate` / `plan_gate`: it passed its
+            review and waits for a person. Its one action approves it (`.../approve` or
+            `.../approve-plan`); `reason` is `prd_gate` or `plan_gate`.
         initiative_id: { type: string }
         title: { type: string }
         detail: { type: string }
@@ -6752,7 +6760,11 @@ components:
         `fix_rounds_exhausted` (a task used its rounds, or a round made no progress),
         `cap_hit` (the round or agent-minute cap) and `hard_stop` (a credential, `path_escape`,
         `host_exec` or `blob_digest_mismatch`); the park record names the task and the cause.
-      enum: [prd_review, plan_dependencies, plan_review, verification, budget_exceeded, fix_rounds_exhausted, cap_hit, hard_stop]
+        `prd_gate` and `plan_gate` are autopilot's gate stops (`autopilot.prd_gate` /
+        `autopilot.plan_gate`): the PRD or plan passed its review, nothing is open, and it waits
+        for a person's approval (`POST .../approve` / `.../approve-plan`), which releases the run.
+        Regenerating (`.../revise`, `.../revise-plan`) is accepted too.
+      enum: [prd_review, plan_dependencies, plan_review, verification, budget_exceeded, fix_rounds_exhausted, cap_hit, hard_stop, prd_gate, plan_gate]
 
     TrustLevel:
       type: string

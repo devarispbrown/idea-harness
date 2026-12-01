@@ -89,3 +89,34 @@ func TestBuildGuidanceTerminalState(t *testing.T) {
 		})
 	}
 }
+
+// A gate stop (autopilot.prd_gate / plan_gate) is a passed review waiting for a
+// person, not a review that did not converge: the guidance says approve, and
+// never names findings that do not exist.
+func TestBuildGuidanceGateStops(t *testing.T) {
+	for reason, action := range map[domain.JudgmentReason]string{
+		domain.JudgmentPRDGate:  "Approve the PRD",
+		domain.JudgmentPlanGate: "Approve the execution plan",
+	} {
+		g := BuildGuidance(domain.Initiative{Status: domain.InitiativeNeedsHumanJudgment, JudgmentReason: reason}, Understanding{}, nil, false)
+		if g.Action != action || strings.Contains(g.Why, "converge") || strings.Contains(g.Why, "findings") {
+			t.Errorf("%s: guidance = %+v; want %q with no review-failure wording", reason, g, action)
+		}
+	}
+}
+
+// A park's status carries its reason ("needs_human_judgment:plan_gate"). The
+// title used to fall back to "Phase completed: <raw>", which the UI then put
+// behind its own "Phase completed" badge.
+func TestHumanizePhaseTransitionReason(t *testing.T) {
+	for op, want := range map[string]string{
+		"running->needs_human_judgment:plan_gate": "Ready for your judgment (plan gate)",
+		"running->needs_human_judgment":           "Ready for your judgment",
+		"running->plan_approved":                  "Plan approved",
+		"running->some_new_status":                "some_new_status",
+	} {
+		if got := humanizePhaseTransition(op); got != want {
+			t.Errorf("humanizePhaseTransition(%q) = %q, want %q", op, got, want)
+		}
+	}
+}

@@ -1243,7 +1243,9 @@ CHG-n`; `parked` means nothing automatic is left):
   dependency cycle, a task traced to no requirement, an unresolved dependency) is regenerated once
   and, if it is still blocked, the run parks on `plan_review`; a PRD whose review does not converge
   parks on `prd_review`. `prd_gate: true` and `plan_gate: true` stop there even when the review
-  passes, for `idea approve PRD` / `idea approve PLAN`; approving releases the driver.
+  passes, for `idea approve PRD` / `idea approve PLAN`; approving releases the driver. A gate stop
+  has its own reason (`prd_gate`, `plan_gate`), so nothing reports it as a review that failed, and
+  the Inbox lists it as an `approval` item; autopilot does not regenerate a plan held at the gate.
 - **Each change set.** Right after the adversarial review, one decision point
   (`Engine.CanAutoApprove`) says whether the change set is clean: no open blocking finding, build
   and tests passing, every acceptance criterion's `verify` command passing, nothing denied, no

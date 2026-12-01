@@ -186,6 +186,11 @@ func apStateOf(ini domain.Initiative, st apState, rep *AutopilotReport, enabled,
 		if reason == "" {
 			reason = ini.JudgmentReason
 		}
+		if g := apGateWhy(reason); why == "" && g != "" {
+			// A gate stop is not a park on something that went wrong: say what
+			// it waits for, not "parked on plan_gate: see `idea inbox`".
+			return "parked", g
+		}
 		if why == "" {
 			why = "see `idea inbox`"
 		}

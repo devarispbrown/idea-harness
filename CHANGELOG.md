@@ -228,6 +228,21 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A `prd_gate` or `plan_gate` stop says what it is, and the Inbox lists it.** The gate parked on
+  `prd_review` / `plan_review`, so `idea run`, `idea status`, MCP and Slack said the review "did not
+  converge" or "raised blocking findings" for a PRD or plan that had passed, the Inbox (CLI and UI)
+  said "Nothing needs you" while the run waited on you, and autopilot regenerated a plan that had
+  passed its review once before parking. A gate stop now has its own judgment reason, `prd_gate` or
+  `plan_gate`, and `/next` token, `resolve prd-gate` or `resolve plan-gate`; the Inbox has a new
+  `approval` item whose one action approves; the Define and Plan pages lead with Approve; autopilot
+  parks without re-planning. After `idea approve` under autopilot the CLI says the run carries on
+  by itself instead of `idea run --until-done`, and the Plan page no longer says each task pauses
+  for review under autopilot.
+- **A park in the timeline no longer reads "Phase completed: Phase completed:
+  needs_human_judgment:plan_review".** It reads "Ready for your judgment (plan review)".
+- **A verify command that spans lines reaches the change-set reviewer whole.** It was cut after its
+  first line, so in real run 17 a passing `test "$(…)" = "2 b<newline>3 c"` was reported as a weak
+  verify command "truncated mid-string".
 - **A finished autopilot run no longer shows "1 item may be invalid since DEC-n changed".** When
   autopilot answered a design decision before the plan, the requirements that cite it were marked
   stale, and nothing ever cleared the mark: real run 16 merged with an empty inbox and the banner on

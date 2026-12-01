@@ -6,6 +6,7 @@ import type { InboxItem, InboxKind } from "./autopilotApi";
 export const INBOX_EMPTY = "Nothing needs you.";
 
 const KIND_LABEL: Record<InboxKind, string> = {
+  approval: "Approval",
   release: "Release",
   parked_task: "Parked task",
   change_set: "Change set",
@@ -26,7 +27,8 @@ export function kindLabel(kind: string): string {
 
 // What blocks the most work comes first: a release waiting to merge, then a
 // parked task, then the rest. Unknown kinds sort last.
-const KIND_ORDER: string[] = ["release", "parked_task", "change_set", "finding", "decision", "question", "manual_criterion"];
+// A gate's approval holds the whole run, so it leads.
+const KIND_ORDER: string[] = ["approval", "release", "parked_task", "change_set", "finding", "decision", "question", "manual_criterion"];
 
 function rank(kind: string): number {
   const i = KIND_ORDER.indexOf(kind);

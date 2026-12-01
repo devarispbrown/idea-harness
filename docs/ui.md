@@ -544,10 +544,13 @@ server lists for it, run exactly as described (`method`, `path`, `body`): a deci
 parked task's "Give it one more round" (`POST …/autopilot/resume` naming the task — never the
 `start_driver_only` form, which only restarts the driver and which the page refuses to send), a
 manual criterion's "Mark all criteria of REQ-1 verified", a release's **Merge** and **Open a pull
-request** (the inbox offers no Discard; that is on the Release page only). Item ids are
-`<initiative id>:<kind>:<ref>`. The kinds are `release`, `parked_task`, `change_set` (a change set
-awaiting review), `finding`, `decision`, `question` and `manual_criterion`, and a kind this client
-does not know yet still renders. A release comes first, then parked tasks, then change sets, then
+request** (the inbox offers no Discard; that is on the Release page only), and an approval's
+**Approve the PRD** / **Approve the plan**. Item ids are
+`<initiative id>:<kind>:<ref>`. The kinds are `approval` (a PRD or plan held at
+`autopilot.prd_gate` / `plan_gate` after its review passed), `release`, `parked_task`, `change_set`
+(a change set awaiting review), `finding`, `decision`, `question` and `manual_criterion`, and a kind
+this client does not know yet still renders. An approval comes first, since it holds the whole run,
+then a release, then parked tasks, then change sets, then
 the rest, oldest first. A failed action shows its message on that item, and an item's buttons stay
 disabled until the list has been reread. After an action, focus moves to the item now in its place
 (or the list's heading). Only `POST` to this project's decision resolve, question answer, finding

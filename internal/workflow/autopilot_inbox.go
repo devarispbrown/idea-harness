@@ -228,6 +228,26 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 			}})
 	}
 
+	// autopilot.prd_gate / plan_gate: the artifact passed its review and waits
+	// for a person. Nothing else lists it -- no finding is open -- so without
+	// this item the Inbox said "nothing needs you" while the run waited on you
+	// (check 2026-12-01). Approving releases the driver; regenerating is on the
+	// Define or Plan page, not here.
+	if ini.Status == domain.InitiativeNeedsHumanJudgment {
+		switch ini.JudgmentReason {
+		case domain.JudgmentPRDGate:
+			items = append(items, InboxItem{ID: id("approval:PRD"), Kind: "approval", InitiativeID: ini.ID,
+				Title: "The PRD is ready for your approval", Detail: apGateWhy(ini.JudgmentReason),
+				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt,
+				Actions: []InboxAction{post("Approve the PRD", ip+"/approve", map[string]any{})}})
+		case domain.JudgmentPlanGate:
+			items = append(items, InboxItem{ID: id("approval:PLAN"), Kind: "approval", InitiativeID: ini.ID,
+				Title: "The plan is ready for your approval", Detail: apGateWhy(ini.JudgmentReason),
+				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt,
+				Actions: []InboxAction{post("Approve the plan", ip+"/approve-plan", map[string]any{})}})
+		}
+	}
+
 	if why, at, ok := e.releaseWaiting(ctx, ini, entries, rg); ok {
 		// No discard here: a release that waits is not merged, and discard
 		// refuses an unmerged branch, so the action could only fail.

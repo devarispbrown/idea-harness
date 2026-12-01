@@ -169,6 +169,7 @@ export function derivePhases(src: PhaseSource): PhaseState[] {
   const hasExecutionPlan = hasAll(artifacts, ["execution_plan"]);
   const pastDefinePark =
     judgmentReason === "plan_review" ||
+    judgmentReason === "plan_gate" ||
     judgmentReason === "plan_dependencies" ||
     judgmentReason === "verification";
   const pastDefine =
@@ -336,6 +337,10 @@ export function nextAction(src: PhaseSource): { action: string; command?: string
       return { action: "Building — watch it live.", command: "idea watch" };
     case "needs_human_judgment":
       switch (src.judgmentReason) {
+        case "plan_gate":
+          return { action: "The plan passed its review; approve it (autopilot.plan_gate).", command: "idea approve PLAN" };
+        case "prd_gate":
+          return { action: "The PRD passed its review; approve it (autopilot.prd_gate).", command: "idea approve PRD" };
         case "plan_review":
         case "plan_dependencies":
           return { action: "Approve or revise the plan.", command: "idea approve PLAN" };

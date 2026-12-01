@@ -899,7 +899,7 @@ func (e *Engine) runExecutionPlanReview(ctx context.Context, initiativeID string
 	// autopilot.plan_gate brings back the stop at the plan. The verify commands
 	// are frozen by whoever approves it (ApprovePlan), not here.
 	if ap := e.snapshotConfig().cfg.Autopilot; ap.Enabled && ap.PlanGate {
-		if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPlanReview, RoleOrchestrator); err != nil {
+		if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPlanGate, RoleOrchestrator); err != nil {
 			return domain.InitiativeFailed, err
 		}
 		return domain.InitiativeNeedsHumanJudgment, nil

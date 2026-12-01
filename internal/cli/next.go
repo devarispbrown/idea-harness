@@ -384,6 +384,17 @@ func reportJudgment(reason string, stdout io.Writer) {
 		// command's own output contradicted this line one step earlier.
 		line("idea approve PRD", "accept the PRD as it stands; `idea run` then moves to design")
 		line("idea reject PRD", "regenerate it from the findings (may not converge either)")
+	case "prd-gate":
+		// autopilot.prd_gate: the PRD passed its review; nothing is open.
+		fmt.Fprintln(stdout, bold("Next:")+" the PRD passed its review and waits for your approval "+muted("(autopilot.prd_gate)"))
+		line("idea approve PRD", "approve it; autopilot carries on by itself")
+		line("idea reject PRD", "regenerate it instead")
+	case "plan-gate":
+		// autopilot.plan_gate: the plan passed its review; nothing is open.
+		fmt.Fprintln(stdout, bold("Next:")+" the plan passed its review and waits for your approval "+muted("(autopilot.plan_gate)"))
+		line("idea show plan", "read it first")
+		line("idea approve PLAN", "approve it; autopilot carries on by itself")
+		line("idea reject PLAN", "regenerate it instead")
 	case "plan-dependencies":
 		fmt.Fprintln(stdout, bold("Next:")+" the execution plan has unresolved task dependencies — "+muted("idea show tasks")+muted(" shows the order"))
 		// Deliberately only one option. The API refuses approve-plan on this

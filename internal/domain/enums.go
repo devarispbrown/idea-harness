@@ -162,6 +162,16 @@ const (
 	// overrides (a credential, path_escape, host_exec or blob_digest_mismatch).
 	// The deny code is in the park record.
 	JudgmentHardStop JudgmentReason = "hard_stop"
+	// JudgmentPRDGate: autopilot.prd_gate is on, and the PRD passed its review.
+	// Nothing is wrong with it: it waits for a person's `idea approve PRD` (or
+	// `idea reject PRD`), the stop the gate exists to bring back.
+	JudgmentPRDGate JudgmentReason = "prd_gate"
+	// JudgmentPlanGate: autopilot.plan_gate is on, and the plan passed its
+	// review. It waits for `idea approve PLAN` (or `idea reject PLAN`). Recorded
+	// apart from plan_review so nothing reports a gate stop as a review that
+	// raised blocking findings, and autopilot does not regenerate a plan that
+	// had no defect.
+	JudgmentPlanGate JudgmentReason = "plan_gate"
 )
 
 // Valid reports whether r is a known judgment reason. The empty string is valid
@@ -170,7 +180,7 @@ const (
 func (r JudgmentReason) Valid() bool {
 	switch r {
 	case "", JudgmentPRDReview, JudgmentPlanDependencies, JudgmentPlanReview, JudgmentVerification, JudgmentBudget,
-		JudgmentFixRoundsExhausted, JudgmentCapHit, JudgmentHardStop:
+		JudgmentFixRoundsExhausted, JudgmentCapHit, JudgmentHardStop, JudgmentPRDGate, JudgmentPlanGate:
 		return true
 	}
 	return false

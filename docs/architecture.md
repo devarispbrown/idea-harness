@@ -58,9 +58,10 @@ M4  quality dimensions ──► verify gate ──► complete
 The eleven stage keys are the constants in `internal/workflow/engine.go`; M3's executor run is
 whichever kind `executor.kind` resolves to ([agents.md](agents.md)), and M4's quality dimensions are
 measured before the gate reads them ([configuration.md](configuration.md#quality-dimensions-verify)).
-`needs_human_judgment` is one status with eight recorded reasons
+`needs_human_judgment` is one status with ten recorded reasons
 (`domain.JudgmentReason`: `prd_review`, `plan_dependencies`, `plan_review`, `verification`,
-`budget_exceeded`, and autopilot's `fix_rounds_exhausted`, `cap_hit` and `hard_stop`), which is what
+`budget_exceeded`, and autopilot's `fix_rounds_exhausted`, `cap_hit`, `hard_stop`, `prd_gate` and
+`plan_gate`), which is what
 lets `idea status` name a command rather than guess from which artifacts exist.
 
 - Each stage produces a versioned Artifact + structured entities (Assertions, Requirements,

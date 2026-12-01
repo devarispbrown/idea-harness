@@ -572,6 +572,10 @@ func mcpNextHint(action, failure string, tier mcpTier) string {
 		switch strings.TrimSpace(strings.TrimPrefix(action, "resolve")) {
 		case "prd":
 			return "the PRD review did not converge: list_findings shows why; `idea approve PRD` accepts the PRD as it stands, `idea reject PRD` regenerates it."
+		case "prd-gate":
+			return "the PRD passed its review and waits for a person's approval (autopilot.prd_gate): `idea approve PRD` approves it, `idea reject PRD` regenerates it."
+		case "plan-gate":
+			return "the plan passed its review and waits for a person's approval (autopilot.plan_gate): `idea approve PLAN` approves it, `idea reject PLAN` regenerates it."
 		case "plan-dependencies":
 			return "the execution plan has unresolved task dependencies: list_tasks shows the order; `idea reject PLAN` regenerates it."
 		case "plan":

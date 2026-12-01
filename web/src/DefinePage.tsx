@@ -246,6 +246,16 @@ export default function DefinePage({
       actionLabel: "Proceed to design & plan →",
       onAction: advance,
     };
+  } else if (status === "needs_human_judgment" && judgmentReason === "prd_gate") {
+    // autopilot.prd_gate: the PRD passed its review and nothing blocks it;
+    // the gate keeps the approval for a person. Approving is the expected
+    // move, so it leads; regenerating stays one click away.
+    commit = {
+      explanation: "The PRD passed its review. autopilot.prd_gate keeps its approval for you; once approved, autopilot carries on.",
+      actionLabel: "Approve PRD →",
+      onAction: approve,
+      secondary: { label: `Revise PRD to v${nextVersion}`, onAction: revise },
+    };
   } else if (status === "needs_human_judgment" && showsRevisePrd(judgmentReason)) {
     // D2: the four judgment reasons share this one status, and only
     // prd_review (or the undefined legacy case) is Define's to resolve — a

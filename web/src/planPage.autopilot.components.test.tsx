@@ -47,3 +47,19 @@ describe("PlanPage header under autopilot", () => {
     expect(screen.getByText("The work, ordered. Approve it before anything runs.")).toBeTruthy();
   });
 });
+
+describe("PlanPage at a plan_gate stop", () => {
+  it("says the plan passed its review and leads with Approve", async () => {
+    fakeDaemon(routes);
+    render(<PlanPage projectId="p1" initiativeId="i1" status="needs_human_judgment" judgmentReason="plan_gate" autopilot={driven} />);
+    expect(await screen.findByText(/The plan passed its review. autopilot.plan_gate keeps its approval for you/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Approve plan →" })).toBeTruthy();
+    expect(screen.queryByText(/each pausing for review/)).toBeNull();
+  });
+
+  it("does not promise a pause per task under autopilot when the review blocked", async () => {
+    fakeDaemon(routes);
+    render(<PlanPage projectId="p1" initiativeId="i1" status="needs_human_judgment" judgmentReason="plan_review" autopilot={driven} />);
+    expect(await screen.findByText("Approving accepts the plan as it stands; autopilot then builds it.")).toBeTruthy();
+  });
+});

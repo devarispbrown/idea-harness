@@ -426,10 +426,20 @@ func humanizePhaseTransition(op string) string {
 	if len(parts) == 2 {
 		to = parts[1]
 	}
-	if label, ok := phaseLabels[domain.InitiativeStatus(to)]; ok {
-		return label
+	// A park records its reason after the status ("needs_human_judgment:
+	// plan_gate"), which no label matched, so the row read "Phase completed:
+	// Phase completed: needs_human_judgment:plan_review" -- the UI puts the
+	// kind's own "Phase completed" badge in front of the title. The fallback is
+	// the bare status now, and a reason is named after the label.
+	status, reason, _ := strings.Cut(to, ":")
+	label, ok := phaseLabels[domain.InitiativeStatus(status)]
+	if !ok {
+		return to
 	}
-	return "Phase completed: " + to
+	if reason != "" {
+		return label + " (" + strings.ReplaceAll(reason, "_", " ") + ")"
+	}
+	return label
 }
 
 // plural returns "s" for n != 1, "" for n == 1.
