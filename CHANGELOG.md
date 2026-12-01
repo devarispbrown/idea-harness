@@ -232,13 +232,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   run.** `plan_gate` (and `prd_gate`) keep open decisions for you; answering one marks the
   requirements and tasks that cite it, and nothing cleared the marks: real run 18 merged with "5
   items may be invalid since DEC-1 and DEC-2 changed" on every page and an empty inbox. Approving at
-  the gate now acknowledges them as you, and the approval item says how many it will.
+  the gate now acknowledges, as you, the marks your own answers made while it waited (older marks,
+  and those from a decision someone else decided, stay), and the approval item says how many.
 - **At `prd_gate`, Approve waits for the `[NEEDS CLARIFICATION]` questions.** The Define page
   offered a live **Approve PRD** the daemon refuses and called the questions optional; it now holds
   the button and says to answer them first. `idea inbox` prints why an item has no command.
 - **After an answer at a gate the CLI points at the inbox**, not `idea run --until-done`.
-- **`idea new --autopilot` exits 5 when the run stops on you before the build** (at `prd_gate`, or a
-  PRD review that did not converge), as `idea run` does; it exited 0.
+- **`idea new --autopilot` exits 5 when the run stops on you before the build** (at `prd_gate`, a
+  PRD review that did not converge, or the spending cap), as `idea run` does, and names the way on;
+  it exited 0.
 - **A `prd_gate` or `plan_gate` stop says what it is, and the Inbox lists it.** The gate parked on
   `prd_review` / `plan_review`, so `idea run`, `idea status`, MCP and Slack said the review "did not
   converge" or "raised blocking findings" for a PRD or plan that had passed, the Inbox (CLI and UI)

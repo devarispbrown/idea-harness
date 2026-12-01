@@ -204,25 +204,60 @@ func (e *Engine) apAckRequirementOnlyStale(ctx context.Context, initiativeID, de
 	}
 }
 
-// AckStaleAtGate acknowledges, as the person who approved, every stale mark
-// still active when a PRD or plan is approved at autopilot's prd_gate or
+// AckStaleAtGate acknowledges, as the person who approved, the stale marks
+// their own answers left while a PRD or plan waited at autopilot's prd_gate or
 // plan_gate. The gate keeps the open decisions for that person, so they answer
-// them while the PRD or plan waits -- and answering marks the requirements
-// (and, at plan_gate, the tasks) that cite them stale. Nothing was built yet
-// (approve-plan refuses once a change set exists), and the approval is the
-// person signing off the PRD or plan with those answers in hand; under
-// autopilot nobody acknowledges the marks later. Real run 18: DEC-1 and DEC-2
+// them while it waits -- and answering marks the requirements (and, at
+// plan_gate, the tasks) that cite the decision stale. Nothing was built yet
+// (approve-plan refuses once a change set exists), the "may be invalid" banner
+// is on the page they approve from, and the approval item counts the marks;
+// under autopilot nobody acknowledges them later. Real run 18: DEC-1 and DEC-2
 // answered at plan_gate left "5 items may be invalid since DEC-1 and DEC-2
-// changed" on the merged run, with an empty inbox. The marks stay in the
+// changed" on the merged run, with an empty inbox.
+//
+// Only those marks: created since the gate stop (ini.UpdatedAt, the park's
+// status write), by a decision a person decided. A mark from before the gate,
+// or from a decision reopened and left open, stays for a person, as
+// ClearStaleItemsForInitiative leaves requirement marks. The marks stay in the
 // timeline, cleared by the person.
-func (e *Engine) AckStaleAtGate(ctx context.Context, initiativeID string) {
-	items, err := e.db.ListStaleItems(ctx, initiativeID)
+func (e *Engine) AckStaleAtGate(ctx context.Context, ini domain.Initiative) {
+	items, err := e.gateStaleItems(ctx, ini)
 	if err != nil {
+		if e.log != nil {
+			e.log.Warn("could not list stale marks at the gate", "initiative", ini.ID, "err", err)
+		}
 		return
 	}
 	for _, it := range items {
-		if err := e.db.ClearStaleItem(ctx, initiativeID, it.ID, store.HumanActor); err != nil && e.log != nil {
-			e.log.Warn("could not acknowledge a stale mark at the gate", "initiative", initiativeID, "stale", it.ID, "err", err)
+		if err := e.db.ClearStaleItem(ctx, ini.ID, it.ID, store.HumanActor); err != nil && e.log != nil {
+			e.log.Warn("could not acknowledge a stale mark at the gate", "initiative", ini.ID, "stale", it.ID, "err", err)
 		}
 	}
+}
+
+// gateStaleItems is what AckStaleAtGate clears, and what the approval item
+// counts: active marks created since the gate stop by a decision a person
+// decided.
+func (e *Engine) gateStaleItems(ctx context.Context, ini domain.Initiative) ([]domain.StaleItem, error) {
+	items, err := e.db.ListStaleItems(ctx, ini.ID)
+	if err != nil || len(items) == 0 {
+		return nil, err
+	}
+	decs, err := e.db.ListDecisions(ctx, ini.ID)
+	if err != nil {
+		return nil, err
+	}
+	byPerson := map[string]bool{}
+	for _, d := range decs {
+		if d.Status == domain.DecisionDecided && d.ResolvedBy == store.HumanActor {
+			byPerson[d.ID] = true
+		}
+	}
+	var out []domain.StaleItem
+	for _, it := range items {
+		if byPerson[it.DecisionID] && !it.CreatedAt.Before(ini.UpdatedAt) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
 }

@@ -2399,7 +2399,7 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 		// At plan_gate the person answered the held decisions while the plan
 		// waited; approving signs off those answers (Engine.AckStaleAtGate).
 		if ini.JudgmentReason == domain.JudgmentPlanGate {
-			pr.engine.AckStaleAtGate(bg, initiativeID)
+			pr.engine.AckStaleAtGate(context.WithoutCancel(bg), ini)
 		}
 		pr.db.SetOperationStatus(context.WithoutCancel(bg), opID, domain.OperationSucceeded, initiativeID)
 		r.log.Info("plan approval complete", "initiative", initiativeID, "status", status)

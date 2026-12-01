@@ -980,8 +980,7 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 		// 0 here while the same stop at plan_gate exited 5 (real run 18).
 		if a.has("--autopilot") && nerr == nil && (strings.HasPrefix(step.Action, "resolve") || step.Action == "parked") {
 			_ = renderNextAction(step, stdout)
-			return &cliError{kind: kindGateUnmet, err: fmt.Errorf("autopilot stopped before the build: the PRD waits for you"),
-				hint: "`idea inbox` lists what needs you; once you approve the PRD the run carries on by itself"}
+			return newAutopilotStopped(step.Action)
 		}
 	}
 	step, nerr := nextAction(c, projectID, out["initiative_id"])
@@ -1577,4 +1576,21 @@ func renderFlagList(spec flagSpec) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// newAutopilotStopped is `idea new --autopilot`'s exit when the run stopped on
+// a person before the build: exit 5, with the way on for that stop. The
+// renderNextAction lines above it already name the commands; this names what
+// waits.
+func newAutopilotStopped(action string) error {
+	switch strings.TrimSpace(strings.TrimPrefix(action, "resolve")) {
+	case "prd-gate", "prd":
+		return &cliError{kind: kindGateUnmet, err: fmt.Errorf("autopilot stopped before the build: the PRD waits for you"),
+			hint: "`idea inbox` lists what needs you; once you approve the PRD the run carries on by itself"}
+	case "budget":
+		return &cliError{kind: kindGateUnmet, err: fmt.Errorf("autopilot stopped at the spending cap"),
+			hint: "`idea budget --set <usd>` raises it, and the run carries on by itself"}
+	}
+	return &cliError{kind: kindGateUnmet, err: fmt.Errorf("autopilot stopped: it waits for you (%s)", action),
+		hint: "`idea inbox` lists what needs you"}
 }

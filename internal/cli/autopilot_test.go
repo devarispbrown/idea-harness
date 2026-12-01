@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -661,5 +662,23 @@ func TestInboxAndAnswersAtAGate(t *testing.T) {
 	out, _, err = run(t, "resolve", "question:q1", "the finance team")
 	if err != nil || !strings.Contains(out, "it waits on you") || strings.Contains(out, "--until-done") {
 		t.Fatalf("resolve at a gate = %q, %v; want the inbox, not `idea run --until-done`", out, err)
+	}
+}
+
+// `idea new --autopilot` exits 5 when the run stops on a person before the
+// build, with the way on for that stop (real run 18 exited 0 at prd_gate).
+func TestNewAutopilotStoppedNamesTheStop(t *testing.T) {
+	for action, want := range map[string]string{
+		"resolve prd-gate": "approve the PRD", "resolve prd": "approve the PRD",
+		"resolve budget": "idea budget --set", "parked": "idea inbox",
+	} {
+		err := newAutopilotStopped(action)
+		if classify(err).ExitCode != 5 {
+			t.Errorf("%s: exit %d, want 5", action, classify(err).ExitCode)
+		}
+		var ce *cliError
+		if !errors.As(err, &ce) || !strings.Contains(ce.hint, want) {
+			t.Errorf("%s: %v; want a hint naming %q", action, err, want)
+		}
 	}
 }
