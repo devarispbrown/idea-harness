@@ -44,6 +44,7 @@ import {
 import { isHttpUrl } from "./url";
 import { diffStat, initialCollapsed, narrowNow, toggled } from "./mobileLayout";
 import { changeSetChip } from "./statusChips";
+import { BUILD_PURPOSE_AUTOPILOT, PHASE_PURPOSE } from "./phases";
 import NoteField from "./NoteField";
 import InlinePanel from "./InlinePanel";
 import { announce } from "./announce";
@@ -634,7 +635,7 @@ export default function BuildPage({
     <div className="phase-page">
       <PhaseHeader
         title="Build"
-        purpose="Nothing touches your repo until you approve it."
+        purpose={driven ? BUILD_PURPOSE_AUTOPILOT : PHASE_PURPOSE.build}
         meta={buildHeaderMeta(executorName)}
       />
       <RunPanel projectId={projectId} initiativeId={initiativeId} active={false} idleOnly />

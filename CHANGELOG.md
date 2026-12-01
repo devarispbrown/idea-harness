@@ -228,6 +228,16 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **A finished autopilot run no longer shows "1 item may be invalid since DEC-n changed".** When
+  autopilot answered a design decision before the plan, the requirements that cite it were marked
+  stale, and nothing ever cleared the mark: real run 16 merged with an empty inbox and the banner on
+  every page. Autopilot now acknowledges the stale marks its own answer left when they name
+  requirements only (nothing was built without the answer; the plan reads it). The marks stay in
+  the timeline, cleared by `autopilot`. A mark on a task or change set is still left for a person.
+- **The Build page header no longer says "Nothing touches your repo until you approve it" under
+  autopilot.** Nobody approves change sets there; the header now says autopilot builds on a release
+  branch and each change goes in once its checks and review pass.
+
 - **A respaced hollow test is still unaddressed, and a reworded repeat parks a round sooner.** After
   a task's verify_hollow round, a flagged test is now compared by its code shape (Go: its tokens
   without comments, layout or trailing commas; JS/TS, Java, Kotlin, C#, Rust, Swift, C/C++, PHP,

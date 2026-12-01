@@ -87,6 +87,12 @@ export const PHASE_PURPOSE: Record<PhaseName, string> = {
   verify: "Every requirement, checked against what was built.",
 };
 
+// BUILD_PURPOSE_AUTOPILOT replaces PHASE_PURPOSE.build while autopilot drives
+// the initiative: nobody approves change sets then, so "until you approve it"
+// was untrue (real run 16 merged with no approval and the header still said it).
+export const BUILD_PURPOSE_AUTOPILOT =
+  "Autopilot builds on a release branch; each change goes in once its checks and review pass.";
+
 export const ARTIFACT_TITLES: Record<string, string> = {
   idea_brief: "Idea brief",
   research_brief: "Research brief",
