@@ -235,12 +235,19 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 	// (check 2026-12-01). Approving releases the driver; regenerating is on the
 	// Define or Plan page, not here.
 	if ini.Status == domain.InitiativeNeedsHumanJudgment {
+		// Approving at a gate acknowledges the stale marks the person's own
+		// answers left (Engine.AckStaleAtGate): say so on the item, so the
+		// approval is an informed one.
+		staleNote := ""
+		if st, err := e.db.ListStaleItems(ctx, ini.ID); err == nil && len(st) > 0 {
+			staleNote = fmt.Sprintf("; approving also acknowledges the %d item(s) marked as possibly invalid by the decisions answered since", len(st))
+		}
 		switch ini.JudgmentReason {
 		case domain.JudgmentPRDGate:
 			// The daemon refuses to approve a PRD while a [NEEDS CLARIFICATION]
 			// question is open, and prd_gate keeps those for the person. Offering
 			// Approve then could only fail: say what comes first instead.
-			detail, actions := apGateWhy(ini.JudgmentReason), []InboxAction{post("Approve the PRD", ip+"/approve", map[string]any{})}
+			detail, actions := apGateWhy(ini.JudgmentReason)+staleNote, []InboxAction{post("Approve the PRD", ip+"/approve", map[string]any{})}
 			if n := e.openClarifications(ctx, ini.ID); n > 0 {
 				detail += fmt.Sprintf("; first answer the %d open question(s) flagged [NEEDS CLARIFICATION], listed in this inbox", n)
 				actions = []InboxAction{}
@@ -250,7 +257,7 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt, Actions: actions})
 		case domain.JudgmentPlanGate:
 			items = append(items, InboxItem{ID: id("approval:PLAN"), Kind: "approval", InitiativeID: ini.ID,
-				Title: "The plan is ready for your approval", Detail: apGateWhy(ini.JudgmentReason),
+				Title: "The plan is ready for your approval", Detail: apGateWhy(ini.JudgmentReason) + staleNote,
 				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt,
 				Actions: []InboxAction{post("Approve the plan", ip+"/approve-plan", map[string]any{})}})
 		}

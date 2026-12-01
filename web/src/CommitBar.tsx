@@ -3,11 +3,14 @@ export default function CommitBar({
   actionLabel,
   onAction,
   secondary,
+  disabled = false,
 }: {
   explanation: string;
   actionLabel: string;
   onAction: () => void;
   secondary?: { label: string; onAction: () => void };
+  // The action exists but would be refused right now; the explanation says why.
+  disabled?: boolean;
 }) {
   return (
     <div className="commit-bar">
@@ -17,7 +20,7 @@ export default function CommitBar({
           {secondary.label}
         </button>
       )}
-      <button className="commit-action" onClick={onAction}>
+      <button className="commit-action" onClick={onAction} disabled={disabled}>
         {actionLabel}
       </button>
     </div>

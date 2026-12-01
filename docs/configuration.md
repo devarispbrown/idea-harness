@@ -1213,7 +1213,9 @@ approved, and `plan_gate` until the plan is (`prd_gate` likewise holds the open 
 PRD is approved). A decision a person reopened is never answered by autopilot again. The run report lists every question and decision
 autopilot answered under "Decided by autopilot" (`decided` in the API), so you can audit them. `idea run` and `idea watch` only ever start the driver; they never unpark a
 task. A parked task is resumed by `idea resolve parked:TASK-n` or the UI's resume, recorded as a
-person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped.
+person. `idea run` exits 5 when the run ended parked, or complete with its merge skipped, and so does
+`idea new --autopilot` when the run stops on you before the build (at `prd_gate`, or a PRD review
+that did not converge).
 
 ### Notifications
 
@@ -1246,6 +1248,11 @@ CHG-n`; `parked` means nothing automatic is left):
   passes, for `idea approve PRD` / `idea approve PLAN`; approving releases the driver. A gate stop
   has its own reason (`prd_gate`, `plan_gate`), so nothing reports it as a review that failed, and
   the Inbox lists it as an `approval` item; autopilot does not regenerate a plan held at the gate.
+  The gate keeps the open decisions (and, at `prd_gate`, the questions) for you, and answering a
+  decision marks the requirements and tasks that cite it as possibly invalid. Approving at the gate
+  acknowledges those marks as you (the approval item says how many), so a finished run does not
+  carry "N items may be invalid". A `[NEEDS CLARIFICATION]` question must be answered before the
+  PRD can be approved; the Inbox and the Define page hold Approve until it is.
 - **Each change set.** Right after the adversarial review, one decision point
   (`Engine.CanAutoApprove`) says whether the change set is clean: no open blocking finding, build
   and tests passing, every acceptance criterion's `verify` command passing, nothing denied, no

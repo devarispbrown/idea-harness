@@ -974,6 +974,15 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— autopilot is building it: ")+bold("idea run")+muted(" follows it, ")+bold("idea watch")+muted(" shows the tasks, ")+bold("idea cancel")+muted(" stops it"))
 			return nil
 		}
+		// With --autopilot the command is the whole run, and a run that stops
+		// on a person exits 5 like `idea run` does. A stop before the driver
+		// started -- prd_gate, or a PRD review that did not converge -- exited
+		// 0 here while the same stop at plan_gate exited 5 (real run 18).
+		if a.has("--autopilot") && nerr == nil && (strings.HasPrefix(step.Action, "resolve") || step.Action == "parked") {
+			_ = renderNextAction(step, stdout)
+			return &cliError{kind: kindGateUnmet, err: fmt.Errorf("autopilot stopped before the build: the PRD waits for you"),
+				hint: "`idea inbox` lists what needs you; once you approve the PRD the run carries on by itself"}
+		}
 	}
 	step, nerr := nextAction(c, projectID, out["initiative_id"])
 	switch {

@@ -358,8 +358,33 @@ func TestAutopilotGate(t *testing.T) {
 		}) {
 			t.Fatalf("inbox = %+v; want the approval item without an action while a clarification is open", items)
 		}
+		// prd_gate keeps decisions for the person; answering one marks the
+		// requirement citing it stale, and approving signs that off (run 18).
+		reqs, _ := db.ListRequirements(ctx, ini.ID)
+		if len(reqs) == 0 {
+			t.Fatal("no requirements")
+		}
+		dec := &domain.Decision{InitiativeID: ini.ID, Code: "DEC-9", Type: domain.DecisionType("design"),
+			Question: "q", Options: []string{"a", "b"}, Recommendation: "a", Status: domain.DecisionOpen}
+		if err := db.CreateDecision(ctx, dec); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WireRequirementDerivedFromDecision(ctx, ini.ID, reqs[0].ID, dec.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.ResolveDecision(ctx, dec.ID, "a", store.HumanActor); err != nil {
+			t.Fatal(err)
+		}
+		if items, _ := eng.Inbox(ctx, ini.ID); !slices.ContainsFunc(items, func(it InboxItem) bool {
+			return it.Kind == "approval" && strings.Contains(it.Detail, "approving also acknowledges the 1 item(s)")
+		}) {
+			t.Fatalf("inbox = %+v; want the approval item to say approving acknowledges the stale mark", items)
+		}
 		if err := eng.Approve(ctx, ini.ID); err != nil {
 			t.Fatal(err)
+		}
+		if st, _ := db.ListStaleItems(ctx, ini.ID); len(st) != 0 {
+			t.Fatalf("active stale marks after approving at prd_gate = %+v, want none", st)
 		}
 		status, err = eng.Advance(ctx, ini.ID)
 		got, _ = db.GetInitiative(ctx, ini.ID)

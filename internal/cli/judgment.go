@@ -43,12 +43,15 @@ func cmdApprove(a cmdArgs, stdout, stderr io.Writer) error {
 // is parked, and that waits on the person again. A status that cannot be read
 // falls back to the manual line.
 func printNextAfterJudgment(c *client, projectID, iniID string, stdout io.Writer) {
-	if st, err := apStatusFor(c, projectID, iniID); err == nil && st.Driven {
-		switch st.State {
-		case "parked":
-			fmt.Fprintln(stdout, muted("next: it waits on you again: ")+bold("idea inbox")+muted(" says what for"))
+	// Also after an answer: at a gate the run is parked before the driver has
+	// a branch (so not yet "driven"), and the step after answering is the
+	// approval, not `idea run` (real run 18, prd_gate).
+	if st, err := apStatusFor(c, projectID, iniID); err == nil && st.Enabled {
+		switch {
+		case st.State == "parked":
+			fmt.Fprintln(stdout, muted("next: it waits on you: ")+bold("idea inbox")+muted(" lists what is left"))
 			return
-		case "running", "waiting", "paused":
+		case st.State == "running" || st.State == "waiting" || st.State == "paused":
 			fmt.Fprintln(stdout, muted("next: autopilot carries on by itself; ")+bold("idea watch")+muted(" follows it"))
 			return
 		}
@@ -337,7 +340,7 @@ func cmdAnswer(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, ok("✓ answered")+" "+code(shortRef(qID)))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
+	printNextAfterJudgment(c, projectID, iniID, stdout)
 	return nil
 }
 
@@ -362,7 +365,7 @@ func cmdResolve(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, ok("✓ resolved")+" "+code(target.Code)+" → "+resolved)
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
+	printNextAfterJudgment(c, projectID, iniID, stdout)
 	return nil
 }
 
