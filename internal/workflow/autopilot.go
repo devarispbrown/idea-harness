@@ -695,13 +695,21 @@ func reviewVerifyCommand(cmd string) string {
 	if !strings.Contains(cmd, "\n") {
 		return truncateRunes(cmd, 400)
 	}
-	// A fence longer than any backtick run in the command, so the command
-	// cannot close it early.
-	fence := "```"
-	for strings.Contains(cmd, fence) {
-		fence += "`"
+	// A fence longer than any backtick run in the (already capped) command, so
+	// the command cannot close it early. One linear scan: a repeated Contains
+	// was quadratic in a long backtick run.
+	cmd = truncateRunes(cmd, 2000)
+	longest, run := 0, 0
+	for _, r := range cmd {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
 	}
-	return "(several lines, shown whole between the fences)\n" + fence + "\n" + truncateRunes(cmd, 2000) + "\n" + fence
+	fence := strings.Repeat("`", max(3, longest+1))
+	return "(several lines, shown whole between the fences)\n" + fence + "\n" + cmd + "\n" + fence
 }
 
 // shSyntaxErrorRe matches the syntax-error line dash and busybox sh print for a

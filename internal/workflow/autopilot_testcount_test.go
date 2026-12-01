@@ -46,6 +46,10 @@ func TestReviewVerifyCommandKeepsEveryLine(t *testing.T) {
 	if !strings.Contains(got, multi) || !strings.Contains(got, "```") {
 		t.Fatalf("reviewVerifyCommand(multi-line) = %q; want the whole command, fenced", got)
 	}
+	// A backtick run in the command gets a longer fence, so it cannot close it.
+	if got := reviewVerifyCommand("echo ```x```\ntrue"); !strings.Contains(got, "````\necho") {
+		t.Fatalf("reviewVerifyCommand(backticks) = %q; want a four-backtick fence", got)
+	}
 	if got := reviewVerifyCommand("  go test ./...  "); got != "go test ./..." {
 		t.Fatalf("reviewVerifyCommand(one line) = %q", got)
 	}
