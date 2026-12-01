@@ -31,8 +31,29 @@ func cmdApprove(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, ok("✓ PRD approved")+" "+code(iniID))
-	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
+	printNextAfterJudgment(c, projectID, iniID, stdout)
 	return nil
+}
+
+// printNextAfterJudgment is the "next:" line after a person approves or
+// regenerates: `idea run --until-done` by hand, but under autopilot the driver
+// carries on by itself (approving at a prd_gate or plan_gate releases it), so
+// telling the person to run it was wrong. Only while the run is actually
+// going: a regenerated PRD or plan that stopped at its gate (or review) again
+// is parked, and that waits on the person again. A status that cannot be read
+// falls back to the manual line.
+func printNextAfterJudgment(c *client, projectID, iniID string, stdout io.Writer) {
+	if st, err := apStatusFor(c, projectID, iniID); err == nil && st.Driven {
+		switch st.State {
+		case "parked":
+			fmt.Fprintln(stdout, muted("next: it waits on you again: ")+bold("idea inbox")+muted(" says what for"))
+			return
+		case "running", "waiting", "paused":
+			fmt.Fprintln(stdout, muted("next: autopilot carries on by itself; ")+bold("idea watch")+muted(" follows it"))
+			return
+		}
+	}
+	fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done"))
 }
 
 // cmdRevise regenerates the PRD from the review findings and re-runs the review.
@@ -142,7 +163,8 @@ func judgmentPostBody(c *client, projectID, iniID string, stdout io.Writer, path
 	if err := waitForOperation(c, projectID, iniID, opID, stdout); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, ok("✓ done")+" "+muted("— next: ")+bold("idea run --until-done"))
+	fmt.Fprint(stdout, ok("✓ done")+" "+muted("— "))
+	printNextAfterJudgment(c, projectID, iniID, stdout)
 	return nil
 }
 

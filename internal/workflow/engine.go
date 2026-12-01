@@ -1602,7 +1602,7 @@ func (e *Engine) runReviewLoop(ctx context.Context, initiativeID string) (domain
 			// autopilot.prd_gate brings back the stop at the PRD: a PRD that passed
 			// its review waits for `idea approve` like one that did not.
 			if ap := e.snapshotConfig().cfg.Autopilot; ap.Enabled && ap.PRDGate {
-				if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPRDReview, RoleOrchestrator); err != nil {
+				if err := e.db.NeedsHumanJudgment(ctx, initiativeID, domain.JudgmentPRDGate, RoleOrchestrator); err != nil {
 					return domain.InitiativeFailed, err
 				}
 				return domain.InitiativeNeedsHumanJudgment, nil
@@ -1926,7 +1926,7 @@ func (e *Engine) Approve(ctx context.Context, initiativeID string) error {
 	// The empty reason is accepted: initiatives parked before it was recorded
 	// have none, and refusing would strand them with no CLI route at all.
 	switch ini.JudgmentReason {
-	case "", domain.JudgmentPRDReview:
+	case "", domain.JudgmentPRDReview, domain.JudgmentPRDGate:
 	default:
 		return fmt.Errorf("approve accepts a PRD waiting on your judgment; this initiative is waiting on %s", ini.JudgmentReason)
 	}

@@ -72,6 +72,7 @@ export default function PlanPage({
   // plan_gate or a parked plan still needs a person here.
   autopilot?: AutopilotStatus | null;
 }) {
+  const driven = autopilotOn(autopilot);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [findings, setFindings] = useState<FindingItem[]>([]);
@@ -475,7 +476,7 @@ export default function PlanPage({
 
   const awaitingApproval =
     status === "needs_human_judgment" &&
-    (!judgmentReason || judgmentReason === "plan_review") &&
+    (!judgmentReason || judgmentReason === "plan_review" || judgmentReason === "plan_gate") &&
     planCommandsAvailable;
 
   // Parked for some other reason -- plan_dependencies, say. Approving is
@@ -554,7 +555,13 @@ export default function PlanPage({
   const commit = awaitingApproval
     ? {
         explanation:
-          "Approving accepts the plan as it stands and unlocks Build. Tasks run one at a time, each pausing for review.",
+          judgmentReason === "plan_gate"
+            ? "The plan passed its review. autopilot.plan_gate keeps its approval for you; once approved, autopilot builds it."
+            : driven
+              ? // Autopilot reviews and applies each change itself, so "each
+                // pausing for review" was untrue under it.
+                "Approving accepts the plan as it stands; autopilot then builds it."
+              : "Approving accepts the plan as it stands and unlocks Build. Tasks run one at a time, each pausing for review.",
         actionLabel: "Approve plan →",
         onAction: approve,
         secondary: { label: "Ask for a revision…", onAction: openRevision },
@@ -584,7 +591,7 @@ export default function PlanPage({
           : undefined;
 
   return (
-    <PhasePage title="Plan" purpose={autopilotOn(autopilot) ? PLAN_PURPOSE_AUTOPILOT : PHASE_PURPOSE.plan} pill={pill} docs={docs} commit={commit}>
+    <PhasePage title="Plan" purpose={driven ? PLAN_PURPOSE_AUTOPILOT : PHASE_PURPOSE.plan} pill={pill} docs={docs} commit={commit}>
       {revisionNote !== null && (
         <InlinePanel className="revision-request" label="Ask for a revision" onClose={() => setRevisionNote(null)}>
           <NoteField

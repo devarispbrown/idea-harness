@@ -666,7 +666,7 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 				continue
 			}
 			fmt.Fprintf(&b, "- %s criterion %d: metric %q, target %q, condition %q; verify: %s\n",
-				r.Code, i+1, ac.Metric, ac.Target, ac.Condition, oneLine(ac.Verify, 400))
+				r.Code, i+1, ac.Metric, ac.Target, ac.Condition, reviewVerifyCommand(ac.Verify))
 		}
 	}
 	if b.Len() == 0 {
@@ -681,6 +681,35 @@ func (e *Engine) verifyHollowInputs(ctx context.Context, cs *domain.ChangeSet) [
 		"Say which one is weak. The verify command is frozen and the implementer cannot change it: if the COMMAND itself does not check what the criterion says " +
 		"(it never searches for or asserts the required case, whatever the tests do), report that as category " + categoryVerifyWeakCommand + " naming the criterion; it is advisory and does not send the task back. " +
 		"Use verify_hollow only when a test the implementer wrote or can change asserts nothing.\n" + b.String()}}
+}
+
+// reviewVerifyCommand renders a frozen verify command for the reviewer whole.
+// It went through oneLine, which keeps the first line only, so a command whose
+// expected output spans lines reached the reviewer cut inside a quoted string.
+// Real run 17: `test "$(go run ./cmd/todo --pending a b c)" = "2 b<newline>3 c"`
+// passed, and the reviewer, shown `... = "2 b`, reported it as a weak verify
+// command "truncated mid-string". A command of several lines is shown in a
+// fenced block, as it runs.
+func reviewVerifyCommand(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if !strings.Contains(cmd, "\n") {
+		return truncateRunes(cmd, 400)
+	}
+	// A fence longer than any backtick run in the (already capped) command, so
+	// the command cannot close it early. One linear scan: a repeated Contains
+	// was quadratic in a long backtick run.
+	cmd = truncateRunes(cmd, 2000)
+	longest, run := 0, 0
+	for _, r := range cmd {
+		if r == '`' {
+			run++
+			longest = max(longest, run)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	return "(several lines, shown whole between the fences)\n" + fence + "\n" + cmd + "\n" + fence
 }
 
 // shSyntaxErrorRe matches the syntax-error line dash and busybox sh print for a

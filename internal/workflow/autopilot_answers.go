@@ -100,10 +100,11 @@ var (
 	apOutsidePRD = map[domain.JudgmentReason]bool{
 		domain.JudgmentPlanDependencies: true, domain.JudgmentPlanReview: true, domain.JudgmentVerification: true,
 		domain.JudgmentFixRoundsExhausted: true, domain.JudgmentCapHit: true, domain.JudgmentHardStop: true,
+		domain.JudgmentPlanGate: true,
 	}
 	// apOutsidePlan: parks of the PRD phase and of execution.
 	apOutsidePlan = map[domain.JudgmentReason]bool{
-		domain.JudgmentPRDReview: true, domain.JudgmentVerification: true,
+		domain.JudgmentPRDReview: true, domain.JudgmentPRDGate: true, domain.JudgmentVerification: true,
 		domain.JudgmentFixRoundsExhausted: true, domain.JudgmentCapHit: true, domain.JudgmentHardStop: true,
 	}
 )

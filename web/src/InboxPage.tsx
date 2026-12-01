@@ -28,6 +28,8 @@ function itemHref(item: InboxItem): string {
       return phaseHref(id, "build");
     case "manual_criterion":
       return phaseHref(id, "verify");
+    case "approval":
+      return phaseHref(id, item.reason === "plan_gate" ? "plan" : "define");
     default:
       return phaseHref(id, "define");
   }

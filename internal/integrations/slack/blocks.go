@@ -120,6 +120,10 @@ func judgmentReasonText(reason string) string {
 		return "the execution-plan review raised blocking findings"
 	case domain.JudgmentPlanDependencies:
 		return "the execution plan has unresolved task dependencies"
+	case domain.JudgmentPRDGate:
+		return "the PRD passed its review and waits for approval (autopilot.prd_gate)"
+	case domain.JudgmentPlanGate:
+		return "the plan passed its review and waits for approval (autopilot.plan_gate)"
 	case domain.JudgmentVerification:
 		return "a requirement failed verification after completion"
 	case domain.JudgmentBudget:
@@ -217,7 +221,7 @@ func uiPhase(ev integrations.Event) string {
 	switch ev.Kind {
 	case integrations.KindNeedsJudgment:
 		switch domain.JudgmentReason(ev.Reason) {
-		case domain.JudgmentPRDReview:
+		case domain.JudgmentPRDReview, domain.JudgmentPRDGate:
 			return "define"
 		case domain.JudgmentVerification:
 			return "verify"

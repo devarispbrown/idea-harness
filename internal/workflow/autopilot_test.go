@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -339,16 +340,41 @@ func TestAutopilotGate(t *testing.T) {
 		}
 		status, err := eng.Run(ctx, ini.ID, "x")
 		got, _ := db.GetInitiative(ctx, ini.ID)
-		if err != nil || status != domain.InitiativeNeedsHumanJudgment || got.JudgmentReason != domain.JudgmentPRDReview {
-			t.Fatalf("Run = %s (%s), %v; want the PRD held for review", status, got.JudgmentReason, err)
+		// The gate's own reason, not prd_review/plan_review: those mean a review
+		// that did not converge, and every surface said so for a PRD or plan that
+		// had passed (check 2026-12-01).
+		if err != nil || status != domain.InitiativeNeedsHumanJudgment || got.JudgmentReason != domain.JudgmentPRDGate {
+			t.Fatalf("Run = %s (%s), %v; want the PRD held at prd_gate", status, got.JudgmentReason, err)
+		}
+		gateStop(t, eng, ini.ID, "resolve prd-gate", "approval:PRD", "/approve")
+		// An open [NEEDS CLARIFICATION] question makes the daemon refuse the
+		// approve, so the item says what comes first and offers no button.
+		q := &domain.Question{InitiativeID: ini.ID, Question: "Which region?", Status: domain.QuestionOpen, NeedsClarification: true}
+		if err := db.CreateQuestion(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if items, _ := eng.Inbox(ctx, ini.ID); !slices.ContainsFunc(items, func(it InboxItem) bool {
+			return it.Kind == "approval" && len(it.Actions) == 0 && strings.Contains(it.Detail, "NEEDS CLARIFICATION")
+		}) {
+			t.Fatalf("inbox = %+v; want the approval item without an action while a clarification is open", items)
 		}
 		if err := eng.Approve(ctx, ini.ID); err != nil {
 			t.Fatal(err)
 		}
 		status, err = eng.Advance(ctx, ini.ID)
 		got, _ = db.GetInitiative(ctx, ini.ID)
-		if err != nil || status != domain.InitiativeNeedsHumanJudgment || got.JudgmentReason != domain.JudgmentPlanReview {
-			t.Fatalf("Advance = %s (%s), %v; want the plan held for review", status, got.JudgmentReason, err)
+		if err != nil || status != domain.InitiativeNeedsHumanJudgment || got.JudgmentReason != domain.JudgmentPlanGate {
+			t.Fatalf("Advance = %s (%s), %v; want the plan held at plan_gate", status, got.JudgmentReason, err)
+		}
+		gateStop(t, eng, ini.ID, "resolve plan-gate", "approval:PLAN", "/approve-plan")
+		// The driver parks on the gate; it does not regenerate a plan that passed
+		// its review (it did once, before parking, a wasted model call).
+		res, err := eng.DriveAutopilot(ctx, ini.ID)
+		if err != nil || res == nil || res.Outcome != DriveParked || !strings.Contains(res.Why, "plan_gate") {
+			t.Fatalf("DriveAutopilot = %+v, %v; want parked on the plan gate", res, err)
+		}
+		if st, _ := eng.apState(ctx, ini.ID); st.Replans != 0 {
+			t.Fatalf("%d re-plans at the plan gate; want 0", st.Replans)
 		}
 	})
 }
@@ -994,5 +1020,28 @@ func TestAutopilotResume(t *testing.T) {
 	}
 	if n := humanTransitions(t, f.db); n != 0 {
 		t.Fatalf("%d events by a human", n)
+	}
+}
+
+// gateStop checks what a prd_gate or plan_gate stop tells a person: the /next
+// token, and one inbox item whose single action approves.
+func gateStop(t *testing.T, eng *Engine, iniID, token, ref, suffix string) {
+	t.Helper()
+	ctx := context.Background()
+	if act, err := eng.NextAction(ctx, iniID); err != nil || act != token {
+		t.Fatalf("NextAction = %q, %v; want %q", act, err, token)
+	}
+	items, err := eng.Inbox(ctx, iniID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *InboxItem
+	for i := range items {
+		if items[i].ID == iniID+":"+ref {
+			found = &items[i]
+		}
+	}
+	if found == nil || found.Kind != "approval" || len(found.Actions) != 1 || !strings.HasSuffix(found.Actions[0].Path, suffix) {
+		t.Fatalf("inbox = %+v; want one approval item %s whose action ends %s", items, ref, suffix)
 	}
 }

@@ -24,8 +24,14 @@ describe("inbox", () => {
     expect(kindLabel("parked_task")).toBe("Parked task");
     expect(kindLabel("manual_criterion")).toBe("Manual criterion");
     expect(kindLabel("release")).toBe("Release");
+    expect(kindLabel("approval")).toBe("Approval");
     expect(kindLabel("brand_new_kind")).toBe("Brand new kind");
     expect(kindLabel("")).toBe("Item");
+  });
+
+  it("puts a gate's approval first: it holds the whole run", () => {
+    const sorted = sortInbox([item({ id: "r", kind: "release" }), item({ id: "a", kind: "approval" }), item({ id: "d", kind: "decision" })]);
+    expect(sorted.map((i) => i.id)).toEqual(["a", "r", "d"]);
   });
 
   it("puts a release first, then parked tasks, then the rest, oldest first within a kind", () => {
@@ -67,11 +73,13 @@ describe("inbox", () => {
       "/initiatives/i1/autopilot/resume",
       "/initiatives/i1/verify",
       "/initiatives/i1/release/approve",
+      "/initiatives/i1/approve",
+      "/initiatives/i1/approve-plan",
       "/change-sets/c1/review",
     ]) {
       expect(inboxActionError(act(P + ok), "p1"), ok).toBe("");
     }
-    for (const bad of ["/initiatives/i1/release/discard", "/initiatives/i1", "/initiatives/i1/release", "/decisions/D/reopen", "/settings", "/decisions/../x/resolve"]) {
+    for (const bad of ["/initiatives/i1/release/discard", "/initiatives/i1/revise-plan", "/initiatives/i1/approve/x", "/initiatives/i1", "/initiatives/i1/release", "/decisions/D/reopen", "/settings", "/decisions/../x/resolve"]) {
       expect(inboxActionError(act(P + bad), "p1"), bad).toMatch(/Refused/);
     }
     expect(inboxActionError(act(P + "/decisions/D/resolve", "PUT"), "p1")).toMatch(/only POST/);

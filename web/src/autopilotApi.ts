@@ -155,6 +155,9 @@ export type InboxKind =
   | "parked_task"
   | "manual_criterion"
   | "release"
+  // autopilot.prd_gate / plan_gate: the PRD or plan passed its review and
+  // waits for a person's approval.
+  | "approval"
   // A change set awaiting a person's review (built by hand, or a gate left on).
   | "change_set";
 
@@ -230,6 +233,9 @@ const ALLOWED_SUFFIXES: RegExp[] = [
   new RegExp(`^/initiatives/${ID}/autopilot/resume$`),
   new RegExp(`^/initiatives/${ID}/verify$`),
   new RegExp(`^/initiatives/${ID}/release/approve$`),
+  // The approval item's one action: approve the PRD or the plan at a gate.
+  new RegExp(`^/initiatives/${ID}/approve$`),
+  new RegExp(`^/initiatives/${ID}/approve-plan$`),
   // release/discard is deliberately absent: the inbox never offers it, and
   // discarding is a confirmed action on the Release page only.
 ];

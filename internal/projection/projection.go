@@ -722,6 +722,16 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 			return Guidance{Action: "Resolve blocking plan-review findings",
 				Why:      "The plan review did not converge. `idea inbox --kind reviews` lists the findings; `idea reject PLAN` regenerates the plan, and `idea approve PLAN` accepts it as it stands.",
 				Affected: []string{"Execution Plan", "Review"}}
+		case domain.JudgmentPRDGate:
+			// autopilot.prd_gate / plan_gate: the review passed and nothing is
+			// open; the gate keeps the approval for a person.
+			return Guidance{Action: "Approve the PRD",
+				Why:      "The PRD passed its review, and autopilot.prd_gate keeps its approval for you. `idea approve PRD` approves it and autopilot carries on; `idea reject PRD` regenerates it.",
+				Affected: []string{"Product Definition"}}
+		case domain.JudgmentPlanGate:
+			return Guidance{Action: "Approve the execution plan",
+				Why:      "The plan passed its review, and autopilot.plan_gate keeps its approval for you. `idea show plan` shows it; `idea approve PLAN` approves it and autopilot carries on; `idea reject PLAN` regenerates it.",
+				Affected: []string{"Execution Plan"}}
 		case domain.JudgmentVerification:
 			return Guidance{Action: "Re-record verification evidence",
 				Why:      "A requirement was failed after this initiative completed, so it is no longer complete. Run `idea verify`.",

@@ -112,6 +112,13 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 			return "resolve plan-dependencies", nil
 		case domain.JudgmentPlanReview:
 			return "resolve plan", nil
+		case domain.JudgmentPRDGate:
+			// autopilot.prd_gate / plan_gate: the artifact passed its review and
+			// waits for a person's approval. Their own tokens, so no client
+			// reports a gate stop as a review that did not converge.
+			return "resolve prd-gate", nil
+		case domain.JudgmentPlanGate:
+			return "resolve plan-gate", nil
 		case domain.JudgmentVerification:
 			return "resolve verification", nil
 		case domain.JudgmentBudget:
@@ -185,9 +192,9 @@ func PlanNotReadyForExecution(ini domain.Initiative) string {
 		return ""
 	}
 	switch ini.JudgmentReason {
-	case domain.JudgmentPRDReview:
+	case domain.JudgmentPRDReview, domain.JudgmentPRDGate:
 		return "The PRD is waiting for your review; approve it and the plan first"
-	case domain.JudgmentPlanReview, domain.JudgmentPlanDependencies:
+	case domain.JudgmentPlanReview, domain.JudgmentPlanDependencies, domain.JudgmentPlanGate:
 		return "The plan is waiting for your approval; approve it on the Plan page first"
 	case domain.JudgmentBudget:
 		return "This initiative stopped at its spending cap; raise the cap (`idea budget " + ini.ID + " --set <usd>`) first"

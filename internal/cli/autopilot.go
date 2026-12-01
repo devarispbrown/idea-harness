@@ -118,6 +118,7 @@ type cliAPReport struct {
 
 type cliAPStatus struct {
 	Enabled       bool        `json:"enabled"`
+	Driven        bool        `json:"driven"`
 	State         string      `json:"state"`
 	Why           string      `json:"why"`
 	DriverRunning bool        `json:"driver_running"`
@@ -862,7 +863,7 @@ func cmdResolveInbox(a cmdArgs, stdout, _ io.Writer) error {
 	switch {
 	case strings.HasSuffix(act.Path, "/release/approve"):
 		return printApproval(out, it.InitiativeID, stdout)
-	case strings.HasSuffix(act.Path, "/autopilot/resume"):
+	case strings.HasSuffix(act.Path, "/autopilot/resume"), it.Kind == "approval":
 		fmt.Fprintln(stdout, muted("autopilot carries on by itself: ")+bold("idea watch")+muted(" follows it"))
 	case it.Kind == "decision" || it.Kind == "question" || it.Kind == "finding":
 		fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done")+muted(" (or `idea run` under autopilot)"))
