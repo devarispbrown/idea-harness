@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { authHeaders, get, post, resource, unwrapError } from "./api";
 import PhasePage from "./PhasePage";
-import { ARTIFACT_TITLES } from "./phases";
+import { ARTIFACT_TITLES, PHASE_PURPOSE, PLAN_PURPOSE_AUTOPILOT } from "./phases";
+import { autopilotOn } from "./autopilot";
+import type { AutopilotStatus } from "./autopilotApi";
 import { navigate } from "./router";
 import type { StatusPill } from "./PhaseHeader";
 import type { DocumentRowProps } from "./DocumentRow";
@@ -59,11 +61,16 @@ export default function PlanPage({
   initiativeId,
   status,
   judgmentReason,
+  autopilot = null,
 }: {
   projectId: string;
   initiativeId: string;
   status: string;
   judgmentReason?: string;
+  // Autopilot's status for this initiative, read once by the shell (null when
+  // unknown). Only the header uses it: the plan's actions stay, because a
+  // plan_gate or a parked plan still needs a person here.
+  autopilot?: AutopilotStatus | null;
 }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
@@ -577,7 +584,7 @@ export default function PlanPage({
           : undefined;
 
   return (
-    <PhasePage title="Plan" purpose="The work, ordered. Approve it before anything runs." pill={pill} docs={docs} commit={commit}>
+    <PhasePage title="Plan" purpose={autopilotOn(autopilot) ? PLAN_PURPOSE_AUTOPILOT : PHASE_PURPOSE.plan} pill={pill} docs={docs} commit={commit}>
       {revisionNote !== null && (
         <InlinePanel className="revision-request" label="Ask for a revision" onClose={() => setRevisionNote(null)}>
           <NoteField

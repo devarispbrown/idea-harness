@@ -93,6 +93,13 @@ export const PHASE_PURPOSE: Record<PhaseName, string> = {
 export const BUILD_PURPOSE_AUTOPILOT =
   "Autopilot builds on a release branch; each change goes in once its checks and review pass.";
 
+// PLAN_PURPOSE_AUTOPILOT is the same for PHASE_PURPOSE.plan: autopilot approves
+// the plan itself once its review passes, unless the project's plan_gate keeps
+// that for a person. The status the page gets does not carry the gate, so the
+// copy names both cases rather than claiming either.
+export const PLAN_PURPOSE_AUTOPILOT =
+  "The work, ordered. Autopilot approves it once its review passes, unless plan_gate keeps that for you.";
+
 export const ARTIFACT_TITLES: Record<string, string> = {
   idea_brief: "Idea brief",
   research_brief: "Research brief",

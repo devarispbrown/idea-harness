@@ -237,6 +237,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **The Build page header no longer says "Nothing touches your repo until you approve it" under
   autopilot.** Nobody approves change sets there; the header now says autopilot builds on a release
   branch and each change goes in once its checks and review pass.
+- **The Plan page header no longer says "Approve it before anything runs" under autopilot.**
+  Autopilot approves a plan whose review passes; the header now says so, and that `plan_gate` keeps
+  the approval for a person. The plan's own actions are unchanged.
 
 - **A respaced hollow test is still unaddressed, and a reworded repeat parks a round sooner.** After
   a task's verify_hollow round, a flagged test is now compared by its code shape (Go: its tokens
