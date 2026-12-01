@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -346,6 +347,17 @@ func TestAutopilotGate(t *testing.T) {
 			t.Fatalf("Run = %s (%s), %v; want the PRD held at prd_gate", status, got.JudgmentReason, err)
 		}
 		gateStop(t, eng, ini.ID, "resolve prd-gate", "approval:PRD", "/approve")
+		// An open [NEEDS CLARIFICATION] question makes the daemon refuse the
+		// approve, so the item says what comes first and offers no button.
+		q := &domain.Question{InitiativeID: ini.ID, Question: "Which region?", Status: domain.QuestionOpen, NeedsClarification: true}
+		if err := db.CreateQuestion(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if items, _ := eng.Inbox(ctx, ini.ID); !slices.ContainsFunc(items, func(it InboxItem) bool {
+			return it.Kind == "approval" && len(it.Actions) == 0 && strings.Contains(it.Detail, "NEEDS CLARIFICATION")
+		}) {
+			t.Fatalf("inbox = %+v; want the approval item without an action while a clarification is open", items)
+		}
 		if err := eng.Approve(ctx, ini.ID); err != nil {
 			t.Fatal(err)
 		}

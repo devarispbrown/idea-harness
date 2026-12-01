@@ -695,7 +695,13 @@ func reviewVerifyCommand(cmd string) string {
 	if !strings.Contains(cmd, "\n") {
 		return truncateRunes(cmd, 400)
 	}
-	return "(several lines, shown whole between the fences)\n```\n" + truncateRunes(cmd, 2000) + "\n```"
+	// A fence longer than any backtick run in the command, so the command
+	// cannot close it early.
+	fence := "```"
+	for strings.Contains(cmd, fence) {
+		fence += "`"
+	}
+	return "(several lines, shown whole between the fences)\n" + fence + "\n" + truncateRunes(cmd, 2000) + "\n" + fence
 }
 
 // shSyntaxErrorRe matches the syntax-error line dash and busybox sh print for a

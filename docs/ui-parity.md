@@ -62,7 +62,7 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `explain` | cli-only | CLI-only: gap — the Current Understanding (`GET …/understanding`) is not rendered anywhere in the UI yet | |
 | `export` | partial | `#/i/<id>/explore` — download an artifact as markdown | Explore lists artifacts for download; no kind picker like `export [kind]` |
 | `advance` | ui | `#/i/<id>/define` — Proceed to design & plan | |
-| `approve` | ui | `#/i/<id>/define` — Approve as-is at `prd_review` (`approve PRD`); `#/i/<id>/plan` — Approve plan (`approve PLAN`); `#/i/<id>/build` — Approve, then Apply (`approve CHG-n`) | `--apply` / `--no-apply` have no UI control: Apply is its own button |
+| `approve` | ui | `#/i/<id>/define` — Approve as-is at `prd_review`, Approve PRD at `prd_gate` (`approve PRD`); `#/i/<id>/plan` — Approve plan (`approve PLAN`); `#/i/<id>/build` — Approve, then Apply (`approve CHG-n`) | `--apply` / `--no-apply` have no UI control: Apply is its own button |
 | `revise` | ui | `#/i/<id>/define` — Revise PRD | |
 | `approve-plan` | ui | `#/i/<id>/plan` — Approve plan | |
 | `revise-plan` | ui | `#/i/<id>/plan` — Ask for a revision… with a note (`--note`) | reports "same plan: still vN" when nothing changed |

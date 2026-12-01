@@ -364,3 +364,35 @@ func TestRevisePlanClearsTheStructuralGate(t *testing.T) {
 		}
 	}
 }
+
+// TestApprovePlanAcceptsAPlanGateStop: autopilot.plan_gate parks a plan that
+// passed its review on its own reason, plan_gate, and approve-plan must accept
+// it -- that approval is the whole point of the gate.
+func TestApprovePlanAcceptsAPlanGateStop(t *testing.T) {
+	rt, ts, token := newTestServer(t)
+	projectID, pr := newDemoSteeredProject(t, rt, ts, token,
+		"\ndemo:\n  block_plan_review_cycles: 50\n")
+	resp := doReq(t, http.MethodPost, ts.URL+"/api/v1/projects/"+projectID+"/initiatives",
+		token, "", `{"title":"billing","description":"usage-based billing"}`)
+	var created struct {
+		ID          string `json:"initiative_id"`
+		OperationID string `json:"operation_id"`
+	}
+	decode(t, resp, &created)
+	waitForOperation(t, ts, token, created.OperationID)
+	base := ts.URL + "/api/v1/projects/" + projectID + "/initiatives/" + created.ID
+	waitForOperation(t, ts, token, startOp(t, ts, token, base+"/advance"))
+	// The setup reaches a plan park through the demo's blocked review; the
+	// reason is then the gate's, as advance.go records it under plan_gate.
+	if err := pr.db.NeedsHumanJudgment(t.Context(), created.ID, domain.JudgmentPlanGate, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	opID, err := rt.ApprovePlanInitiative(t.Context(), projectID, created.ID)
+	if err != nil {
+		t.Fatalf("approve-plan refused a plan_gate stop: %v", err)
+	}
+	waitForOperation(t, ts, token, opID)
+	if got, _ := pr.db.GetInitiative(t.Context(), created.ID); got.Status != domain.InitiativePlanApproved {
+		t.Fatalf("after approve-plan at plan_gate the initiative is %q, want plan_approved", got.Status)
+	}
+}

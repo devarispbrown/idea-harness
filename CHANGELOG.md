@@ -237,7 +237,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `approval` item whose one action approves; the Define and Plan pages lead with Approve; autopilot
   parks without re-planning. After `idea approve` under autopilot the CLI says the run carries on
   by itself instead of `idea run --until-done`, and the Plan page no longer says each task pauses
-  for review under autopilot.
+  for review under autopilot. While a `[NEEDS CLARIFICATION]` question is open at `prd_gate`, the
+  approval item says to answer it first and offers no button (the daemon refuses that approve).
+  An initiative already parked at a gate before this release keeps its old reason: `idea approve
+  PLAN` (or `PRD`) still accepts it, but it is reported as before and has no `approval` item.
 - **A park in the timeline no longer reads "Phase completed: Phase completed:
   needs_human_judgment:plan_review".** It reads "Ready for your judgment (plan review)".
 - **A verify command that spans lines reaches the change-set reviewer whole.** It was cut after its

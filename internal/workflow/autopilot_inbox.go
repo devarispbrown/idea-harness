@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -236,10 +237,17 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 	if ini.Status == domain.InitiativeNeedsHumanJudgment {
 		switch ini.JudgmentReason {
 		case domain.JudgmentPRDGate:
+			// The daemon refuses to approve a PRD while a [NEEDS CLARIFICATION]
+			// question is open, and prd_gate keeps those for the person. Offering
+			// Approve then could only fail: say what comes first instead.
+			detail, actions := apGateWhy(ini.JudgmentReason), []InboxAction{post("Approve the PRD", ip+"/approve", map[string]any{})}
+			if n := e.openClarifications(ctx, ini.ID); n > 0 {
+				detail += fmt.Sprintf("; first answer the %d open question(s) flagged [NEEDS CLARIFICATION], listed in this inbox", n)
+				actions = []InboxAction{}
+			}
 			items = append(items, InboxItem{ID: id("approval:PRD"), Kind: "approval", InitiativeID: ini.ID,
-				Title: "The PRD is ready for your approval", Detail: apGateWhy(ini.JudgmentReason),
-				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt,
-				Actions: []InboxAction{post("Approve the PRD", ip+"/approve", map[string]any{})}})
+				Title: "The PRD is ready for your approval", Detail: detail,
+				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt, Actions: actions})
 		case domain.JudgmentPlanGate:
 			items = append(items, InboxItem{ID: id("approval:PLAN"), Kind: "approval", InitiativeID: ini.ID,
 				Title: "The plan is ready for your approval", Detail: apGateWhy(ini.JudgmentReason),
@@ -305,4 +313,22 @@ func (e *Engine) releaseWaiting(ctx context.Context, ini domain.Initiative, entr
 		return "autopilot.release_gate is on, so the release waits for your approval", at, true
 	}
 	return "", time.Time{}, false
+}
+
+// openClarifications counts the initiative's open questions flagged [NEEDS
+// CLARIFICATION]: while any is open the daemon refuses to approve the PRD.
+// A read error counts as none, so the item keeps its action and the daemon's
+// own refusal still explains itself.
+func (e *Engine) openClarifications(ctx context.Context, initiativeID string) int {
+	qs, err := e.db.ListQuestions(ctx, initiativeID)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, q := range qs {
+		if q.Status == domain.QuestionOpen && q.NeedsClarification {
+			n++
+		}
+	}
+	return n
 }

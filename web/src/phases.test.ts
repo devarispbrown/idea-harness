@@ -52,6 +52,11 @@ describe("derivePhases and the Define phase", () => {
     expect(defineDone({ ...base, judgmentReason: "plan_review" })).toBe(true);
   });
 
+  it("IS past define at a plan_gate stop, and not at a prd_gate stop", () => {
+    expect(defineDone({ ...base, judgmentReason: "plan_gate" })).toBe(true);
+    expect(defineDone({ ...base, judgmentReason: "prd_gate" })).toBe(false);
+  });
+
   it("IS past define for a verification park", () => {
     expect(defineDone({ ...base, judgmentReason: "verification" })).toBe(true);
   });
@@ -234,6 +239,15 @@ describe("nextAction", () => {
 
   it("verification park → verify", () => {
     expect(nextAction(src("needs_human_judgment", "verification")).command).toBe("idea verify");
+  });
+
+  it("gate stops → approve, naming the gate", () => {
+    const plan = nextAction(src("needs_human_judgment", "plan_gate"));
+    expect(plan.command).toBe("idea approve PLAN");
+    expect(plan.action).toContain("plan_gate");
+    const prd = nextAction(src("needs_human_judgment", "prd_gate"));
+    expect(prd.command).toBe("idea approve PRD");
+    expect(prd.action).toContain("prd_gate");
   });
 
   it("plan_review park → approve-plan", () => {
