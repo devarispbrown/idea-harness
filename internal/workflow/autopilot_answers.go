@@ -167,5 +167,38 @@ func (e *Engine) apResolveDecisions(ctx context.Context, initiativeID string) {
 		e.apAppend(ctx, initiativeID, apEvDecided, apRecord{
 			Kind: "decision", Item: d.Code, Why: oneLine(d.Question, 160), Chosen: oneLine(chosen, 200),
 		})
+		e.apAckRequirementOnlyStale(ctx, initiativeID, d.ID)
+	}
+}
+
+// apAckRequirementOnlyStale acknowledges, as autopilot, the stale marks its own
+// answer to a decision left when they name requirements only. Resolving a
+// decision the requirements cite marks them stale so a person rereads their
+// wording against the answer; under autopilot nobody does, and with no task or
+// change set marked nothing was built without the answer -- the plan written
+// next reads it. Real run 16: autopilot settled DEC-1 before the plan, and the
+// merged run showed "1 item may be invalid since DEC-1 changed" on every page
+// with an empty inbox. A mark on a task or change set (the decision was
+// answered after work was built on it) is left for a person. The marks stay in
+// the timeline, cleared by autopilot.
+func (e *Engine) apAckRequirementOnlyStale(ctx context.Context, initiativeID, decisionID string) {
+	items, err := e.db.ListStaleItems(ctx, initiativeID)
+	if err != nil {
+		return
+	}
+	var mine []domain.StaleItem
+	for _, it := range items {
+		if it.DecisionID != decisionID {
+			continue
+		}
+		if it.TargetType != "requirement" {
+			return
+		}
+		mine = append(mine, it)
+	}
+	for _, it := range mine {
+		if err := e.db.ClearStaleItem(ctx, initiativeID, it.ID, store.ActorAutopilot); err != nil && e.log != nil {
+			e.log.Warn("autopilot: could not acknowledge a stale requirement", "initiative", initiativeID, "stale", it.ID, "err", err)
+		}
 	}
 }

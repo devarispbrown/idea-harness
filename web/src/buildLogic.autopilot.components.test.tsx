@@ -62,6 +62,10 @@ describe("Build under autopilot", () => {
     expect(within(t2).getByText("round 2 of 3")).toBeTruthy();
     expect(within(t2).getByText(/go vet: unused variable x/)).toBeTruthy();
     expect(screen.getByText("0123456")).toBeTruthy();
+    // Real run 16: nobody approves under autopilot, so the header says how
+    // changes go in instead of "until you approve it".
+    expect(screen.getByText(/Autopilot builds on a release branch/)).toBeTruthy();
+    expect(screen.queryByText(/until you approve it/)).toBeNull();
     // `gate CHG-n` from /next is explained, not shown as a command.
     await waitFor(() => expect(screen.getByText(/Autopilot is reviewing CHG-1/)).toBeTruthy());
   });
@@ -139,6 +143,7 @@ describe("Build under autopilot", () => {
     await waitFor(() => expect(cards()).toHaveLength(2));
     expect(screen.getAllByRole("button", { name: /^Approve/ }).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByText(/status unavailable/)).toBeNull();
+    expect(screen.getByText("Nothing touches your repo until you approve it.")).toBeTruthy();
   });
 
   it("switching initiative drops the previous one's read-only state and /next copy at once", async () => {

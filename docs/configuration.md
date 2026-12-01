@@ -1199,7 +1199,11 @@ person has to judge. It does the same for decisions: at the start and after ever
 decision whose recommendation names exactly one of its options (the match `idea accept-recommendations`
 uses) is resolved as `autopilot`, including ones raised during planning or execution. A decision
 the architecture, design or verification-design stage raises is resolved before the execution plan
-is written, so the plan and its review read it as decided. Before the verification gate, autopilot
+is written, so the plan and its review read it as decided. Answering a decision marks the
+requirements that cite it stale ("may be invalid since DEC-n changed") so a person rereads them;
+when autopilot's answer marked requirements only, with no task or change set built on the decision
+yet, autopilot acknowledges those marks itself (they stay in the timeline, cleared by `autopilot`).
+A mark on a task or change set is left for a person. Before the verification gate, autopilot
 measures any gated quality dimension that is not measured or is stale (thorough rigor, which a repo
 over 200 files calibrates to, gates `setup_reproducibility`, `docs_completeness` and
 `api_compatibility`); a park on the gate names what is unmet. A decision
