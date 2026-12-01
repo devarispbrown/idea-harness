@@ -856,6 +856,7 @@ export default function App() {
             initiativeId={currentInitiative.id}
             status={currentInitiative.status}
             judgmentReason={currentInitiative.judgment_reason}
+            autopilot={autopilot}
           />
         )}
         {route.name === "phase" && currentInitiative && route.phase === "design" && (
