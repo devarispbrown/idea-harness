@@ -188,7 +188,7 @@ change set "implements" a task only when it is `applied` and changed at least on
 | Kind | State | Fires when | Severity |
 |---|---|---|---|
 | `unimplemented_requirement` | `no_task` | an in-scope, not-yet-verified requirement has no live (not cancelled, not superseded) task with an `implements` edge to it | by priority: must high, should medium, could low; **low** while no execution plan exists |
-| | `not_applied` | it has implementing tasks, and none of them has an applied, non-empty change set | by priority |
+| | `not_applied` | it has implementing tasks, and none of them has an applied, non-empty change set | by priority; **low** while the build has not reached it (every implementing task is still `proposed` or `ready` with no change set, as at `plan_gate`, and the initiative is not `failed` or `complete`) |
 | `unverified_requirement` | `evidence_failed` | the requirement's status is `failed`, or some criterion's latest decisive evidence (`pass`, `fail`, `blocked` or `waived`; a `needs_manual` placeholder decides nothing) is `fail` or `blocked`, or — when mapped-test evidence is available — a test mapped to it last failed | high |
 | | `evidence_stale` | a criterion's latest decisive evidence is a `pass` recorded *before* the most recent apply or revert of a non-empty change set whose task implements or verifies the requirement (apply-journal time, strictly later) | medium |
 | | `no_criteria` | the requirement has no acceptance criteria — the gate needs a pass per criterion and `--waive` refuses it, so it can never be verified | high |

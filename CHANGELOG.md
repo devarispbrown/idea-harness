@@ -228,6 +228,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
+  (or with tasks still queued), every planned `must` requirement showed as a high
+  `unimplemented_requirement` / `not_applied` gap, so real run 19 printed "5 high" gaps that vanished
+  once the build ran. While every implementing task is still `proposed` or `ready` with no change
+  set, the gap is now low and reads "planned but not built yet", the same weight `no_task` carries
+  before planning. A task that has a change set, or has left the queue (blocked, done) without an
+  applied one, keeps the priority-based severity, and so does every gap on a failed or complete
+  initiative, so `idea gaps --fail-on high` still catches work a run never reached.
+
 - **Answering the decisions a gate holds no longer leaves "N items may be invalid" on the finished
   run.** `plan_gate` (and `prd_gate`) keep open decisions for you; answering one marks the
   requirements and tasks that cite it, and nothing cleared the marks: real run 18 merged with "5

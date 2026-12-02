@@ -192,6 +192,47 @@ func TestGapsUnimplementedBeforePlanIsLow(t *testing.T) {
 	}
 }
 
+// A planned requirement whose tasks the build has not reached yet (a plan at
+// plan_gate, or tasks still queued) is expected, not a gap at full weight:
+// low, like no_task before planning. Once a task has left the queue without
+// an applied change set, the gap carries its priority again.
+func TestGapsNotAppliedBeforeTheBuildIsLow(t *testing.T) {
+	f := newGapFixture(t)
+	f.artifact(domain.ArtifactExecutionPlan, time.Now())
+	queued := f.req("REQ-1", domain.PriorityMust, 1)
+	ready := f.req("REQ-2", domain.PriorityMust, 1)
+	blocked := f.req("REQ-3", domain.PriorityMust, 1)
+	f.task("queued", queued.ID)
+	readyTask := f.task("ready", ready.ID)
+	if err := f.db.SetTaskStatus(f.ctx, readyTask.ID, domain.TaskReady); err != nil {
+		t.Fatal(err)
+	}
+	blockedTask := f.task("blocked", blocked.ID)
+	if err := f.db.SetTaskStatus(f.ctx, blockedTask.ID, domain.TaskBlocked); err != nil {
+		t.Fatal(err)
+	}
+
+	gaps := f.gaps(domain.GapUnimplementedRequirement)
+	for _, code := range []string{"REQ-1", "REQ-2"} {
+		g := one(t, gaps, domain.GapUnimplementedRequirement, code)
+		if g.State != domain.GapStateNotApplied || g.Severity != domain.SeverityLow || !strings.Contains(g.Why, "not built yet") {
+			t.Errorf("%s = %+v; want not_applied, low, not built yet", code, g)
+		}
+	}
+	g := one(t, gaps, domain.GapUnimplementedRequirement, "REQ-3")
+	if g.Severity != domain.SeverityHigh {
+		t.Errorf("REQ-3 = %+v; a blocked task's must requirement stays high", g)
+	}
+
+	// A run that ended never reached REQ-1: full weight again.
+	if err := f.db.SetInitiativeStatus(f.ctx, f.ini.ID, domain.InitiativeFailed, "orchestrator"); err != nil {
+		t.Fatal(err)
+	}
+	if g := one(t, f.gaps(domain.GapUnimplementedRequirement), domain.GapUnimplementedRequirement, "REQ-1"); g.Severity != domain.SeverityHigh {
+		t.Errorf("REQ-1 after a failed run = %+v; want high", g)
+	}
+}
+
 // A no-op change set is applied but changed nothing: it does not implement
 // its task (ICP re-run defect #2), so the requirement stays unimplemented.
 func TestGapsNoOpChangeSetDoesNotImplement(t *testing.T) {
