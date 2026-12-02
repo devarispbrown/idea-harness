@@ -578,8 +578,12 @@ func (g *gapGraph) unimplementedRequirements() []domain.Gap {
 			continue
 		}
 		applied := false
+		started := false // some implementing task has a change set, or left proposed/ready
 		var pending *domain.ChangeSet
 		for _, t := range tasks {
+			if len(g.cssByTsk[t.ID]) > 0 || (t.Status != domain.TaskProposed && t.Status != domain.TaskReady) {
+				started = true
+			}
 			for i := range g.cssByTsk[t.ID] {
 				cs := g.cssByTsk[t.ID][i]
 				if cs.ImplementsTask() {
@@ -602,6 +606,15 @@ func (g *gapGraph) unimplementedRequirements() []domain.Gap {
 			Severity: priorityTier(r.Priority), Nodes: nodes,
 			Why: fmt.Sprintf("%s is planned (%s) but no change set implementing it has been applied", r.Code, codes(nodes[1:]))}
 		gap.Next = "idea run"
+		if !started && g.ini.Status != domain.InitiativeFailed && g.ini.Status != domain.InitiativeComplete {
+			// Expected before the build reaches it (a plan waiting for
+			// approval, or tasks still queued): reported, but low, for the
+			// same reason as no_task before planning. A run that ended
+			// (failed or complete) never reached it, so that keeps full
+			// weight.
+			gap.Severity = domain.SeverityLow
+			gap.Why = fmt.Sprintf("%s is planned (%s) but not built yet", r.Code, codes(nodes[1:]))
+		}
 		if pending != nil {
 			gap.Nodes = append(gap.Nodes, g.node("change_set", pending.ID))
 			switch pending.Status {
