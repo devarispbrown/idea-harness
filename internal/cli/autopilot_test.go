@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -635,5 +636,49 @@ func TestRunReportParkedIsNotNothingNeedsYou(t *testing.T) {
 	printRunReport(cliAPStatus{State: "merged", Why: "merged"}, &b)
 	if !strings.Contains(b.String(), "nothing needs you") {
 		t.Fatalf("a merged run with an empty inbox needs nobody:\n%s", b.String())
+	}
+}
+
+// Real run 18: at prd_gate the approval item had no command while flagged
+// questions were open, and `idea inbox` printed nothing under it; and after an
+// answer the CLI said `idea run --until-done` though the next step was the
+// approval.
+func TestInboxAndAnswersAtAGate(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	inbox := apInbox()
+	items := inbox["items"].([]map[string]any)
+	inbox["items"] = append(items, map[string]any{"id": "ini-1:approval:PRD", "kind": "approval", "initiative_id": "ini-1",
+		"title": "The PRD is ready for your approval", "detail": "first answer the 3 open question(s) flagged [NEEDS CLARIFICATION]",
+		"reason": "prd_gate", "created_at": "2026-11-27T10:05:00Z", "actions": []any{}})
+	f.json("GET /api/v1/projects/{projectId}/inbox", inbox)
+	f.recordPosts("/api/v1/projects/p1/questions/q1/answer")
+	f.json("GET /api/v1/projects/{projectId}/initiatives/{id}/autopilot", map[string]any{"enabled": true, "state": "parked", "why": "gate"})
+
+	out, _, err := run(t, "inbox")
+	if err != nil || !strings.Contains(out, "first answer the 3 open question(s) flagged [NEEDS CLARIFICATION]") {
+		t.Fatalf("inbox = %q, %v; want the approval item's detail when it has no command", out, err)
+	}
+	out, _, err = run(t, "resolve", "question:q1", "the finance team")
+	if err != nil || !strings.Contains(out, "it waits on you") || strings.Contains(out, "--until-done") {
+		t.Fatalf("resolve at a gate = %q, %v; want the inbox, not `idea run --until-done`", out, err)
+	}
+}
+
+// `idea new --autopilot` exits 5 when the run stops on a person before the
+// build, with the way on for that stop (real run 18 exited 0 at prd_gate).
+func TestNewAutopilotStoppedNamesTheStop(t *testing.T) {
+	for action, want := range map[string]string{
+		"resolve prd-gate": "approve the PRD", "resolve prd": "approve the PRD",
+		"resolve budget": "idea budget --set", "parked": "idea inbox",
+	} {
+		err := newAutopilotStopped(action)
+		if classify(err).ExitCode != 5 {
+			t.Errorf("%s: exit %d, want 5", action, classify(err).ExitCode)
+		}
+		var ce *cliError
+		if !errors.As(err, &ce) || !strings.Contains(ce.hint, want) {
+			t.Errorf("%s: %v; want a hint naming %q", action, err, want)
+		}
 	}
 }

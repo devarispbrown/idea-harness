@@ -28,7 +28,16 @@ export function showsRevisePrd(reason: string | undefined): boolean {
 // Only a PRD actually waiting on review revises. Checking status === "approved"
 // alone kept promising a PRD revision on every later status -- plan approved,
 // complete -- while the CLI said nothing was waiting.
-export function openItemsNote(status: string, nextVersion: number, judgmentReason?: string): string {
+//
+// At prd_gate the PRD is approved as it stands, so nothing revises; and a
+// question flagged [NEEDS CLARIFICATION] is not optional -- the approve is
+// refused while one is open -- and questions carry no recommendation.
+export function openItemsNote(status: string, nextVersion: number, judgmentReason?: string, clarifications = 0): string {
+  if (status === "needs_human_judgment" && judgmentReason === "prd_gate") {
+    return clarifications > 0
+      ? "Answer the questions marked [NEEDS CLARIFICATION] before you approve"
+      : "Answer what you can, then approve the PRD";
+  }
   return status === "needs_human_judgment" && judgmentReason === "prd_review"
     ? `then the PRD revises to v${nextVersion} and Design unlocks`
     : "Optional: unanswered items use the recommendation";

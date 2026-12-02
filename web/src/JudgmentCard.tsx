@@ -46,6 +46,8 @@ export interface QuestionItem {
   // The answer's text, served by the questions list once answered.
   answer?: string;
   answered_by?: string;
+  // Flagged [NEEDS CLARIFICATION]: while one is open the PRD cannot be approved.
+  needs_clarification?: boolean;
 }
 
 export const DISPOSITIONS: { value: string; label: string }[] = [

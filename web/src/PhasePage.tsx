@@ -21,6 +21,7 @@ export default function PhasePage({
     actionLabel: string;
     onAction: () => void;
     secondary?: { label: string; onAction: () => void };
+    disabled?: boolean;
   };
 }) {
   return (
@@ -43,6 +44,7 @@ export default function PhasePage({
           actionLabel={commit.actionLabel}
           onAction={commit.onAction}
           secondary={commit.secondary}
+          disabled={commit.disabled}
         />
       )}
     </div>

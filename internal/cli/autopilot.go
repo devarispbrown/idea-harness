@@ -696,6 +696,11 @@ func cmdInbox(a cmdArgs, stdout, _ io.Writer) error {
 		fmt.Fprintf(stdout, "  %s  %s\n", code(shortID(it)), it.Title)
 		if hint := resolveHint(it); hint != "" {
 			fmt.Fprintf(stdout, "      %s\n", muted(hint))
+		} else if it.Detail != "" {
+			// Nothing to run from here: say why, or the line reads as a
+			// command that went missing (real run 18: an approval held until
+			// the [NEEDS CLARIFICATION] questions are answered).
+			fmt.Fprintf(stdout, "      %s\n", muted(termSafe(it.Detail)))
 		}
 	}
 	return nil
@@ -866,7 +871,7 @@ func cmdResolveInbox(a cmdArgs, stdout, _ io.Writer) error {
 	case strings.HasSuffix(act.Path, "/autopilot/resume"), it.Kind == "approval":
 		fmt.Fprintln(stdout, muted("autopilot carries on by itself: ")+bold("idea watch")+muted(" follows it"))
 	case it.Kind == "decision" || it.Kind == "question" || it.Kind == "finding":
-		fmt.Fprintln(stdout, muted("next: ")+bold("idea run --until-done")+muted(" (or `idea run` under autopilot)"))
+		printNextAfterJudgment(c, projectID, it.InitiativeID, stdout)
 	}
 	return nil
 }

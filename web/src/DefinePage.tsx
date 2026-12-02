@@ -110,6 +110,7 @@ export default function DefinePage({
   const openFindings = sortFindingsBlockingFirst(prdFindings.filter((f) => !f.disposition));
   const openQuestions = questions.filter((q) => q.status === "open");
   const openCount = openDecisions.length + openFindings.length + openQuestions.length;
+  const clarifications = openQuestions.filter((q) => q.needs_clarification).length;
 
   const resolvedDecisions = prdDecisions.filter((d) => d.status !== "open");
   const resolvedFindings = prdFindings.filter((f) => !!f.disposition);
@@ -238,7 +239,13 @@ export default function DefinePage({
   // The advancing action must stay live through the whole phase (rule 2/3): the
   // bar never vanishes while judgment is still the next step.
   let commit:
-    | { explanation: string; actionLabel: string; onAction: () => void; secondary?: { label: string; onAction: () => void } }
+    | {
+        explanation: string;
+        actionLabel: string;
+        onAction: () => void;
+        secondary?: { label: string; onAction: () => void };
+        disabled?: boolean;
+      }
     | undefined;
   if (status === "approved") {
     commit = {
@@ -250,10 +257,17 @@ export default function DefinePage({
     // autopilot.prd_gate: the PRD passed its review and nothing blocks it;
     // the gate keeps the approval for a person. Approving is the expected
     // move, so it leads; regenerating stays one click away.
+    // The daemon refuses the approve while a [NEEDS CLARIFICATION] question
+    // is open (real run 18 showed the button live with three open), so the
+    // button waits and the bar says what comes first.
     commit = {
-      explanation: "The PRD passed its review. autopilot.prd_gate keeps its approval for you; once approved, autopilot carries on.",
+      explanation:
+        clarifications > 0
+          ? `Answer the ${clarifications} question${clarifications === 1 ? "" : "s"} marked [NEEDS CLARIFICATION] below first; the PRD cannot be approved while ${clarifications === 1 ? "it is" : "they are"} open.`
+          : "The PRD passed its review. autopilot.prd_gate keeps its approval for you; once approved, autopilot carries on.",
       actionLabel: "Approve PRD →",
       onAction: approve,
+      disabled: clarifications > 0,
       secondary: { label: `Revise PRD to v${nextVersion}`, onAction: revise },
     };
   } else if (status === "needs_human_judgment" && showsRevisePrd(judgmentReason)) {
@@ -285,7 +299,7 @@ export default function DefinePage({
           <h2 className="section-title">
             {openCount} thing{openCount === 1 ? "" : "s"} need{openCount === 1 ? "s" : ""} your judgment
           </h2>
-          <span className="muted">{openItemsNote(status, nextVersion, judgmentReason)}</span>
+          <span className="muted">{openItemsNote(status, nextVersion, judgmentReason, clarifications)}</span>
         </div>
       )}
       {/* B4: "53 things need your judgment", then 82. Repeated questions. No

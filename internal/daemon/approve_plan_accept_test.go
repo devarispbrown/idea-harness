@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
+	"github.com/devarispbrown/idea-harness/internal/store"
 	"github.com/devarispbrown/idea-harness/internal/workflow"
 )
 
@@ -387,6 +388,26 @@ func TestApprovePlanAcceptsAPlanGateStop(t *testing.T) {
 	if err := pr.db.NeedsHumanJudgment(t.Context(), created.ID, domain.JudgmentPlanGate, "orchestrator"); err != nil {
 		t.Fatal(err)
 	}
+	// plan_gate holds the decisions for the person, who answers them while the
+	// plan waits; that marks the requirement citing one stale (real run 18).
+	reqs, err := pr.db.ListRequirements(t.Context(), created.ID)
+	if err != nil || len(reqs) == 0 {
+		t.Fatalf("requirements = %v, %v", reqs, err)
+	}
+	dec := &domain.Decision{InitiativeID: created.ID, Code: "DEC-9", Type: domain.DecisionType("design"),
+		Question: "q", Options: []string{"a", "b"}, Recommendation: "a", Status: domain.DecisionOpen}
+	if err := pr.db.CreateDecision(t.Context(), dec); err != nil {
+		t.Fatal(err)
+	}
+	if err := pr.db.WireRequirementDerivedFromDecision(t.Context(), created.ID, reqs[0].ID, dec.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pr.db.ResolveDecision(t.Context(), dec.ID, "a", store.HumanActor); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := pr.db.ListStaleItems(t.Context(), created.ID); len(st) == 0 {
+		t.Fatal("setup: answering the decision marked nothing stale")
+	}
 	opID, err := rt.ApprovePlanInitiative(t.Context(), projectID, created.ID)
 	if err != nil {
 		t.Fatalf("approve-plan refused a plan_gate stop: %v", err)
@@ -394,5 +415,15 @@ func TestApprovePlanAcceptsAPlanGateStop(t *testing.T) {
 	waitForOperation(t, ts, token, opID)
 	if got, _ := pr.db.GetInitiative(t.Context(), created.ID); got.Status != domain.InitiativePlanApproved {
 		t.Fatalf("after approve-plan at plan_gate the initiative is %q, want plan_approved", got.Status)
+	}
+	// Approving signed those answers off: no banner on the finished run.
+	if st, _ := pr.db.ListStaleItems(t.Context(), created.ID); len(st) != 0 {
+		t.Fatalf("active stale marks after approving at plan_gate = %+v, want none", st)
+	}
+	all, _ := pr.db.ListAllStaleMarks(t.Context(), created.ID)
+	for _, m := range all {
+		if m.ClearedBy != store.HumanActor {
+			t.Fatalf("mark %+v not cleared by the approving person", m)
+		}
 	}
 }

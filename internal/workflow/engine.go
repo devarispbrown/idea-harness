@@ -1934,6 +1934,9 @@ func (e *Engine) Approve(ctx context.Context, initiativeID string) error {
 		domain.InitiativeNeedsHumanJudgment, domain.InitiativeApproved); err != nil {
 		return err
 	}
+	if ini.JudgmentReason == domain.JudgmentPRDGate {
+		e.AckStaleAtGate(context.WithoutCancel(ctx), ini)
+	}
 	// "Findings and all" has to mean something. Without this the comment above
 	// was the only place it was true: approve moved the status and left every
 	// blocking finding undisposed, and hasOpenBlockingFindings (verify.go:263)

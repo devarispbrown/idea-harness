@@ -30,3 +30,19 @@ describe("DefinePage at a prd_gate stop", () => {
     expect(screen.getByRole("button", { name: /Revise PRD to v/ })).toBeTruthy();
   });
 });
+
+describe("DefinePage at a prd_gate stop with a [NEEDS CLARIFICATION] question open", () => {
+  // Real run 18: three flagged questions were open, the bar offered a live
+  // Approve the daemon refuses, and the note called them optional.
+  it("holds Approve and says what comes first", async () => {
+    fakeDaemon({
+      ...routes,
+      [`GET ${base}/questions`]: [{ id: "q1", question: "Which region?", status: "open", needs_clarification: true }],
+    });
+    render(<DefinePage projectId="p1" initiativeId="i1" status="needs_human_judgment" judgmentReason="prd_gate" />);
+    expect(await screen.findByText(/Answer the 1 question marked \[NEEDS CLARIFICATION\] below first/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Approve PRD →" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Answer the questions marked [NEEDS CLARIFICATION] before you approve")).toBeTruthy();
+    expect(screen.queryByText(/unanswered items use the recommendation/)).toBeNull();
+  });
+});
