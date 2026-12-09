@@ -128,6 +128,22 @@ func TestPRDScopesArtifactToResolvedInitiative(t *testing.T) {
 	}
 }
 
+// `idea show prd <initiative>` (docs/cli.md) and `idea prd <initiative>` read
+// the id as the initiative, not as an artifact kind (UX pass 2026-12).
+func TestShowPRDTakesAnInitiative(t *testing.T) {
+	for _, args := range [][]string{{"show", "prd", "ini-1"}, {"prd", "ini-1"}} {
+		f := newFakeDaemon(t)
+		seedTwoInitiativesWithArtifacts(f)
+		stdout, _, err := run(t, args...)
+		if err != nil {
+			t.Fatalf("idea %v: %v", args, err)
+		}
+		if !strings.Contains(stdout, "OLD PRD content") || !f.asked("/initiatives/ini-1/artifacts") {
+			t.Errorf("idea %v = %q, want the ini-1 PRD", args, stdout)
+		}
+	}
+}
+
 // TestExportRejectsFlagsInsteadOfTreatingThemAsKind is the second half of the
 // bug: cmdExport used to index args[0] directly for the kind, so `idea export
 // --json` silently treated the flag itself as the artifact kind (and then

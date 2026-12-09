@@ -443,8 +443,14 @@ func cmdRejectCmd(a cmdArgs, stdout, stderr io.Writer) error {
 	ref := a.arg(0)
 	switch {
 	case strings.EqualFold(ref, "PRD"):
-		if a.has("--note") || a.has("--changes") {
-			return usageErrorf("reject PRD regenerates from the review findings; --note and --changes do not apply")
+		if a.flags.bools["--changes"] {
+			return usageErrorf("reject PRD regenerates from the review findings; --changes goes with a change set")
+		}
+		if a.has("--note") {
+			// Until `has` counted value flags, --note here was dropped without
+			// a word, and two park messages still suggest it. Say it is unused
+			// rather than refuse the command those messages name.
+			fmt.Fprintln(stderr, warn("note:")+" reject PRD regenerates from the review findings; the --note is not used")
 		}
 		return cmdRevise(sans(a), stdout, stderr)
 	case strings.EqualFold(ref, "PLAN"):

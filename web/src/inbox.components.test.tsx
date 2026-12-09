@@ -127,8 +127,8 @@ describe("InboxPage", () => {
       id: "i1:review:CHG-2", kind: "change_set", initiative_id: "i1", title: "CHG-2 awaits review", detail: "", reason: "",
       created_at: "2026-11-27T07:00:00Z",
       actions: [
-        { label: "Approve", method: "POST", path: `${P}/change-sets/c2/review`, body: { verdict: "approve" } },
-        { label: "Reject", method: "POST", path: `${P}/change-sets/c2/review`, body: { verdict: "reject" } },
+        { label: "Approve", method: "POST", path: `${P}/change-sets/c2/review`, body: { verdict: "approved" } },
+        { label: "Reject", method: "POST", path: `${P}/change-sets/c2/review`, body: { verdict: "rejected" } },
       ],
     };
     fakeDaemon({ [`GET ${inboxPath}`]: { items: [...items, cs] } });

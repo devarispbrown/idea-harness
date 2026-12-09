@@ -535,6 +535,19 @@ func TestRunRetryDefaultsToTheConfiguredModel(t *testing.T) {
 	}
 }
 
+// With no model configured (the no-key try-out), --retry runs on the demo
+// provider instead of refusing with "no model configured" (UX pass 2026-12).
+func TestRunRetryInDemoModeUsesTheDemoProvider(t *testing.T) {
+	f, bodies := failedHarness(t, "off")
+	f.providers.DefaultModel, f.providers.Demo = "", true
+	if _, _, err := run(t, "run", "--retry"); err != nil {
+		t.Fatal(err)
+	}
+	if len(*bodies) != 1 || !strings.Contains((*bodies)[0], `"model":"idea-harness-default"`) {
+		t.Errorf("want one retry on the demo provider, got %v", *bodies)
+	}
+}
+
 func TestRunModelAndNoteNeedRetry(t *testing.T) {
 	failedHarness(t, "off")
 	if _, _, err := run(t, "run", "--model", "x"); err == nil {
