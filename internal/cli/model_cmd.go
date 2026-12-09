@@ -339,3 +339,7 @@ func addProvider(a cmdArgs, stdout io.Writer) error {
 func showConfig(stdout, stderr io.Writer) error {
 	return listModels(cmdArgs{}, stdout)
 }
+
+// demoModelSpec is the demo provider's model spec, the one a project with no
+// model configured runs on (workflow.demoModelSpec, daemon.demoProviderName).
+const demoModelSpec = "idea-harness-default"

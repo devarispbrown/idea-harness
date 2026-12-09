@@ -3236,8 +3236,10 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		// actor human. Never inferred -- only this explicit request does it.
 		ConfirmPassingTests bool `json:"confirm_passing_tests"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid body")
+	// Strict: a misspelled field (`requirment`) used to decode to the bare
+	// gate run, answer 200 and record nothing.
+	if err := decodeStrict(r.Body, &body); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	var disposition domain.VerificationStatus

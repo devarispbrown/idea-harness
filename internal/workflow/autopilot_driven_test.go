@@ -50,8 +50,13 @@ func TestAutopilotDriven(t *testing.T) {
 		}
 	}
 	if review == nil || review.ID != f.iniID+":review:"+cs.HumanID || len(review.Actions) != 2 ||
-		review.Actions[0].Path != "/change-sets/"+cs.ID+"/review" || review.Actions[0].Body["verdict"] != "approve" {
+		review.Actions[0].Path != "/change-sets/"+cs.ID+"/review" || review.Actions[0].Body["verdict"] != "approved" || review.Actions[1].Body["verdict"] != "rejected" {
 		t.Fatalf("review item = %+v", review)
+	}
+	// The action's body is what a client sends verbatim: the engine must take
+	// it (it used to say "approve", which the review API refuses with a 400).
+	if err := f.eng.ReviewChangeSet(ctx, f.iniID, cs.ID, review.Actions[1].Body["verdict"].(string)); err != nil {
+		t.Fatalf("following the inbox's Reject action: %v", err)
 	}
 	if st, _ := f.eng.AutopilotStatus(ctx, f.iniID, false); st.Driven {
 		t.Fatal("an initiative with a hand-made change set is driven")

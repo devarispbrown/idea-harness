@@ -42,7 +42,18 @@ type parsedFlags struct {
 	repeated map[string][]string
 }
 
-func (p parsedFlags) has(name string) bool { return p.bools[name] }
+// has reports whether the flag was given at all: a boolean flag set true, a
+// value flag with its value, or a repeated flag at least once. (Before, a
+// value flag never counted, so `idea budget --set 5` was silently a no-op.)
+func (p parsedFlags) has(name string) bool {
+	if p.bools[name] {
+		return true
+	}
+	if _, ok := p.values[name]; ok {
+		return true
+	}
+	return len(p.repeated[name]) > 0
+}
 
 func (p parsedFlags) value(name string) string { return p.values[name] }
 

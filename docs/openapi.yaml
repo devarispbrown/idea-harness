@@ -1763,7 +1763,7 @@ paths:
                       Absent only when the scorecard could not be read.
                 required: [status, coverage]
         "400":
-          description: "`invalid body`, or the domain error from recording evidence or running the gate."
+          description: "`invalid body`, `json: unknown field \"<name>\"` (the body is decoded strictly, so a misspelled field is refused rather than ignored), or the domain error from recording evidence or running the gate."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

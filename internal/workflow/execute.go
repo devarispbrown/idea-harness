@@ -4112,7 +4112,7 @@ func (e *Engine) reviewChangeSet(ctx context.Context, initiativeID, changeSetID,
 		}
 
 	default:
-		return fmt.Errorf("workflow: unknown review verdict %q", verdict)
+		return fmt.Errorf("workflow: unknown review verdict %q (want approved, changes_requested, rejected or rerun)", verdict)
 	}
 }
 
