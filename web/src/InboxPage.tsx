@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { announce } from "./announce";
 import {
   inboxActionError,
@@ -68,15 +68,33 @@ export default function InboxPage({
   // After an action resolves an item the list shifts. Focus goes to the item
   // now at the same place (the next one), else to the list's heading, so a
   // keyboard user is not dropped at the top of the page.
+  //
+  // Applied after the list re-renders from the reloaded inbox, not on a
+  // timer: the timer ran before the replacement row mounted and focus fell
+  // to <body> (UX pass 2026-12). The timer stays as the first attempt.
+  const pendingFocus = useRef<number | null>(null);
+  const focusAt = (index: number): boolean => {
+    const root = rootRef.current;
+    if (!root) return false;
+    const rows = root.querySelectorAll<HTMLElement>("li.inbox-item");
+    const target = rows.length > 0 ? rows[Math.min(index, rows.length - 1)] : root.querySelector<HTMLElement>(".inbox-empty, .inbox-heading");
+    if (!target || !target.isConnected) return false;
+    target.focus();
+    return document.activeElement === target;
+  };
   const refocus = (index: number) => {
+    pendingFocus.current = index;
     setTimeout(() => {
-      const root = rootRef.current;
-      if (!root) return;
-      const rows = root.querySelectorAll<HTMLElement>("li.inbox-item");
-      const target = rows.length > 0 ? rows[Math.min(index, rows.length - 1)] : root.querySelector<HTMLElement>(".inbox-empty, .inbox-heading");
-      target?.focus();
+      if (pendingFocus.current !== null) focusAt(pendingFocus.current);
     }, 0);
   };
+  // The reloaded list is the one to land in; the row focused by the timer
+  // may be the one just resolved, about to be replaced.
+  useEffect(() => {
+    if (pendingFocus.current === null) return;
+    focusAt(pendingFocus.current);
+    pendingFocus.current = null;
+  }, [all]);
 
   const perform = async (item: InboxItem, action: InboxAction, index: number) => {
     if (busy[item.id]) return;

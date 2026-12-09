@@ -41,9 +41,13 @@ export default function AutopilotStatusCard({
   if (!autopilot || !label) return null;
   const minutes = minutesMeter(autopilot.report);
   const dollars = dollarsMeter(autopilot.report, capUsd);
+  // Merged too: the Release page is the run's read-only record, and once
+  // merged it was reachable only by typing its URL (UX pass 2026-12).
   const link =
     autopilot.state === "complete" && releaseHref
       ? { href: releaseHref, text: "Review release" }
+      : autopilot.state === "merged" && releaseHref
+        ? { href: releaseHref, text: "Release record" }
       : autopilot.state === "parked" && inboxHref
         ? { href: inboxHref, text: "Open Inbox" }
         : null;

@@ -228,6 +228,38 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Web UI: wrong phase, wrong next step, and dead ends (UX pass, December 2026).**
+  - A parked autopilot run (`hard_stop`, `fix_rounds_exhausted`, `cap_hit`) jumped the rail back to
+    "Define · waiting on you" and Home said "Approve or revise the PRD". Those parks now read as past
+    Define, and Next points at the Inbox.
+  - The Now · Needs you · Next strip follows the daemon's `GET …/next`: it said "Run the next task"
+    while a change set waited for review, after everything was applied and after a Fail. It names
+    the change set to review or apply, the verification gate, the release to merge, or a draft to
+    start. Backticked commands in autopilot's explanations render as code, not raw backticks.
+  - After a bad `#/p/<id>` link, the "Project not found" card stayed above every page until a reload.
+    It clears on the next navigation.
+  - Build never read done after **Request changes** or **Reject**; a superseded or rejected change
+    set beside an applied one now counts as finished.
+  - Below 1000px wide, inside an initiative, there was no way home or to Settings, Health or
+    Activity: the logo and footer come back as a compact row, and each phase in the rail is at
+    least 48px wide (the rail scrolls) instead of 29px with colliding labels.
+  - The Release page is linked once a release has merged ("Release record"), not only before.
+  - **Stop** showed a red "Run failed — cancelled: …: context canceled". The daemon now records
+    "Stopped by you; `idea run --retry` (or Retry) runs it again from where it stopped", and the
+    banner reads **Stopped**, styled neutral. Raising a spending cap for a run that stopped partway
+    through a step reads the same way, and the cap card no longer promises it resumes on its own.
+  - After an Inbox action, focus fell to the page body when the next item replaced the resolved one;
+    it now lands on the item in its place.
+  - Define hid **Approve** while a blocking finding was open, although `idea approve` accepts it
+    (recording the findings as accepted risk). It is offered again as "Approve, accepting N
+    findings", and Plan's button says "Approve plan, accepting N findings" instead of accepting a
+    HIGH finding unseen.
+  - An autopilot hard stop's Inbox item names the fix when the finding has one (a missing
+    `check.image`, say) and says another round stops the same way until it is fixed.
+  - Explore's paste-text kind select has a label. The README says **Start** (or ⌘/Ctrl+Enter)
+    submits an idea, not Enter. Copy that named `idea execute` or bare `idea verify` names
+    `idea run`; docs/ui.md and docs/ui-parity.md are brought up to date.
+
 - **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
   (or with tasks still queued), every planned `must` requirement showed as a high
   `unimplemented_requirement` / `not_applied` gap, so real run 19 printed "5 high" gaps that vanished

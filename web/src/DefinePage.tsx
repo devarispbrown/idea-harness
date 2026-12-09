@@ -283,12 +283,17 @@ export default function DefinePage({
           : "All resolved — regenerate the PRD.",
       actionLabel: `Revise PRD to v${nextVersion} →`,
       onAction: revise,
-      // P1.4: "accept the reviewed PRD as it stands" (idea approve) is now a
-      // first-class action, offered only when nothing blocking is open — an
-      // approve the daemon would system-deny is never dangled.
-      ...(hasBlocking
-        ? {}
-        : { secondary: { label: "Approve as-is", onAction: approve } }),
+      // P1.4: "accept the reviewed PRD as it stands" (idea approve). The
+      // daemon accepts it with blocking findings open, recording them as
+      // accepted risk, and the CLI offers it; hiding it here made the two
+      // disagree (UX pass 2026-12). With findings open the label says what
+      // approving does to them.
+      secondary: {
+        label: hasBlocking || openFindings.length > 0
+          ? `Approve, accepting ${openFindings.length} finding${openFindings.length === 1 ? "" : "s"}`
+          : "Approve as-is",
+        onAction: approve,
+      },
     };
   }
 
