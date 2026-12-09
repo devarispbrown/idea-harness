@@ -29,6 +29,7 @@ interface Criterion {
   verify_kind?: string;
   manual_reason?: string;
   evidence?: CriterionEvidence | null;
+  awaiting_person?: boolean;
 }
 interface Requirement {
   id: string;
@@ -159,9 +160,11 @@ export default function VerifyPage({
   // Same function App.tsx's sidebar uses on the same requirements shape, so
   // the two numbers can't drift apart again (K).
   const verifiedReqs = verifiedRequirementCount(reqs);
+  // A criterion still awaiting a person is not passed, even on a verified
+  // requirement (autopilot verifies those; UX pass 2026-12).
   const passedCriteria = activeReqs
     .filter((r) => r.status === "verified")
-    .reduce((n, r) => n + r.acceptance_criteria.length, 0);
+    .reduce((n, r) => n + r.acceptance_criteria.filter((c) => !c.awaiting_person).length, 0);
   const pct = totalCriteria > 0 ? Math.round((passedCriteria / totalCriteria) * 100) : 0;
   // Pass/Fail record evidence against code that landed in the workspace --
   // before anything has been built and applied, there is nothing to check

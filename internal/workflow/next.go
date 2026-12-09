@@ -135,7 +135,20 @@ func (e *Engine) NextAction(ctx context.Context, initiativeID string) (string, e
 		// rather than inventing a specific instruction we cannot support.
 		return "resolve", nil
 	case domain.InitiativeComplete:
+		// Complete is not finished while its release branch waits for a
+		// person (auto_merge off, release_gate on, a merge that was skipped):
+		// `done` here told a script or agent looping on /next to stop with an
+		// unmerged idea/<slug> branch (UX pass 2026-12). `release` names the
+		// wait; `idea release approve` / POST …/release/approve ends it.
+		if e.releasePending(ctx, ini) {
+			return "release", nil
+		}
 		return "done", nil
+	case domain.InitiativeDraft:
+		// A captured idea (POST /capture, Telegram) has not started the
+		// pipeline. It used to fall through to `wait`, so a poller waited
+		// forever; POST …/start (or `idea run`) starts it.
+		return "start", nil
 	case domain.InitiativeFailed:
 		// Split from `wait`. Collapsing the two told a failed initiative the
 		// workflow was still running: `idea run` printed "workflow running --

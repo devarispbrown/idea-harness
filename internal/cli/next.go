@@ -72,7 +72,7 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, 
 		}
 		action := next.Action
 
-		automatable := action == "advance" || action == "execute" || action == "verify"
+		automatable := action == "advance" || action == "execute" || action == "verify" || action == "start"
 		if !flags.has("--until-human") || !automatable {
 			if action == "execute" && note != "" && noteUsed != nil {
 				*noteUsed = true
@@ -134,7 +134,7 @@ func runAutomaticStep(c *client, projectID, iniID, action, note string, stdout, 
 		// Not a failure here: an unmet gate is exactly the human judgment
 		// point this loop exists to stop at.
 		return runVerify(cmdArgs{}, stdout, stderr, false)
-	case "advance", "execute":
+	case "advance", "execute", "start":
 		fmt.Fprintln(stdout, muted("→ ")+action+muted(" …"))
 		var out map[string]string
 		var body any
@@ -346,6 +346,12 @@ func renderNextAction(step nextStep, stdout io.Writer) error {
 		fmt.Fprintln(stdout, warn("autopilot parked work it could not finish")+muted(" — idea status says which task and why"))
 	case action == "done":
 		fmt.Fprintln(stdout, ok("✓ initiative complete"))
+	case action == "release":
+		fmt.Fprintln(stdout, ok("✓ initiative complete")+muted(" — its release branch waits for you to merge it"))
+		line := func(cmd, what string) { fmt.Fprintln(stdout, "  "+bold(cmd)+"  "+muted(what)) }
+		line("idea release show", "what it changes")
+		line("idea release approve", "merge it into the start branch (--pr opens a pull request instead)")
+		return errorf(kindGateUnmet, "the release waits for you: `idea release approve` merges it")
 	case action == "failed":
 		// Returned, not printed: main.go turns a returned error into `idea:
 		// <err>` on stderr and exit 1, and a failed initiative is not a state a
