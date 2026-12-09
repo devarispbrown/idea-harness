@@ -568,7 +568,7 @@ export default function ExecutorSettings({ projectId }: { projectId: string }) {
       <section className="card" aria-labelledby="max-parallel-title">
         <h3 id="max-parallel-title">Parallel execution</h3>
         <p className="muted">
-          How many independent ready tasks <code>idea execute</code> runs at once. Independent tasks
+          How many independent ready tasks <code>idea run</code> runs at once. Independent tasks
           editing overlapping files are caught at apply — the later change set is refused as stale.
         </p>
         <label className="field-label" htmlFor="max-parallel">

@@ -211,7 +211,7 @@ export default function ExplorePage({
 
         {pasteOpen && (
           <div className="grounding-paste-open">
-            <select className="text-input" value={kind} onChange={(e) => setKind(e.target.value)}>
+            <select className="text-input" aria-label="Kind of document" value={kind} onChange={(e) => setKind(e.target.value)}>
               {["prd", "design", "tech", "market", "other"].map((k) => (
                 <option key={k} value={k}>{k}</option>
               ))}

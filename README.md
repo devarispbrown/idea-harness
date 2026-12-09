@@ -219,7 +219,7 @@ for every shortcut.
 
 **A typical session:**
 
-1. **Home:** type an idea into "What are you thinking about building?" and press Enter.
+1. **Home:** type an idea into "What are you thinking about building?" and press **Start** (or ⌘/Ctrl+Enter; Enter alone adds a new line).
 2. **Explore and Define:** read the brief, research and PRD (**Read** opens the document).
    Answer open questions in place (**✨ Suggest** drafts an answer). Approve the PRD or send it
    back.

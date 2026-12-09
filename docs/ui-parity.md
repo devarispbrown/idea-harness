@@ -46,7 +46,7 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `model ls` | ui | `#/settings` — live model list per provider | |
 | `model set` | partial | `#/settings` — default model chips / custom model id | `--role` (per-role model) has no UI control |
 | `model add` | ui | `#/settings` — Add provider | |
-| `reject` | ui | `#/i/<id>/define` — Revise PRD; `#/i/<id>/plan` — Ask for a revision… with a note; `#/i/<id>/build` — Request changes… / Reject | Reject takes no note in the UI (`reject CHG-n --note` is CLI-only) |
+| `reject` | ui | `#/i/<id>/define` — Revise PRD; `#/i/<id>/plan` — Ask for a revision… with a note; `#/i/<id>/build` — Request changes… / Reject | Reject takes a note in the UI too (**Reject with this note**) |
 | `show` | partial | `#/i/<id>/doc/<artifact>` — Read on the PRD and plan document rows; `#/i/<id>/plan` — task list; `#/i/<id>/build` — change sets | `show explain` and `show diff` are CLI-only gaps (see `explain`, `diff`) |
 | `setup` | partial | `#/settings` — Models, Providers and Executor sections | writing an API key or an environment variable is CLI-only (see `setup key`, `setup env`) |
 | `setup model` | ui | `#/settings` — Models: current default, provider list, live model list, Add provider | `--role` (per-role model) has no UI control |
@@ -98,7 +98,7 @@ Routes use the UI's hash router (web/src/router.ts); `<id>` is an initiative id.
 | `revert` | ui | `#/i/<id>/build` — Revert | |
 | `pr` | ui | `#/i/<id>/build` — open a pull request | |
 | `pr checks` | ui | `#/i/<id>/build` — PR checks list | |
-| `review` | ui | `#/i/<id>/build` — Approve / Approve, accepting n findings / Request changes… with a note (`--note`) / Reject / Re-run review | Reject takes no note in the UI (`reject --note` is CLI-only) |
+| `review` | ui | `#/i/<id>/build` — Approve / Approve, accepting n findings / Request changes… with a note (`--note`) / Reject / Re-run review | Reject takes a note in the UI too (**Reject with this note**) |
 | `verify` | ui | `#/i/<id>/verify` — run the gate, Pass / Fail / Waive with a note, confirm passing tests | |
 | `next` | partial | `#/i/<id>/<phase>` — the phase header's primary action is the next step | no "keep going until a human is needed" (`--until-human`) loop |
 | `risk` | ui | `#/i/<id>/health` — risk profile | |
