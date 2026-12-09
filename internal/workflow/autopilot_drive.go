@@ -340,6 +340,9 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 		// At the start and after every step: a question or decision raised
 		// mid-run (planning, execution) is answered like one at the start. Both
 		// return at once when nothing is open.
+		if msg := e.ConfigBroken(); msg != "" {
+			return nil, fmt.Errorf("autopilot stopped: .idea-harness/harness.yaml no longer loads, so it would run on a config you have since changed; fix it (`idea config validate` names the problem), then `idea run --retry`: %s", msg)
+		}
 		e.apAnswerQuestionsOnce(ctx, initiativeID, askedQuestions)
 		e.apResolveDecisions(ctx, initiativeID)
 		act, err := e.NextAction(ctx, initiativeID)

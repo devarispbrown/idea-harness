@@ -161,7 +161,11 @@ func cmdStatus(a cmdArgs, stdout, stderr io.Writer) error {
 		return nil
 	}
 	for _, ini := range inis {
-		fmt.Fprintln(stdout, bold(ini.Title)+"  "+statusBadge(ini.Status))
+		// The short id is the handle every <initiative> argument takes (a
+		// unique prefix works); no human output showed any id before, so
+		// `--from <id>` and the "`idea status` lists them" hints led nowhere
+		// (UX pass 2026-12).
+		fmt.Fprintln(stdout, bold(ini.Title)+"  "+muted(shortIniID(ini.ID))+"  "+statusBadge(ini.Status))
 		// Understanding + next move for context.
 		var u cliUnderstanding
 		if err := c.do("GET", initiativeResource(projectID, ini.ID, "understanding"), nil, &u); err == nil {
@@ -429,3 +433,11 @@ func dumpJSON(w io.Writer, v any) error {
 }
 
 var _ = strings.TrimSpace
+
+// shortIniID is the 12-character prefix `idea status` prints.
+func shortIniID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}

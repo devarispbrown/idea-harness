@@ -216,8 +216,16 @@ func waitForOperation(c *client, projectID, iniID, opID string, stdout io.Writer
 			// documented 401 produced "advance_initiative failed — run `idea
 			// logs`" and the reason went unmentioned until a second, bare
 			// `idea next`.
-			if step, nerr := nextAction(c, projectID, iniID); nerr == nil && step.Action == "failed" {
+			step, nerr := nextAction(c, projectID, iniID)
+			if nerr == nil && step.Action == "failed" {
 				return failedInitiativeError(step.FailureReason)
+			}
+			// A spending-cap stop fails the operation but parks the initiative
+			// (budget_exceeded): nothing broke, the money ran out. It read
+			// "run_initiative failed" with exit 9; it is a gate a person
+			// opens, exit 5, as docs/configuration.md says (UX pass 2026-12).
+			if nerr == nil && step.Action == "resolve budget" {
+				return errorf(kindGateUnmet, "stopped at the spending cap: `idea budget --set <usd>` raises it and returns the initiative to where it stopped")
 			}
 			return errorf(kindRunFailed, "%s failed — run `idea watch --log` for details", op.Type)
 		case "cancelled":
@@ -278,7 +286,7 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 	}
 	fmt.Fprintln(stdout, bold("Next:")+" record verification evidence for "+code(strings.Join(pending, ", ")))
 	fmt.Fprintln(stdout, muted("  idea verify "+pending[0]+" --pass --note \"<how you checked>\""))
-	return nil
+	return errorf(kindGateUnmet, "verification incomplete: %s still need evidence", strings.Join(pending, ", "))
 }
 
 // reportNextAction takes the next step. Despite the name it is not a renderer:
@@ -297,9 +305,11 @@ func reportNextAction(c *client, projectID, iniID string, step nextStep, note st
 	case "execute":
 		return cmdExecute(executeArgs(note), stdout, stderr)
 	case "verify":
-		// Not a failure here: an unmet gate is exactly the human judgment
-		// point this loop exists to stop at.
-		return runVerify(cmdArgs{}, stdout, stderr, false)
+		// An unmet gate exits 5 (gate_unmet), as docs/cli.md and the
+		// greenfield demo promise, so `idea run` is usable in a script. It
+		// exited 0, and a script read unverified work as success (UX pass
+		// 2026-12).
+		return runVerify(cmdArgs{}, stdout, stderr, true)
 	}
 	if err := renderNextAction(step, stdout); err != nil {
 		return err

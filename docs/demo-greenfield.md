@@ -32,15 +32,15 @@ idea init
 ```text
 ✓ initialized project 3215fbcba15e98e718dbca35fab19c97 in /…/recipes
 web UI: http://127.0.0.1:…
-next: idea new "<your idea>" --autopilot
+next: idea new "<your idea>"
 agent: idea setup executor to wire a real coding agent (until one is usable, runs write a placeholder)
 channel: idea channel slack to be notified from anywhere
 ```
 
 `idea init` creates `.idea-harness/` here and starts a background daemon. No Git repo is
 required. All runtime state — the database, blobs, logs — lives under
-`~/.local/share/idea-harness/`, never in this directory. (`next:` suggests `--autopilot`, which
-needs a git repository with a commit; here we stay manual.)
+`~/.local/share/idea-harness/`, never in this directory. (In a git repository with a commit, `next:`
+suggests `--autopilot`; outside one autopilot stays off, so this walkthrough is manual.)
 
 > **If you have an API key, export it before this step.** The daemon reads your environment
 > once, when it starts, and `idea init` is what starts it. A key exported afterwards is

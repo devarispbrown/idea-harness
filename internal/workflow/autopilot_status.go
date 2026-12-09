@@ -195,6 +195,13 @@ func apStateOf(ini domain.Initiative, st apState, rep *AutopilotReport, enabled,
 			why = "see `idea inbox`"
 		}
 		return "parked", fmt.Sprintf("parked on %s: %s", reason, oneLine(why, 200))
+	case !enabled && !driver:
+		// Autopilot was turned off after it started this initiative (the
+		// advice a failed start gives). It is not waiting or paused: nothing
+		// will drive it, and calling it so made `idea run` follow a driver
+		// that never came (UX pass 2026-12). `off` hands it to the manual
+		// loop.
+		return "off", "autopilot is off for this project now; `idea run` takes the work on by hand"
 	case st.Paused && !driver:
 		return "paused", "the daemon restarted; the run picks up where it stopped"
 	case driver && current != "":

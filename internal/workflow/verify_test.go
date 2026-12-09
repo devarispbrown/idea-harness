@@ -24,6 +24,7 @@ func newVerifyFixture(t *testing.T) (*Engine, *store.DB, string) {
 
 func TestVerifyInitiativeGate(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)
+	markBuilt(t, db, iniID)
 	ctx := context.Background()
 
 	req := &domain.Requirement{
@@ -203,6 +204,7 @@ func TestRecordAutomatedEvidenceOnApply(t *testing.T) {
 
 func TestCompletionSkipsRemovedRequirements(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)
+	markBuilt(t, db, iniID)
 	ctx := context.Background()
 
 	req1 := &domain.Requirement{
@@ -238,6 +240,7 @@ func TestCompletionSkipsRemovedRequirements(t *testing.T) {
 
 func TestFailRequirementBlocksThenPassRecovers(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)
+	markBuilt(t, db, iniID)
 	ctx := context.Background()
 
 	req := &domain.Requirement{
@@ -294,6 +297,7 @@ func TestFailRequirementBlocksThenPassRecovers(t *testing.T) {
 
 func TestWaiveRequirementExcludedFromGate(t *testing.T) {
 	eng, db, iniID := newVerifyFixture(t)
+	markBuilt(t, db, iniID)
 	ctx := context.Background()
 
 	req1 := &domain.Requirement{
@@ -478,5 +482,86 @@ func TestUnverifyThenBareVerifyDoesNotReverify(t *testing.T) {
 	}
 	if ini.Status == domain.InitiativeComplete {
 		t.Fatal("initiative reported complete on stale evidence after a revert")
+	}
+}
+
+// markBuilt gives the initiative one applied change set that changed a file:
+// completion needs something built (UX pass 2026-12).
+func markBuilt(t *testing.T, db *store.DB, iniID string) {
+	t.Helper()
+	markApplied(t, db, &domain.ChangeSet{InitiativeID: iniID, PatchDigest: "p"})
+}
+
+// markApplied creates cs and walks it to applied.
+func markApplied(t *testing.T, db *store.DB, cs *domain.ChangeSet) {
+	t.Helper()
+	ctx := context.Background()
+	if err := db.CreateChangeSet(ctx, cs); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range [][2]domain.ChangeSetStatus{
+		{domain.ChangeSetDraft, domain.ChangeSetChecksRunning},
+		{domain.ChangeSetChecksRunning, domain.ChangeSetReviewRequired},
+		{domain.ChangeSetReviewRequired, domain.ChangeSetApproved},
+		{domain.ChangeSetApproved, domain.ChangeSetApplying},
+	} {
+		if err := db.TransitionChangeSet(ctx, cs.ID, s[0], s[1], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.MarkChangeSetApplied(ctx, cs.ID, "digest", ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A person's pass on every requirement with nothing built does not complete
+// the initiative (UX pass 2026-12: `idea verify REQ-1 --pass` right after the
+// PRD completed it, and the report showed criteria passed for missing files).
+func TestNothingBuiltIsNotComplete(t *testing.T) {
+	eng, db, iniID := newVerifyFixture(t)
+	ctx := context.Background()
+	req := &domain.Requirement{InitiativeID: iniID, Statement: "s", Priority: domain.PriorityMust, Status: domain.RequirementApproved,
+		AcceptanceCriteria: []domain.AcceptanceCriterion{{Metric: "m", Target: "t", Condition: "c"}}}
+	if err := db.CreateRequirement(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.RecordHumanEvidence(ctx, iniID, req.ID, domain.VerificationPass, "looks right", store.HumanActor); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.VerifyInitiative(ctx, iniID); err != nil {
+		t.Fatal(err)
+	}
+	if ini, _ := db.GetInitiative(ctx, iniID); ini.Status == domain.InitiativeComplete {
+		t.Fatal("complete with nothing built")
+	}
+	markBuilt(t, db, iniID)
+	if err := eng.VerifyInitiative(ctx, iniID); err != nil {
+		t.Fatal(err)
+	}
+	if ini, _ := db.GetInitiative(ctx, iniID); ini.Status != domain.InitiativeComplete {
+		t.Fatalf("status %s once something is built, want complete", ini.Status)
+	}
+}
+
+// A task the agent found already satisfied is closed with an applied no-op;
+// such an initiative still completes (red-team review of the nothing-built
+// rule).
+func TestAllNoOpBuildStillCompletes(t *testing.T) {
+	eng, db, iniID := newVerifyFixture(t)
+	ctx := context.Background()
+	req := &domain.Requirement{InitiativeID: iniID, Statement: "s", Priority: domain.PriorityMust, Status: domain.RequirementApproved,
+		AcceptanceCriteria: []domain.AcceptanceCriterion{{Metric: "m", Target: "t", Condition: "c"}}}
+	if err := db.CreateRequirement(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	markApplied(t, db, &domain.ChangeSet{InitiativeID: iniID, PatchDigest: "p", NoOp: true})
+	if err := eng.RecordHumanEvidence(ctx, iniID, req.ID, domain.VerificationPass, "already there", store.HumanActor); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.VerifyInitiative(ctx, iniID); err != nil {
+		t.Fatal(err)
+	}
+	if ini, _ := db.GetInitiative(ctx, iniID); ini.Status != domain.InitiativeComplete {
+		t.Fatalf("status %s with an applied no-op, want complete", ini.Status)
 	}
 }

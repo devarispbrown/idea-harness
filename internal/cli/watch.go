@@ -3,10 +3,12 @@ package cli
 import (
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/mattn/go-isatty"
 )
 
 // cmdWatch follows an initiative to completion with a live spinner (§64).
@@ -32,9 +34,61 @@ func cmdWatch(a cmdArgs, stdout, stderr io.Writer) error {
 	return watchInitiative(c, projectID, initiativeID, stdout)
 }
 
-// watchInitiative runs the live Bubble Tea watcher for one initiative.
+// watchInitiative runs the live Bubble Tea watcher for one initiative, or,
+// with no terminal (a script, CI, an agent, output piped to a file), prints one
+// plain line per status change. The live watcher needs /dev/tty and failed
+// there with "could not open a new TTY", exit 1, although docs/cli.md promises
+// a plain-text fallback (UX pass 2026-12).
 func watchInitiative(c *client, projectID, initiativeID string, stdout io.Writer) error {
+	if !isatty.IsTerminal(os.Stdout.Fd()) || !isatty.IsTerminal(os.Stdin.Fd()) {
+		return watchPlain(c, projectID, initiativeID, stdout, time.Second)
+	}
 	return watchInitiativeWith(c, projectID, initiativeID, stdout)
+}
+
+// watchPlain is the no-terminal watcher: the same polling and the same stop
+// conditions as the live one, one line per change.
+func watchPlain(c *client, projectID, initiativeID string, stdout io.Writer, every time.Duration) error {
+	m := watchModel{c: c, projectID: projectID, initiativeID: initiativeID}
+	last, nextFails := "", 0
+	for {
+		m.poll()
+		if m.fatal != nil {
+			return m.fatal
+		}
+		if line := m.title + " — " + m.status; m.status != "" && line != last {
+			fmt.Fprintf(stdout, "%s %s — %s\n", time.Now().Format("15:04:05"), m.title, m.status)
+			last = line
+		}
+		if m.done {
+			fmt.Fprintln(stdout, "Done.")
+			return nil
+		}
+		// Nothing is running: a script must not wait forever on an initiative
+		// that waits for a person (a change set to review, say). The live
+		// watcher leaves that to Ctrl-C; with no terminal there is none.
+		next, err := nextAction(c, projectID, initiativeID)
+		if err == nil && next.Action != "wait" {
+			// Between autopilot's steps the initiative is at rest for a
+			// moment; the driver is still running, so keep watching.
+			if st, serr := apStatusFor(c, projectID, initiativeID); serr == nil && st.DriverRunning {
+				next.Action = "wait"
+			}
+		}
+		switch {
+		case err == nil && next.Action != "wait":
+			fmt.Fprintf(stdout, "Not running: next is %q — `idea status` says what it waits on.\n", next.Action)
+			return nil
+		case err != nil:
+			nextFails++
+			if nextFails >= maxWatchFailures {
+				return fmt.Errorf("gave up after %d consecutive failures asking what is next: %w", nextFails, err)
+			}
+		default:
+			nextFails = 0
+		}
+		time.Sleep(every)
+	}
 }
 
 // watchInitiativeWith runs the watcher with extra program options, so a test can
@@ -138,7 +192,7 @@ func (m *watchModel) poll() {
 	m.status = u.Status
 	m.counts = fmt.Sprintf("%d requirements · %d decisions · %d questions", len(u.Requirements), len(u.Decisions), len(u.Questions))
 	switch u.Status {
-	case "approved", "needs_human_judgment", "failed":
+	case "approved", "needs_human_judgment", "failed", "complete":
 		m.done = true
 	}
 }
