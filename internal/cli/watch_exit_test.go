@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -105,5 +106,25 @@ func TestWatchInitiativeReturnsTheFatalError(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("watchInitiative did not return; it is still polling")
+	}
+}
+
+// With no terminal (a script, CI, an agent), watch prints plain lines and stops
+// on the same conditions as the live watcher, instead of failing to open
+// /dev/tty (UX pass 2026-12).
+func TestWatchPlainWithoutATerminal(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	f.json("GET /api/v1/projects/{projectId}/initiatives/{id}/next", map[string]any{"action": "review CHG-1"})
+	c, err := newClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	if err := watchPlain(c, f.projectID, "ini-1", &out, time.Millisecond); err != nil {
+		t.Fatalf("plain watch: %v", err)
+	}
+	if !strings.Contains(out.String(), "Not running") {
+		t.Fatalf("plain watch output = %q", out.String())
 	}
 }

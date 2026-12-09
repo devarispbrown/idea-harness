@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -234,7 +235,7 @@ func baseCommands() []command {
 			"remote": {"--all": flagBool, "--json": flagBool},
 		}, subsAreRequired: true, maxPositional: 1, run: cmdRuns, inHelp: true},
 		{names: []string{"steer"}, usage: `steer <run-id|current> "<note>" [<initiative>] [--interrupt]`, summary: "send a note to a running coding agent (--interrupt ends the turn first)", flags: flagSpec{"--interrupt": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdSteer, inHelp: true},
-		{names: []string{"cancel"}, usage: "cancel <op-id>", summary: "interrupt a running operation", flags: flagSpec{}, maxPositional: 1, run: cmdCancel, inHelp: true},
+		{names: []string{"cancel"}, usage: "cancel [<op-id>|<initiative>|current]", summary: "interrupt a running operation (with no id, what is running on the initiative)", flags: flagSpec{}, maxPositional: 1, run: cmdCancel, inHelp: true},
 		{names: []string{"config"}, usage: "config", summary: "show or validate .idea-harness config", flags: flagSpec{}, subs: map[string]flagSpec{"validate": {}}, subsAreRequired: true, run: cmdConfig, inHelp: true},
 		{usage: "config validate", summary: "validate .idea-harness/harness.yaml (non-zero exit when invalid)", inHelp: true},
 		{names: []string{"doctor"}, usage: "doctor", summary: "check daemon/config/state health", flags: flagSpec{}, run: func(_ cmdArgs, stdout, _ io.Writer) error { return cmdDoctor(stdout) }, inHelp: true},
@@ -1229,7 +1230,17 @@ func cmdDoctor(stdout io.Writer) error {
 			muted(" — or, if its pidfile went with the state directory, ")+bold(stopHint())+muted("."))
 		daemonProblem = errorf(kindUnauthorized, "a daemon is running but this CLI has no token for it; stop it and let the next command restart it")
 	default:
-		fmt.Fprintln(stdout, muted("• daemon: not running (auto-starts on first command)"))
+		// Not running is fine only if it can start. With the address taken by
+		// another process, doctor said "install looks good" and the very next
+		// command failed with "bind: address already in use" (UX pass 2026-12).
+		if l, lerr := net.Listen("tcp", daemonAddr()); lerr != nil {
+			fmt.Fprintln(stdout, warn("✗ daemon")+" "+muted("not running, and it cannot start: "+daemonAddr()+" is in use by another process"))
+			fmt.Fprintln(stdout, muted("  Fix: stop that process, or set ")+bold("IDEA_HARNESS_ADDR")+muted(" to a free address (e.g. 127.0.0.1:8788)."))
+			daemonProblem = errorf(kindDaemonUnavailable, "the daemon cannot start: %s is in use by another process", daemonAddr())
+		} else {
+			_ = l.Close()
+			fmt.Fprintln(stdout, muted("• daemon: not running (auto-starts on first command)"))
+		}
 	}
 	cwd, _ := os.Getwd()
 

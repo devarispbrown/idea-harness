@@ -124,6 +124,11 @@ type projectRuntime struct {
 	// (construction or ReloadProject), used to auto-reload a hand edit
 	// (review defect #4). Zero when the file did not exist at that time.
 	cfgMTime time.Time
+	// cfgErr is set while harness.yaml on disk no longer loads (a hand edit
+	// with a typo): the previous config keeps serving reads, and
+	// Server.configGuard refuses project writes until it is fixed.
+	// Guarded by Runtime.mu.
+	cfgErr error
 
 	// planEdit is shared across every *projectRuntime a reload ever produces
 	// for this project (review H4: ReloadProject now builds a NEW
@@ -546,6 +551,24 @@ func (r *Runtime) maybeAutoReload(ctx context.Context, projectID string, pr *pro
 	if !stale {
 		return pr
 	}
+	// A file that does not load is the user's to fix, and it must not be
+	// silently ignored: the previous config kept running work, so a requested
+	// prd_gate was skipped and the run merged (UX pass 2026-12). Record it;
+	// Server.configGuard refuses project writes, and the autopilot driver
+	// stops, while it stands.
+	if _, lerr := config.Load(filepath.Join(pr.rootPath, config.Dir)); lerr != nil {
+		r.mu.Lock()
+		pr.cfgErr = lerr
+		r.mu.Unlock()
+		pr.engine.SetConfigBroken(strings.ReplaceAll(lerr.Error(), pr.rootPath+string(filepath.Separator), ""))
+		r.log.Warn("harness.yaml changed on disk but does not load; refusing new work until it is fixed",
+			"project", projectID, "error", lerr)
+		return pr
+	}
+	r.mu.Lock()
+	pr.cfgErr = nil
+	r.mu.Unlock()
+	pr.engine.SetConfigBroken("")
 	reloaded, err := r.ReloadProject(ctx, projectID)
 	if err != nil {
 		r.log.Warn("harness.yaml changed on disk but could not be reloaded automatically; serving the previous config until it can be",
@@ -553,6 +576,13 @@ func (r *Runtime) maybeAutoReload(ctx context.Context, projectID string, pr *pro
 		return pr
 	}
 	return reloaded
+}
+
+// configBroken returns the load error of pr's harness.yaml while it stands.
+func (r *Runtime) configBroken(pr *projectRuntime) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return pr.cfgErr
 }
 
 // Shutdown cancels every running operation and waits, until ctx expires, for

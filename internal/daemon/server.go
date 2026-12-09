@@ -20,6 +20,8 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/executor"
 	"github.com/devarispbrown/idea-harness/internal/security"
 	"github.com/devarispbrown/idea-harness/internal/web"
+
+	"github.com/devarispbrown/idea-harness/internal/config"
 )
 
 // DefaultStateRoot returns the global state directory (§30), overridable via
@@ -322,7 +324,54 @@ func (s *Server) methodsFor(path string) []string {
 
 // Handler returns the authenticated, loopback-hardened handler.
 func (s *Server) Handler() http.Handler {
-	return s.hostOriginGuard(s.auth(s.mux))
+	return s.hostOriginGuard(s.auth(s.configGuard(s.mux)))
+}
+
+// configWriteBlocked is the project-scoped writes refused while harness.yaml
+// is broken: every write that does work on the config -- an initiative step, a
+// change-set review or apply, an answer, a finding disposition, a steer, an
+// automation run. Settings that write harness.yaml (one may be the fix),
+// comments, push bookkeeping and capture tokens stay open.
+func configWriteBlocked(tail string) bool {
+	for _, p := range []string{"initiatives", "change-sets/", "decisions/", "questions/", "findings/", "runs/", "assertions/"} {
+		if strings.HasPrefix(tail, p) {
+			return true
+		}
+	}
+	return strings.HasPrefix(tail, "automations/") && strings.HasSuffix(tail, "/run")
+}
+
+// configGuard refuses initiative work while the project's harness.yaml does
+// not load (a hand edit with a typo). Reads keep working on the previous
+// config; a write under /initiatives answers 422 naming the problem. Without
+// it the previous config kept running work the user had reconfigured, so a
+// requested prd_gate was skipped and the run merged (UX pass 2026-12).
+func (s *Server) configGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/projects/")
+		pid, tail, _ := strings.Cut(rest, "/")
+		if !ok || pid == "" || !configWriteBlocked(tail) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		pr, err := s.rt.EnsureProject(r.Context(), pid)
+		if err != nil || pr == nil {
+			next.ServeHTTP(w, r) // the handler reports it its own way
+			return
+		}
+		if cerr := s.rt.configBroken(pr); cerr != nil {
+			msg := strings.ReplaceAll(cerr.Error(), pr.rootPath+string(filepath.Separator), "")
+			s.writeErr(w, http.StatusUnprocessableEntity, &config.ParseError{File: ".idea-harness/harness.yaml",
+				Msg: "it no longer loads, so no new work starts until it is fixed (`idea config validate` names the problem; " +
+					"the daemon is still using the previous config): " + msg})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // auth enforces authentication on every API request (§15). Non-API paths

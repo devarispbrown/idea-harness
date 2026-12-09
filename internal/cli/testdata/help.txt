@@ -66,7 +66,7 @@ Set up
 Steer, and everything else
   steer <run-id|current> "<note>" [<initiative>] [--interrupt]
                                              send a note to a running coding agent (--interrupt ends the turn first)
-  cancel <op-id>                             interrupt a running operation
+  cancel [<op-id>|<initiative>|current]      interrupt a running operation (with no id, what is running on the initiative)
   version                                    print the version, commit and build state
   help [--format=md]                         show this command list (--format=md emits the docs/cli.md table)
 
