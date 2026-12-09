@@ -226,7 +226,28 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **`GET …/tasks` returns `env_vars`** on each task (the declared environment variables), and the
   tasks table gained an `env_vars` column (migration 53).
 
+### Changed — BREAKING
+
+- **`GET /api/v1/projects/{projectId}/capture-tokens` answers snake_case** (`id`, `label`,
+  `created_at`, `last_used_at`), like every other payload. It answered PascalCase (`ID`,
+  `CreatedAt`, …) because the store type had no JSON tags, which `idea capture tokens` itself could
+  not read (it showed every token as never used). A client reading the PascalCase keys must switch.
+
 ### Fixed
+
+- **API contract and messages (UX pass, December 2026).**
+  - A change-set reference that names more than one change set (`CHG-1` once a second initiative
+    has one) answers **409** listing the full ids, not 404, which clients read as "no such change
+    set". The CLI exits 4 (conflict) for it.
+  - `POST /projects` refuses a relative `root_path` (it was created under the daemon's working
+    directory), a path it cannot create (it answered 500) and a malformed body (it said
+    "root_path is required"), each with its own 400.
+  - Guidance for a requirement failed after completion, and for a build ready to verify, names
+    `idea verify <REQ> --pass|--fail|--waive` and `idea run`; it named bare `idea verify`, which only
+    re-runs the gate and records nothing.
+  - docs/openapi.yaml: `integrations/{name}` and the integration schemas include `email` and
+    `telegram`; `PushEventKind` lists autopilot's five kinds; `capture-tokens` is typed. docs/api.md:
+    which routes are unauthenticated, and the push subscription default.
 
 - **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
   (or with tasks still queued), every planned `must` requirement showed as a high

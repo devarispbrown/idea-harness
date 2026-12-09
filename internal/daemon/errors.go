@@ -37,6 +37,11 @@ import (
 //     turned working errors into "internal error", which is why the status stays
 //     a parameter instead of being inferred here.
 func (s *Server) writeErr(w http.ResponseWriter, status int, err error) {
+	var amb *store.AmbiguousError
+	if errors.As(err, &amb) {
+		writeError(w, http.StatusConflict, amb.Error())
+		return
+	}
 	var nf *store.NotFoundError
 	if errors.As(err, &nf) {
 		writeError(w, http.StatusNotFound, nf.Error())
