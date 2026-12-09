@@ -44,8 +44,24 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		RootPath string `json:"root_path"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RootPath == "" {
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		// A parse error is not "root_path is required" (UX pass 2026-12).
+		writeError(w, http.StatusBadRequest, "invalid body: expected {\"root_path\": \"/absolute/path\"}")
+		return
+	}
+	if body.RootPath == "" {
 		writeError(w, http.StatusBadRequest, "root_path is required")
+		return
+	}
+	// The spec says absolute. A relative path was created under the daemon's
+	// own working directory, wherever that happened to be.
+	if !filepath.IsAbs(body.RootPath) {
+		writeError(w, http.StatusBadRequest, "root_path must be an absolute path, got "+strconv.Quote(body.RootPath))
+		return
+	}
+	// A path that cannot be created is the caller's problem, not a 500.
+	if err := os.MkdirAll(body.RootPath, 0o755); err != nil {
+		writeError(w, http.StatusBadRequest, "root_path cannot be created: "+strconv.Quote(body.RootPath))
 		return
 	}
 	res, err := s.rt.InitProject(r.Context(), body.RootPath)

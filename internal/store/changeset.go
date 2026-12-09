@@ -500,8 +500,16 @@ func (db *DB) ambiguousChangeSet(ctx context.Context, ref string, candidates []d
 		}
 		fmt.Fprintf(&b, "\n  %s  (%s in %q)", cs.ID, cs.HumanID, title)
 	}
-	return errors.New(b.String())
+	return &AmbiguousError{msg: b.String()}
 }
+
+// AmbiguousError is a reference that names more than one record. The daemon
+// answers it with 409, not 404: the reference exists, it is just not unique
+// (UX pass 2026-12: "ambiguous ... matches 2" came back as a 404, so a client
+// read it as "no such change set").
+type AmbiguousError struct{ msg string }
+
+func (e *AmbiguousError) Error() string { return e.msg }
 
 // ListChangeSetsByTask returns change sets for a task, oldest first.
 func (db *DB) ListChangeSetsByTask(ctx context.Context, taskID string) ([]domain.ChangeSet, error) {

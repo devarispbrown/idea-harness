@@ -1389,12 +1389,19 @@ paths:
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
         "200":
-          description: The tokens.
+          description: The tokens' metadata (never the token itself).
           content:
             application/json:
               schema:
                 type: array
-                items: { type: object }
+                items:
+                  type: object
+                  properties:
+                    id: { type: string }
+                    label: { type: string }
+                    created_at: { type: string, format: date-time }
+                    last_used_at: { type: [string, "null"], format: date-time }
+                  required: [id, label, created_at, last_used_at]
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
     post:
@@ -4691,7 +4698,7 @@ paths:
         description: The integration.
         schema:
           type: string
-          enum: [slack, linear]
+          enum: [slack, linear, email, telegram]
     put:
       tags: [config]
       operationId: updateIntegration
@@ -4731,7 +4738,7 @@ paths:
                 type: object
                 properties:
                   status: { type: string, const: updated }
-                  name: { type: string, enum: [slack, linear] }
+                  name: { type: string, enum: [slack, linear, email, telegram] }
                   removed: { type: boolean }
                 required: [status, name, removed]
         "400":
@@ -8779,7 +8786,7 @@ components:
       title: IntegrationStatus
       description: One integration's health. Token values are never returned.
       properties:
-        name: { type: string, enum: [slack, linear] }
+        name: { type: string, enum: [slack, linear, email, telegram] }
         configured:
           type: boolean
           description: Its section is present in harness.yaml.
@@ -8881,8 +8888,8 @@ components:
     PushEventKind:
       type: string
       title: PushEventKind
-      description: The integration-bus kinds a browser can be notified about — the four that mean a person is needed.
-      enum: [initiative.needs_judgment, change_set.ready_for_review, verify.failed, outcome.drifted]
+      description: The integration-bus kinds a browser can be notified about — the ones that mean a person is needed, autopilot's included.
+      enum: [initiative.needs_judgment, change_set.ready_for_review, verify.failed, outcome.drifted, autopilot.ready_for_review, autopilot.escalated, autopilot.paused, autopilot.cap_hit, autopilot.no_progress]
 
     PushSubscription:
       type: object
