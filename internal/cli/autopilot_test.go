@@ -494,8 +494,16 @@ func TestResolvePerformsTheItemsAction(t *testing.T) {
 		t.Fatalf("parked = %q, %v, %v", out, err, *pposts)
 	}
 
-	// A criterion that needs a person defaults to verified; "fail" fails it.
-	if _, _, err := run(t, "resolve", "manual:REQ-1#1"); err != nil || !strings.Contains((*vposts)[0], `"pass":true`) {
+	// A criterion that needs a person takes an explicit choice: a bare
+	// resolve used to mark it verified (UX pass 2026-12). "1" verifies,
+	// "failed" fails it, and a substring that fits both choices is refused.
+	if _, _, err := run(t, "resolve", "manual:REQ-1#1"); err == nil || !strings.Contains(err.Error(), "several ways") || len(*vposts) != 0 {
+		t.Fatalf("bare manual = %v, %v", err, *vposts)
+	}
+	if _, _, err := run(t, "resolve", "manual:REQ-1#1", "req"); err == nil || len(*vposts) != 0 {
+		t.Fatalf("ambiguous manual = %v, %v", err, *vposts)
+	}
+	if _, _, err := run(t, "resolve", "manual:REQ-1#1", "1"); err != nil || !strings.Contains((*vposts)[0], `"pass":true`) {
 		t.Fatalf("manual = %v, %v", err, *vposts)
 	}
 	if _, _, err := run(t, "resolve", "manual:REQ-1#1", "failed"); err != nil || !strings.Contains((*vposts)[1], `"fail":true`) {

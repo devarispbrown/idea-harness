@@ -280,6 +280,7 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	g := projection.BuildGuidance(ini, u, recentChangeSets, allTasksDone)
+	g = pr.guidanceWaits(r.Context(), ini, g)
 
 	if nt, err := pr.engine.NextReadyTask(r.Context(), ini.ID); err == nil && nt != nil {
 		g.NextTask = &projection.NextTaskRef{ID: nt.ID, HumanID: nt.HumanID, Title: nt.Title}
@@ -4041,4 +4042,41 @@ func offers(options []string, answer string) bool {
 		}
 	}
 	return false
+}
+
+// guidanceWaits corrects the two states BuildGuidance (a pure function with no
+// engine access) reports as finished or running while a person is needed (UX
+// pass 2026-12): a complete initiative whose release branch waits, or whose
+// criteria only a person can judge, read "Nothing to do"; a captured draft
+// read "Workflow in progress" forever.
+func (pr *projectRuntime) guidanceWaits(ctx context.Context, ini domain.Initiative, g projection.Guidance) projection.Guidance {
+	switch ini.Status {
+	case domain.InitiativeDraft:
+		g.Action = "Start this captured idea"
+		g.Why = "It was captured and has not started. `idea run` (or POST …/start) starts it, and spends model budget."
+		g.Affected = []string{"Workflow"}
+	case domain.InitiativeComplete:
+		if act, err := pr.engine.NextAction(ctx, ini.ID); err == nil && act == "release" {
+			g.Action = "Merge the release"
+			g.Why = "The work is complete and verified, and its release branch `" + ini.GitBranch + "` waits for you. " +
+				"`idea release approve` merges it (`--pr` opens a pull request instead); `idea release show` shows what it changes."
+			return g
+		}
+		items, err := pr.engine.Inbox(ctx, ini.ID)
+		if err != nil {
+			return g
+		}
+		manual := 0
+		for _, it := range items {
+			if it.Kind == "manual_criterion" {
+				manual++
+			}
+		}
+		if manual > 0 {
+			g.Action = "Check what only you can verify"
+			g.Why = fmt.Sprintf("The work is complete, but %d acceptance criterion(s) need a person to judge them; no command could. "+
+				"`idea inbox` lists them, and each takes `idea resolve <item> 1` (verified) or `2` (failed).", manual)
+		}
+	}
+	return g
 }

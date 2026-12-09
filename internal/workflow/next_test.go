@@ -62,6 +62,13 @@ func TestNextAction(t *testing.T) {
 		t.Errorf("complete -> %q, want done", a)
 	}
 
+	// A captured draft has not started: `start`, not `wait` (a poller waited
+	// forever on a captured idea; UX pass 2026-12).
+	setStatus(domain.InitiativeDraft)
+	if a, _ := eng.NextAction(ctx, iniID); a != "start" {
+		t.Errorf("draft -> %q, want start", a)
+	}
+
 	// failed and running were one token ("wait") until audit 6. That told a
 	// failed initiative the workflow was still running, so `idea run` printed
 	// "workflow running -- try `idea watch`" and exited 0 forever while

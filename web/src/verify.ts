@@ -158,6 +158,8 @@ export interface AutopilotCriterionInput {
   verify_kind?: string;
   manual_reason?: string;
   evidence?: CriterionEvidence | null;
+  // The newest evidence is needs_manual: nobody has checked it yet.
+  awaiting_person?: boolean;
 }
 
 export type CriterionState = "pass" | "fail" | "manual" | "pending";
@@ -184,6 +186,13 @@ export function criterionView(c: AutopilotCriterionInput, requirementStatus: str
   const command = ev?.command || c.verify || "";
   const exitCode = typeof ev?.exit_code === "number" ? ev.exit_code : null;
   const base = { command, exitCode, tail: ev?.tail ?? "", manualReason: c.manual_reason ?? "", openManual: false };
+  // Before the requirement's status: autopilot verifies a requirement whose
+  // manual criteria still wait on a person, and those read "Passed" here
+  // while the Inbox, the run report and Gaps said "needs you" (UX pass
+  // 2026-12).
+  if (c.awaiting_person && requirementStatus !== "waived") {
+    return { ...base, state: "manual", label: "Needs you", openManual: true };
+  }
   if (requirementStatus === "verified") return { ...base, state: "pass", label: "Passed" };
   if (ev && ev.passed === false) return { ...base, state: "fail", label: "Failed" };
   if (ev && ev.passed === true) return { ...base, state: "pass", label: "Passed" };
