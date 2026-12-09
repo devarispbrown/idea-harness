@@ -203,7 +203,9 @@ func UnknownModelProblems(field, spec string) []Problem {
 func providerProblems(name string, pc ProviderConfig, dotEnv map[string]string) []Problem {
 	field := fmt.Sprintf("harness.providers.%s", name)
 	var problems []Problem
-	if err := ValidateProvider(name, pc); err != nil {
+	if err := checkEnvName(field+".api_key_env", pc.APIKeyEnv); err != nil {
+		problems = append(problems, Problem{Severity: SeverityError, Field: field + ".api_key_env", Message: err.Error()})
+	} else if err := ValidateProvider(name, pc); err != nil {
 		problems = append(problems, Problem{Severity: SeverityError, Field: field + ".base_url", Message: err.Error()})
 	}
 	if pc.Type != "" && !pc.Type.Valid() {
@@ -215,6 +217,11 @@ func providerProblems(name string, pc ProviderConfig, dotEnv map[string]string) 
 	}
 
 	_, _, keyEnv := ResolveProvider(name, pc)
+	if checkEnvName("", keyEnv) != nil {
+		// Already an error above; the missing-key warning would print the
+		// value back.
+		return problems
+	}
 	needsKey := true
 	if p := PresetFor(name); p != nil {
 		needsKey = p.NeedsKey
@@ -264,6 +271,9 @@ func lookupKey(name string, dotEnv map[string]string) string {
 // prompts and an API key are sent, so it is validated before it is stored, not
 // when it is first used.
 func ValidateProvider(name string, pc ProviderConfig) error {
+	if err := checkEnvName(fmt.Sprintf("harness.providers.%s.api_key_env", name), pc.APIKeyEnv); err != nil {
+		return err
+	}
 	// An entry that names nothing to send requests to. This is NOT "declares no
 	// fields": ResolveProvider fills every field from the preset when the name
 	// matches one, so `openai: {}` is a complete, working configuration and
