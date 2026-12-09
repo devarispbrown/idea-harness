@@ -228,6 +228,39 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **CLI and config failure paths (UX pass, December 2026).**
+  - **Nothing built is not done.** `idea verify REQ-1 --pass` right after the PRD (no plan, no change
+    set) completed the initiative, and the run report showed criteria passed for files that never
+    existed. Completion now needs the build to have run: an applied change set (a no-op one, for a
+    task found already satisfied, counts) or a task marked done, unless every requirement was
+    waived.
+  - **A hand edit that breaks `harness.yaml` is no longer silently ignored.** The daemon kept running
+    work on the previous config (a requested `prd_gate` was skipped and the run merged), with only a
+    log line. Reads, settings writes (which may be the fix) and comments still work; every write that
+    does work (an initiative step, a change-set review or apply, an answer, a finding disposition,
+    an automation run) is refused with 422 (exit 8) naming the problem, and a running autopilot
+    driver stops at its next step, until the file loads again.
+  - **Turning autopilot off after it started an initiative no longer strands it.** The run read
+    "waiting"/"running" forever while nothing drove it; it now reads `off`, and `idea run` takes the
+    work on by hand.
+  - `idea run` at an unmet verification gate exits 5 (`gate_unmet`), as docs/cli.md promised; it
+    exited 0, so a script read unverified work as done. `idea new`/`idea run` stopping at the
+    spending cap exits 5 with "stopped at the spending cap", not 9 "run_initiative failed".
+  - `idea config validate` exits 8 for a config that fails to load (a negative cap, a value of the
+    wrong type, an inline secret); it exited 1.
+  - `idea watch` with no terminal (a script, CI, an agent, output to a file) prints one plain line per
+    status change and stops when nothing is running (it keeps watching between autopilot's steps),
+    instead of failing to open `/dev/tty`.
+  - `idea status` prints each initiative's short id, and every `<initiative>` argument takes a unique
+    prefix of at least 6 characters; only the full 32-character id worked, and no human output showed
+    one.
+  - `idea cancel` with no argument, `current`, or an initiative cancels what is running on it:
+    autopilot runs print no operation id, so "idea cancel stops it" had nothing to name.
+  - `idea doctor` reports when the daemon cannot start because its address is in use (exit 6),
+    instead of "install looks good".
+  - docs: `execute.max_parallel: 0` is refused (minimum 1), the greenfield `init` output and the
+    quickstart's gaps line match what the product prints.
+
 - **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
   (or with tasks still queued), every planned `must` requirement showed as a high
   `unimplemented_requirement` / `not_applied` gap, so real run 19 printed "5 high" gaps that vanished

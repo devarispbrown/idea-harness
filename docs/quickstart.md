@@ -194,7 +194,8 @@ a high finding (a PRD with no objectives at all gets one medium finding instead)
 
 Run `idea status` any time to see where the initiative is, and `idea inbox --kind decisions` / `idea inbox --kind reviews`
 to inspect the judgment items the reviewer raised. Its last line counts the Product Graph's gaps —
-`gaps: 5 low — idea gaps` on the no-key path, before anything is planned — and `idea gaps` lists
+for example `gaps: 2 medium · 4 low — idea gaps` on the no-key path, before anything is planned
+(the counts depend on what the PRD holds) — and `idea gaps` lists
 each with the command that closes it.
 
 **Decisions and questions can be resolved from the CLI.** `idea resolve <decision> <option#>|"<text>"`

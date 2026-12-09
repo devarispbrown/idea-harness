@@ -87,3 +87,20 @@ func TestValidateConfig(t *testing.T) {
 		})
 	}
 }
+
+// A config that fails to load (a negative cap, a value of the wrong type) is
+// config_invalid, exit 8, like every other problem `config validate` finds;
+// it exited 1 (UX pass 2026-12).
+func TestValidateConfigLoadErrorIsExit8(t *testing.T) {
+	for _, h := range []string{
+		"autopilot:\n  max_rounds_per_task: -1\n",
+		"autopilot:\n  max_rounds_per_task: \"three\"\n",
+	} {
+		root := writeProject(t, h)
+		var out bytes.Buffer
+		err := validateConfig(root, &out)
+		if err == nil || classify(err).ExitCode != 8 {
+			t.Errorf("%q: err = %v, want exit 8", h, err)
+		}
+	}
+}

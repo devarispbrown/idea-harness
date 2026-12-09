@@ -129,16 +129,51 @@ func cmdExecute(a cmdArgs, stdout, stderr io.Writer) error {
 }
 
 // cmdCancel interrupts a running asynchronous operation by id (§16, M3).
+//
+// With no argument, `current`, or an initiative reference it cancels what is
+// running on that initiative (the newest by default). Autopilot runs print no
+// operation id, so "idea cancel stops it" -- the advice `idea new --autopilot`
+// gives -- had nothing to name (UX pass 2026-12).
 func cmdCancel(a cmdArgs, stdout, stderr io.Writer) error {
 	positional := a.positional
-	if len(positional) < 1 {
-		return usageErrorf("usage: idea cancel <operation-id>")
-	}
-	c, _, err := connect()
+	c, projectID, err := connect()
 	if err != nil {
 		return err
 	}
-	opID := positional[0]
+	ref := ""
+	if len(positional) > 0 {
+		ref = positional[0]
+	}
+	if ref == "" || ref == "current" || !looksLikeOperationID(c, ref) {
+		var args []string
+		if ref != "" && ref != "current" {
+			args = []string{ref}
+		}
+		iniID, err := resolveInitiative(c, projectID, args)
+		if err != nil {
+			return err
+		}
+		var ops []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Type   string `json:"type"`
+		}
+		if err := c.do("GET", initiativeResource(projectID, iniID, "operations"), nil, &ops); err != nil {
+			return err
+		}
+		running := ""
+		for _, op := range ops { // newest first
+			if op.Status == "running" || op.Status == "pending" {
+				running = op.ID
+				break
+			}
+		}
+		if running == "" {
+			return errorf(kindConflict, "nothing is running on %s; `idea status` says where it is", shortIniID(iniID))
+		}
+		ref = running
+	}
+	opID := ref
 	var out map[string]string
 	if err := c.do("POST", operationResource(opID, "cancel"), nil, &out); err != nil {
 		return err
@@ -1140,4 +1175,10 @@ func checkAgentProvider(c *client, projectID, model string, stderr io.Writer) (e
 	}
 	sort.Strings(names)
 	return executor.AgentProvider{}, usageErrorf("unknown provider %q in --model; use one of: %s", name, strings.Join(names, ", "))
+}
+
+// looksLikeOperationID reports whether ref names an operation the daemon knows.
+func looksLikeOperationID(c *client, ref string) bool {
+	var op map[string]any
+	return c.do("GET", operationResource(ref, ""), nil, &op) == nil
 }
