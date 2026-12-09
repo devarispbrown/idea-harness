@@ -768,10 +768,22 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 				if act == nil && strings.EqualFold(it.Actions[i].Label, answer) {
 					act = &it.Actions[i]
 				}
-				for _, v := range it.Actions[i].Body {
-					if s, ok := v.(string); ok && act == nil && strings.EqualFold(s, answer) {
-						act = &it.Actions[i]
+			}
+			// A body value ("approved") picks an action only when no other
+			// action carries it: both criterion actions carry the
+			// requirement, and `REQ-1` picked "verified" (red-team review).
+			if act == nil {
+				var hits []int
+				for i := range it.Actions {
+					for _, v := range it.Actions[i].Body {
+						if s, ok := v.(string); ok && strings.EqualFold(s, answer) {
+							hits = append(hits, i)
+							break
+						}
 					}
+				}
+				if len(hits) == 1 {
+					act = &it.Actions[hits[0]]
 				}
 			}
 			if act == nil {
@@ -962,7 +974,7 @@ func checkRunNote(action string, untilDone bool) error {
 	switch {
 	case action == "execute":
 		return nil
-	case untilDone && (action == "advance" || action == "verify"):
+	case untilDone && (action == "advance" || action == "verify" || action == "start"):
 		return nil
 	case untilDone:
 		return usageErrorf("--note steers the next task `idea run` starts, and the next step is %q, which waits for you before any task: do that step, then run `idea run --until-done --note \"<text>\"`", action)

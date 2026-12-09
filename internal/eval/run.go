@@ -280,7 +280,9 @@ func (d *driver) run() {
 		action, arg, _ := strings.Cut(next.Action, " ")
 		var err error
 		switch action {
-		case "done":
+		case "done", "release":
+			// release: complete, with its branch waiting for a person to
+			// merge it; for an eval the work is done either way.
 			d.res.reach(StageComplete)
 			return
 		case "failed":
