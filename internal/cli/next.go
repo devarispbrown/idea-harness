@@ -292,6 +292,10 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 // comment at the top of this file says the CLI deliberately does not do.
 func reportNextAction(c *client, projectID, iniID string, step nextStep, note string, stdout, stderr io.Writer) error {
 	switch step.Action {
+	case "start":
+		// A captured draft: `idea run` starts it, as every hint says. Without
+		// this it fell to "workflow running" (red-team review).
+		return runAutomaticStep(c, projectID, iniID, "start", "", stdout, stderr)
 	case "advance":
 		return cmdAdvance(cmdArgs{}, stdout, stderr)
 	case "execute":
