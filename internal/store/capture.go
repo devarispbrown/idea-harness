@@ -12,11 +12,15 @@ import (
 // CaptureToken is one channel's capability to create draft initiatives in a
 // project (migration 53). Only metadata is ever read back; the token itself is
 // SHA-256-hashed and never listed.
+//
+// JSON keys are snake_case like every other payload. The struct had no tags,
+// so GET /capture-tokens answered PascalCase and the CLI's own `idea capture
+// tokens` never saw created_at or last_used_at (UX pass 2026-12).
 type CaptureToken struct {
-	ID         string
-	Label      string
-	CreatedAt  time.Time
-	LastUsedAt *time.Time
+	ID         string     `json:"id"`
+	Label      string     `json:"label"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
 }
 
 // ErrCaptureTokenUnknown is returned for an unknown or wrong capture token — one

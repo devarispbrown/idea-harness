@@ -734,7 +734,7 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 				Affected: []string{"Execution Plan"}}
 		case domain.JudgmentVerification:
 			return Guidance{Action: "Re-record verification evidence",
-				Why:      "A requirement was failed after this initiative completed, so it is no longer complete. Run `idea verify`.",
+				Why:      "A requirement was failed after this initiative completed, so it is no longer complete. Re-judge it with `idea verify <REQ> --pass|--waive` (bare `idea verify` only re-runs the gate and records nothing), then `idea run`.",
 				Affected: []string{"Verify"}}
 		case domain.JudgmentBudget:
 			return Guidance{Action: "Raise the spending cap",
@@ -792,7 +792,7 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 		// of repeating "run the next task" forever with nothing left to run.
 		if allTasksDone {
 			return Guidance{Action: "Run idea verify",
-				Why:      "Every task has an applied change set. Run `idea verify` to record verification evidence and complete the initiative." + openJudgmentCaveat(openDecisions, openQuestions),
+				Why:      "Every task has an applied change set. `idea run` runs the verification gate; `idea verify <REQ> --pass|--fail|--waive` records your judgment where a command cannot." + openJudgmentCaveat(openDecisions, openQuestions),
 				Affected: []string{"Verify"}}
 		}
 		// B5: this used to say "Implementation and ChangeSets arrive in
