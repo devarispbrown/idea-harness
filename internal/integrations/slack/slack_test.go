@@ -2,6 +2,7 @@ package slack
 
 import (
 	"context"
+	"fmt"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -163,6 +164,13 @@ func (a *fakeActions) callList() []string {
 }
 func (a *fakeActions) ReviewChangeSet(_ context.Context, p, cs, verdict string) error {
 	a.record("review " + p + " " + cs + " " + verdict)
+	// The daemon's review API takes only its wire vocabulary; a fake that
+	// accepted anything hid `/idea review CHG-1 approve` returning 400.
+	switch verdict {
+	case "approved", "changes_requested", "rejected", "rerun":
+	default:
+		return fmt.Errorf("workflow: unknown review verdict %q", verdict)
+	}
 	if a.reviewFn != nil {
 		return a.reviewFn(verdict)
 	}
@@ -367,7 +375,7 @@ func TestSlashCommands(t *testing.T) {
 		t.Fatalf("apply reply = %q", got)
 	}
 	calls := acts.callList()
-	want := []string{"new p2 Add dark mode", "list p1", "approve p1 ini-1", "advance p1 ini-1", "execute p1 ini-1", "review p1 CHG-1 approve", "apply p1 CHG-1"}
+	want := []string{"new p2 Add dark mode", "list p1", "approve p1 ini-1", "advance p1 ini-1", "execute p1 ini-1", "review p1 CHG-1 approved", "apply p1 CHG-1"}
 	if len(calls) != len(want) {
 		t.Fatalf("slash routed wrong: %v", calls)
 	}

@@ -14,7 +14,7 @@
 coverage.*
 
 # Node / web
-web/node_modules/
+web/node_modules
 web/dist/
 web/tsconfig.tsbuildinfo
 

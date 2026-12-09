@@ -96,6 +96,9 @@ var strictDecodeHandlers = map[string]bool{
 	"handleUpdateProviders": true,
 	"handleReviewChangeSet": true,
 	"handleUpdateExecutors": true,
+	// Closed in the December 2026 UX pass: a misspelled field answered 200
+	// and recorded nothing.
+	"handleVerify": true,
 	// Closed from their first release (0.7 settings and automations), so
 	// none is a breaking change: each operation's 400 says so instead.
 	"handleUpdateIntegration": true,

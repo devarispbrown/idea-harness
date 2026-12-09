@@ -1046,6 +1046,11 @@ func cmdRetry(a cmdArgs, stdout, stderr io.Writer) error {
 			return err
 		}
 		model = view.DefaultModel
+		if model == "" && view.Demo {
+			// The no-key try-out: a run on the demo provider retries on it,
+			// as every other step does (engine.go demoModelSpec).
+			model = demoModelSpec
+		}
 	}
 	if model == "" {
 		return errorf(kindConfigInvalid, "no model configured; set one with `idea setup model set <provider>/<model>` or pass --model")

@@ -5,6 +5,8 @@ import (
 	"io"
 
 	"github.com/charmbracelet/glamour"
+
+	"github.com/devarispbrown/idea-harness/internal/domain"
 )
 
 type cliArtifact struct {
@@ -32,7 +34,10 @@ type cliArtifactBody struct {
 func cmdPRD(a cmdArgs, stdout, stderr io.Writer) error {
 	positional := a.positional
 	kind := "prd"
-	if len(positional) > 0 {
+	// The first argument is a kind only when it names one: `idea show prd
+	// <initiative>` reaches here as [<initiative>], and reading the id as a
+	// kind made the documented example fail with "no artifact yet".
+	if len(positional) > 0 && domain.ArtifactKind(positional[0]).Valid() {
 		kind = positional[0]
 		positional = positional[1:]
 	}
