@@ -882,7 +882,11 @@ func (r *Runtime) failOperation(opID, initiativeID, logMsg string, opCtx context
 		// and a provider error can echo request material.
 		reason := operationErrorMessage(pr, runErr.Error())
 		if status == domain.OperationCancelled {
-			reason = "cancelled: " + reason
+			// The person pressed Stop. "cancelled: …: context canceled" read
+			// exactly like a crash in the UI's red Run failed banner and in
+			// `idea status` (UX pass 2026-12); docs/agents.md already says the
+			// raw text must not be shown.
+			reason = StoppedByYouReason
 		}
 		if err := pr.db.FailInitiative(sctx, initiativeID, reason); err != nil {
 			r.log.Error("could not release the initiative after a terminal operation",
@@ -890,6 +894,11 @@ func (r *Runtime) failOperation(opID, initiativeID, logMsg string, opCtx context
 		}
 	}
 }
+
+// StoppedByYouReason is the failure reason an initiative records when a person
+// stops its operation. Clients match on its prefix to show a neutral
+// "Stopped" state rather than a failure.
+const StoppedByYouReason = "Stopped by you; `idea run --retry` (or Retry) runs it again from where it stopped"
 
 // CancelOperation interrupts a running asynchronous operation (M3, §16): it
 // cancels the operation's context so the in-flight model/command call unwinds,
