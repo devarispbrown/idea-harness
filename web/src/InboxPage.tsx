@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { announce } from "./announce";
 import {
   inboxActionError,
@@ -68,15 +68,36 @@ export default function InboxPage({
   // After an action resolves an item the list shifts. Focus goes to the item
   // now at the same place (the next one), else to the list's heading, so a
   // keyboard user is not dropped at the top of the page.
-  const refocus = (index: number) => {
+  //
+  // Applied after the list re-renders from the reloaded inbox, not on a
+  // timer: the timer ran before the replacement row mounted and focus fell
+  // to <body> (UX pass 2026-12). The timer stays as the first attempt.
+  const pendingFocus = useRef<{ index: number; resolved: string } | null>(null);
+  const focusAt = (index: number): boolean => {
+    const root = rootRef.current;
+    if (!root) return false;
+    const rows = root.querySelectorAll<HTMLElement>("li.inbox-item");
+    const target = rows.length > 0 ? rows[Math.min(index, rows.length - 1)] : root.querySelector<HTMLElement>(".inbox-empty, .inbox-heading");
+    if (!target || !target.isConnected) return false;
+    target.focus();
+    return document.activeElement === target;
+  };
+  const refocus = (index: number, resolved: string) => {
+    pendingFocus.current = { index, resolved };
     setTimeout(() => {
-      const root = rootRef.current;
-      if (!root) return;
-      const rows = root.querySelectorAll<HTMLElement>("li.inbox-item");
-      const target = rows.length > 0 ? rows[Math.min(index, rows.length - 1)] : root.querySelector<HTMLElement>(".inbox-empty, .inbox-heading");
-      target?.focus();
+      if (pendingFocus.current !== null) focusAt(pendingFocus.current.index);
     }, 0);
   };
+  // The reloaded list is the one to land in; the row focused by the timer
+  // may be the one just resolved, about to be replaced.
+  // Pending until the resolved item is gone from the list: a poll that still
+  // holds it must not use up the refocus (red-team review).
+  useEffect(() => {
+    const p = pendingFocus.current;
+    if (p === null || (all ?? []).some((i) => i.id === p.resolved)) return;
+    focusAt(p.index);
+    pendingFocus.current = null;
+  }, [all]);
 
   const perform = async (item: InboxItem, action: InboxAction, index: number) => {
     if (busy[item.id]) return;
@@ -119,7 +140,7 @@ export default function InboxPage({
       });
     }
     if (ok) {
-      refocus(index);
+      refocus(index, item.id);
     }
   };
 

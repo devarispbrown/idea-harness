@@ -181,7 +181,7 @@ export default function QualityPage({ projectId, initiativeId }: { projectId: st
           )}
           {enabledRows(sc).length === 0 && <p className="muted">Every dimension is off, so nothing is measured.</p>}
           <p className="muted gv-foot">
-            <CopyCommand command="idea verify" label="Measure from the terminal:" />
+            <CopyCommand command="idea run" label="Measure from the terminal:" />
           </p>
         </>
       )}

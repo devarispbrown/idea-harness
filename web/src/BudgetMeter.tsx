@@ -84,7 +84,7 @@ export default function BudgetMeter({
       setCapText("");
       setSaved(
         res.resumed
-          ? "Cap raised — the initiative is back where it stopped. Run the step again."
+          ? "Cap raised. It is back where it stopped; if it stopped partway through a step, press Retry to run that step again."
           : "clear" in body
             ? "Back to the project default."
             : `Cap set to ${formatUSD(body.cap_usd)}.`,
@@ -114,7 +114,8 @@ export default function BudgetMeter({
       {budget.parked && (
         <p className="warn-text" role="alert">
           This initiative reached its cap and stopped before the next model or agent call. Raise the cap above{" "}
-          {formatUSD(budget.spent_usd)} to send it back to where it stopped.
+          {formatUSD(budget.spent_usd)} to go on: it returns to where it stopped, or, if it stopped partway through a step, Retry
+          runs that step again.
         </p>
       )}
       <div className="budget-row">

@@ -51,6 +51,10 @@ type Runtime struct {
 	// asynchronous operations, keyed by operation id (M3 cancel, §16).
 	cancelMu sync.Mutex
 	cancels  map[string]context.CancelFunc
+	// stoppedByYou (under cancelMu) marks the operations CancelOperation
+	// cancelled, so failOperation can tell a person's Stop from a daemon
+	// shutdown, which cancels every operation too.
+	stoppedByYou map[string]bool
 	// ops counts running operations, so Shutdown can wait for them to unwind
 	// -- and remove their agent containers -- before the process exits.
 	// closing (under cancelMu) is set once shutdown begins: an operation
@@ -882,7 +886,20 @@ func (r *Runtime) failOperation(opID, initiativeID, logMsg string, opCtx context
 		// and a provider error can echo request material.
 		reason := operationErrorMessage(pr, runErr.Error())
 		if status == domain.OperationCancelled {
-			reason = "cancelled: " + reason
+			// "cancelled: …: context canceled" read exactly like a crash in
+			// the UI's red Run failed banner and in `idea status` (UX pass
+			// 2026-12); docs/agents.md already says the raw text must not be
+			// shown. A person's Stop and a daemon shutdown both cancel; only
+			// the first is "by you".
+			r.cancelMu.Lock()
+			byYou := r.stoppedByYou[opID]
+			delete(r.stoppedByYou, opID)
+			r.cancelMu.Unlock()
+			if byYou {
+				reason = StoppedByYouReason
+			} else {
+				reason = StoppedByShutdownReason
+			}
 		}
 		if err := pr.db.FailInitiative(sctx, initiativeID, reason); err != nil {
 			r.log.Error("could not release the initiative after a terminal operation",
@@ -890,6 +907,15 @@ func (r *Runtime) failOperation(opID, initiativeID, logMsg string, opCtx context
 		}
 	}
 }
+
+// StoppedByYouReason is the failure reason an initiative records when a person
+// stops its operation. Clients match on its prefix to show a neutral
+// "Stopped" state rather than a failure.
+const StoppedByYouReason = "Stopped by you; `idea run --retry` (or Retry) runs it again from where it stopped"
+
+// StoppedByShutdownReason is the reason when the daemon stopping (idea daemon
+// stop, a restart, an upgrade) cancelled the operation.
+const StoppedByShutdownReason = "Stopped: the daemon shut down during this step; `idea run --retry` (or Retry) runs it again from where it stopped"
 
 // CancelOperation interrupts a running asynchronous operation (M3, §16): it
 // cancels the operation's context so the in-flight model/command call unwinds,
@@ -923,6 +949,12 @@ func (r *Runtime) CancelOperation(ctx context.Context, opID string) error {
 		}
 		return preconditionf("operation %q is not running (no live cancellation handle)", opID)
 	}
+	r.cancelMu.Lock()
+	if r.stoppedByYou == nil {
+		r.stoppedByYou = map[string]bool{}
+	}
+	r.stoppedByYou[opID] = true
+	r.cancelMu.Unlock()
 	cancel()
 
 	pr, _, err := r.findOperation(ctx, opID)
