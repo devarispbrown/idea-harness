@@ -226,7 +226,33 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **`GET …/tasks` returns `env_vars`** on each task (the declared environment variables), and the
   tasks table gained an `env_vars` column (migration 53).
 
+### Changed — BREAKING
+
+- **`POST /api/v1/projects/{projectId}/initiatives/{id}/verify` decodes its body strictly.** An
+  unknown field is now a 400 (`json: unknown field "<name>"`) instead of being ignored. A client
+  that sent extra fields must drop them; every documented field is unchanged.
+
 ### Fixed
+
+- **Recovery commands that did nothing or refused (UX pass, December 2026).**
+  - `idea budget --set <usd>` was silently ignored: the flag check read only on/off flags, so the
+    cap never changed and a run parked at its spending cap could not be resumed from the CLI. Any
+    flag that takes a value now counts as given.
+  - `idea run --retry` refused with "no model configured" on the no-key demo setup, the recovery
+    the docs and the failure message name. With no model configured it now retries on the demo
+    provider.
+  - `idea show prd <initiative>` (and `idea prd <initiative>`) read the id as an artifact kind and
+    failed with "no … artifact yet". The first argument is a kind only when it names one.
+  - The inbox's Approve and Reject actions on a change set sent `approve`/`reject`, which the review
+    API refuses with 400, so following them (API clients, `idea resolve review:CHG-n`, the web
+    Inbox) always failed. They now send `approved`/`rejected`. Slack's `/idea review <cs>
+    approve|reject` had the same mismatch and now maps the word. The review error lists the
+    accepted verdicts.
+  - `POST …/approve-plan` on an initiative waiting on its PRD said "only `idea reject PLAN`
+    resolves" it; it now names `idea approve PRD` / `idea reject PRD`, and other stops point to the
+    inbox.
+  - `POST …/verify` now refuses unknown fields with 400 (`json: unknown field "requirment"`). A
+    misspelled field used to answer 200 and record nothing.
 
 - **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
   (or with tasks still queued), every planned `must` requirement showed as a high
