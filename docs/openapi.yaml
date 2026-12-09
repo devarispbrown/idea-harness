@@ -903,9 +903,17 @@ paths:
       summary: The next command to run, as a token
       description: |
         `action` is a machine-executable token from a closed set - `advance`, `execute`,
-        `review <CHG-n>`, `apply <CHG-n>`, `verify`, `resolve <reason>`, `done`, `failed`, `wait` -
-        which `idea run` dispatches as the next CLI command. It walks the initiative's change
-        sets, so it can name the specific one to act on.
+        `review <CHG-n>`, `apply <CHG-n>`, `verify`, `resolve <reason>`, `release`, `start`, `done`,
+        `failed`, `wait` (plus autopilot's `gate <CHG-n>` and `parked`, below) - which `idea run`
+        dispatches as the next CLI command. It walks the initiative's change sets, so it can name
+        the specific one to act on.
+
+        `release` means the initiative is complete but its release branch waits for a person
+        (`autopilot.auto_merge` is off, `autopilot.release_gate` is on, or the automatic merge was
+        skipped): `POST .../release/approve` (`idea release approve`) merges it. It used to read
+        `done`, so a client looping on this stopped with the branch unmerged. `start` means the
+        initiative is a captured draft (`POST /capture`, Telegram) that has not started:
+        `POST .../start` (`idea run`) starts it. It used to read `wait`, so a poller waited forever.
 
         With `autopilot.enabled`, nothing waits on a person at a change set: `review <CHG-n>`
         becomes `gate <CHG-n>` (autopilot's own decision step, taken by the daemon's driver, never
@@ -6822,6 +6830,14 @@ components:
             passed: { type: boolean }
             tail: { type: string, description: "The last lines of output, redacted and capped when it was recorded." }
           required: [command, exit_code, passed, tail]
+        awaiting_person:
+          type: boolean
+          description: |
+            True when the criterion's newest evidence is `needs_manual`: no command could decide it
+            and no person has yet. Under autopilot a requirement can be `verified` with such a
+            criterion open (the run report lists it as "needs you"), so read this, not the
+            requirement's status, to know whether the criterion was checked. Added when a response
+            is built (never stored); omitted when false.
       required: [metric, target, condition]
 
     VerifyKind:

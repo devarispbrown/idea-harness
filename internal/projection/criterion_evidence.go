@@ -81,6 +81,10 @@ func AttachCriterionEvidence(ctx context.Context, db *store.DB, blobs *blob.Stor
 			return err
 		}
 		latest := map[string]*domain.CriterionEvidence{}
+		newest := map[string]domain.VerificationStatus{}
+		for _, ev := range evs {
+			newest[ev.CriterionKey] = ev.Status
+		}
 		for _, ev := range evs { // oldest first: the last machine result wins
 			if ev.VerifiedBy != "autopilot" {
 				continue
@@ -108,6 +112,7 @@ func AttachCriterionEvidence(ctx context.Context, db *store.DB, blobs *blob.Stor
 			} else {
 				acs[j].Evidence = latest[key]
 			}
+			acs[j].AwaitingPerson = newest[key] == domain.VerificationNeedsManual
 		}
 		reqs[i].AcceptanceCriteria = acs
 	}

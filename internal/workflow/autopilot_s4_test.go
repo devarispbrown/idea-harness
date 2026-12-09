@@ -442,8 +442,16 @@ func TestAutopilotInboxRelease(t *testing.T) {
 		rel.Actions[0].Body["pr"] != false || rel.Actions[1].Body["pr"] != true {
 		t.Fatalf("release item = %+v", rel)
 	}
+	// /next names the wait rather than `done` (UX pass 2026-12: a script
+	// looping on /next stopped with the branch unmerged).
+	if a, _ := f.eng.NextAction(ctx, f.iniID); a != "release" {
+		t.Fatalf("next with the release waiting = %q, want release", a)
+	}
 	if _, err := f.eng.ApproveRelease(ctx, f.iniID, false); err != nil {
 		t.Fatal(err)
+	}
+	if a, _ := f.eng.NextAction(ctx, f.iniID); a != "done" {
+		t.Fatalf("next after the merge = %q, want done", a)
 	}
 	items, _ = f.eng.Inbox(ctx, f.iniID)
 	for _, it := range items {

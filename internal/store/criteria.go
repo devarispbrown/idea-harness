@@ -20,6 +20,7 @@ func storedCriteria(in []domain.AcceptanceCriterion) []domain.AcceptanceCriterio
 	out := append([]domain.AcceptanceCriterion(nil), in...)
 	for i := range out {
 		out[i].Evidence = nil
+		out[i].AwaitingPerson = false
 	}
 	return out
 }

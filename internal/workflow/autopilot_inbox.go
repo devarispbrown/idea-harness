@@ -324,6 +324,20 @@ func (e *Engine) releaseWaiting(ctx context.Context, ini domain.Initiative, entr
 	return "", time.Time{}, false
 }
 
+// releasePending reports whether a complete initiative's release branch waits
+// for a person: the inbox's release item, as a yes/no for /next.
+func (e *Engine) releasePending(ctx context.Context, ini domain.Initiative) bool {
+	if ini.Status != domain.InitiativeComplete || !strings.HasPrefix(ini.GitBranch, "idea/") {
+		return false
+	}
+	entries, err := e.apJournal(ctx, ini.ID)
+	if err != nil {
+		return false
+	}
+	_, _, ok := e.releaseWaiting(ctx, ini, entries, &relGit{e: e, ini: ini})
+	return ok
+}
+
 // openClarifications counts the initiative's open questions flagged [NEEDS
 // CLARIFICATION]: while any is open the daemon refuses to approve the PRD.
 // A read error counts as none, so the item keeps its action and the daemon's

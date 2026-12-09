@@ -609,7 +609,7 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 		if note != "" && !noteUsed {
 			fmt.Fprintln(stderr, warn("the --note was not used:")+" the loop stopped for you before it started a task; run `idea run --note \"<text>\"` again once it reaches one")
 		}
-		if step, err := nextAction(c, projectID, iniID); err == nil && step.Action == "done" {
+		if step, err := nextAction(c, projectID, iniID); err == nil && (step.Action == "done" || step.Action == "release") {
 			if st, err = apStatusFor(c, projectID, iniID); err == nil {
 				fmt.Fprintln(stdout)
 				printRunReport(st, stdout)
@@ -760,15 +760,29 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 			if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(it.Actions) {
 				act = &it.Actions[n-1]
 			}
+			// Exact first (a label, or a body value such as "approved"); a
+			// substring only when it picks out one choice. A substring match
+			// on the first label let `req` select "Mark all criteria of REQ-1
+			// verified" (UX pass 2026-12).
 			for i := range it.Actions {
-				l := strings.ToLower(it.Actions[i].Label)
-				if act == nil && (strings.Contains(l, strings.ToLower(answer))) {
+				if act == nil && strings.EqualFold(it.Actions[i].Label, answer) {
 					act = &it.Actions[i]
 				}
 				for _, v := range it.Actions[i].Body {
 					if s, ok := v.(string); ok && act == nil && strings.EqualFold(s, answer) {
 						act = &it.Actions[i]
 					}
+				}
+			}
+			if act == nil {
+				var hits []int
+				for i := range it.Actions {
+					if strings.Contains(strings.ToLower(it.Actions[i].Label), strings.ToLower(answer)) {
+						hits = append(hits, i)
+					}
+				}
+				if len(hits) == 1 {
+					act = &it.Actions[hits[0]]
 				}
 			}
 			if act == nil {
@@ -782,9 +796,9 @@ func pickAction(it cliInboxItem, answer string) (cliInboxAction, map[string]any,
 					act = &it.Actions[i]
 				}
 			}
-			if act == nil && (it.Kind == "manual_criterion" || it.Kind == "release") {
-				act = &it.Actions[0]
-			}
+			// No default for a criterion or a release: "verified" and "merge"
+			// are judgments, and a bare `idea resolve manual:REQ-1#0` used to
+			// make the first one silently.
 			if act == nil {
 				return cliInboxAction{}, nil, usageErrorf("%s has several ways to resolve it: %s", shortID(it), choices)
 			}

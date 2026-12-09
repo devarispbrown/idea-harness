@@ -32,6 +32,13 @@ type AcceptanceCriterion struct {
 	// read-time enrichment of API responses (projection.AttachCriterionEvidence)
 	// and is never stored: the store drops it on every write.
 	Evidence *CriterionEvidence `json:"evidence,omitempty"`
+	// AwaitingPerson is true when the criterion's newest evidence is
+	// needs_manual: no command could decide it and no person has yet. Under
+	// autopilot the requirement can be verified with such a criterion open
+	// (it is "needs you" in the run report), so a client must not read the
+	// requirement's status as every criterion passing. Response-only, like
+	// Evidence.
+	AwaitingPerson bool `json:"awaiting_person,omitempty"`
 }
 
 // CriterionEvidence is one machine run of a criterion's verify command.
