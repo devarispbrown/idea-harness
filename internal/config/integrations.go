@@ -4,20 +4,24 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/devarispbrown/idea-harness/internal/security"
 )
 
 // IntegrationsConfig is harness.yaml's `integrations` section. Each
 // integration is enabled by its section being present -- there is no separate
 // `enabled` flag to forget -- and disabled by removing it.
 type IntegrationsConfig struct {
-	Slack   *SlackConfig          `json:"slack,omitempty" yaml:"slack,omitempty"`
-	Linear  *LinearConfig         `json:"linear,omitempty" yaml:"linear,omitempty"`
-	Email   *EmailConfig          `json:"email,omitempty" yaml:"email,omitempty"`
+	Slack    *SlackConfig           `json:"slack,omitempty" yaml:"slack,omitempty"`
+	Linear   *LinearConfig          `json:"linear,omitempty" yaml:"linear,omitempty"`
+	Email    *EmailConfig           `json:"email,omitempty" yaml:"email,omitempty"`
 	Telegram *TelegramChannelConfig `json:"telegram,omitempty" yaml:"telegram,omitempty"`
 }
 
 // Configured reports whether any integration is configured.
-func (c IntegrationsConfig) Configured() bool { return c.Slack != nil || c.Linear != nil || c.Email != nil || c.Telegram != nil }
+func (c IntegrationsConfig) Configured() bool {
+	return c.Slack != nil || c.Linear != nil || c.Email != nil || c.Telegram != nil
+}
 
 // IntegrationEventKinds is the vocabulary of domain events the integration bus
 // publishes (internal/integrations: Kind). It lives here, in the leaf config
@@ -155,7 +159,9 @@ func (e EmailConfig) EffectivePort() int {
 }
 
 // SMTPPasswordEnvName returns the password's environment variable name.
-func (e EmailConfig) SMTPPasswordEnvName() string { return orDefault(e.SMTPPasswordEnv, "SMTP_PASSWORD") }
+func (e EmailConfig) SMTPPasswordEnvName() string {
+	return orDefault(e.SMTPPasswordEnv, "SMTP_PASSWORD")
+}
 
 // TelegramChannelConfig is `integrations.telegram`: the native capture bot. The
 // daemon long-polls the bot and turns each text message into a draft initiative
@@ -166,7 +172,9 @@ type TelegramChannelConfig struct {
 }
 
 // BotTokenEnvName returns the bot token's environment variable name.
-func (t TelegramChannelConfig) BotTokenEnvName() string { return orDefault(t.BotTokenEnv, "TELEGRAM_BOT_TOKEN") }
+func (t TelegramChannelConfig) BotTokenEnvName() string {
+	return orDefault(t.BotTokenEnv, "TELEGRAM_BOT_TOKEN")
+}
 
 // SocketModeEnabled reports the effective socket_mode (default true).
 func (s SlackConfig) SocketModeEnabled() bool { return s.SocketMode == nil || *s.SocketMode }
@@ -271,10 +279,11 @@ func (c IntegrationsConfig) validate() error {
 				return fmt.Errorf("config: integrations.slack.mention_on_judgment entry %q must be a Slack user ID, \"here\" or \"channel\"", m)
 			}
 		}
-		for _, name := range []string{s.BotTokenEnv, s.AppTokenEnv} {
-			if name != "" && !envNameRe.MatchString(name) {
-				return fmt.Errorf("config: integrations.slack token env name %q is not an environment variable name", name)
-			}
+		if err := checkEnvName("integrations.slack.bot_token_env", s.BotTokenEnv); err != nil {
+			return err
+		}
+		if err := checkEnvName("integrations.slack.app_token_env", s.AppTokenEnv); err != nil {
+			return err
 		}
 	}
 	if l := c.Linear; l != nil {
@@ -284,9 +293,39 @@ func (c IntegrationsConfig) validate() error {
 		if l.PollIntervalSeconds != 0 && l.PollIntervalSeconds < MinLinearPollSeconds {
 			return fmt.Errorf("config: integrations.linear.poll_interval_seconds must be >= %d", MinLinearPollSeconds)
 		}
-		if l.APIKeyEnv != "" && !envNameRe.MatchString(l.APIKeyEnv) {
-			return fmt.Errorf("config: integrations.linear.api_key_env %q is not an environment variable name", l.APIKeyEnv)
+		if err := checkEnvName("integrations.linear.api_key_env", l.APIKeyEnv); err != nil {
+			return err
 		}
+	}
+	if e := c.Email; e != nil {
+		if err := checkEnvName("integrations.email.smtp_password_env", e.SMTPPasswordEnv); err != nil {
+			return err
+		}
+	}
+	if t := c.Telegram; t != nil {
+		if err := checkEnvName("integrations.telegram.bot_token_env", t.BotTokenEnv); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkEnvName validates a field that names an environment variable (`*_env`).
+// A credential pasted there instead of a name is refused without echoing it:
+// `ghp_…` is a valid variable name by shape, so the shape check alone let a
+// GitHub token through into harness.yaml (a committed file), and the old
+// messages quoted the value back (UX pass 2026-12).
+func checkEnvName(field, name string) error {
+	if name == "" {
+		return nil
+	}
+	if security.FindCredential(name) != "" {
+		return fmt.Errorf("config: %s holds what looks like a credential, not the name of an environment variable; "+
+			"put the value in your environment (or .idea-harness/.env) and name the variable here", field)
+	}
+	if !envNameRe.MatchString(name) {
+		// Not quoted back: a value that is not a name is often the secret.
+		return fmt.Errorf("config: %s must be the NAME of an environment variable (letters, digits and _), not its value", field)
 	}
 	return nil
 }

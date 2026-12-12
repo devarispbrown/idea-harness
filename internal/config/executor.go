@@ -167,8 +167,8 @@ func validateOpenHands(o OpenHandsConfig) error {
 			return fmt.Errorf("config: harness.executor.openhands.ui_url %q must be an absolute http(s) URL without credentials", o.UIURL)
 		}
 	}
-	if o.APIKeyEnv != "" && !envNameRe.MatchString(o.APIKeyEnv) {
-		return fmt.Errorf("config: harness.executor.openhands.api_key_env %q must be the NAME of an environment variable, not its value (§47)", o.APIKeyEnv)
+	if err := checkEnvName("harness.executor.openhands.api_key_env", o.APIKeyEnv); err != nil {
+		return err
 	}
 	switch o.Agent {
 	case "", "openhands", "acp":
@@ -274,6 +274,9 @@ func validateExecutorExtras(e ExecutorConfig) error {
 	if e.ACP.TimeoutSeconds < 0 {
 		return fmt.Errorf("config: harness.executor.acp.timeout_seconds must be >= 0")
 	}
+	if err := checkEnvName("harness.executor.acp.key_env", e.ACP.KeyEnv); err != nil {
+		return err
+	}
 	if err := validateOpenHands(e.OpenHands); err != nil {
 		return err
 	}
@@ -325,6 +328,9 @@ func validateNameValue(field string, nv MCPNameValue) error {
 	}
 	if nv.Value != "" && nv.ValueEnv != "" {
 		return fmt.Errorf("config: %s (%s) sets both value and value_env; give exactly one", field, nv.Name)
+	}
+	if err := checkEnvName(field+".value_env", nv.ValueEnv); err != nil {
+		return err
 	}
 	if nv.Value == "" {
 		return nil

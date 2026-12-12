@@ -228,6 +228,22 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **Security: email notifications could carry headers an initiative's author chose.** The subject
+  carries the initiative's title, and a CR or LF in it ended the `Subject:` line, so a title such as
+  `Habit\r\nBcc: someone@example.com` added a real `Bcc:` (or `Reply-To:`, `Content-Type:`) to the
+  operator's mail. Anyone who can create an initiative could do this: a capture token, Telegram,
+  Slack `/idea new`, a Linear issue. Every control character in a header value now becomes a space,
+  and a non-ASCII subject is RFC 2047 encoded (the em dash was sent raw).
+- **Security: a token pasted into an `*_env` field was saved and printed back.**
+  `idea setup model add <name> --key-env ghp_…` wrote the token into `harness.yaml` (a committed
+  file), and `idea config validate` printed it in full, because a GitHub token has the shape of a
+  variable name. Every `*_env` field (providers, Slack, Linear, email, Telegram, OpenHands, the ACP
+  executor's `key_env`, MCP servers' `value_env`) now refuses a value that looks like a credential,
+  as docs/configuration.md already promised, and no `*_env` error quotes the value. Email's
+  `smtp_password_env` and Telegram's `bot_token_env` were not checked at all before: a value that
+  is not a variable name (`SMTP-PASS`) now fails to load, so rename it. The notification subject also
+  caps the initiative title at 80 characters.
+
 - **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
   (or with tasks still queued), every planned `must` requirement showed as a high
   `unimplemented_requirement` / `not_applied` gap, so real run 19 printed "5 high" gaps that vanished
