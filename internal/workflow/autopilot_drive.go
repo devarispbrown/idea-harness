@@ -366,7 +366,9 @@ func (e *Engine) DriveAutopilot(ctx context.Context, initiativeID string) (*Driv
 			} else {
 				err = e.apVerify(ctx, initiativeID)
 			}
-		case act == "done":
+		case act == "done", act == "release":
+			// release: complete, with the branch waiting on a person.
+			// apFinish records that (merge skipped / release_gate) and ends.
 			return e.apFinish(ctx, initiativeID)
 		case act == "failed":
 			ini, gerr := e.db.GetInitiative(ctx, initiativeID)

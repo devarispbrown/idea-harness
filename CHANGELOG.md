@@ -268,6 +268,26 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
     inbox.
   - `POST …/verify` now refuses unknown fields with 400 (`json: unknown field "requirment"`). A
     misspelled field used to answer 200 and record nothing.
+- **Status said "done" while something still waited on you (UX pass, December 2026).**
+  - `GET …/next` has two new tokens. `release`: the initiative is complete but its release branch
+    waits for a person (`auto_merge` off, `release_gate` on, or a skipped merge). It used to read
+    `done`, so a script or agent looping on `/next` stopped with `idea/<slug>` unmerged. `start`: a
+    captured draft that has not started. It used to read `wait`, so a poller waited forever. The CLI
+    (`idea run` starts a draft; `idea run`, `idea next` and `idea new` at `release` name
+    `idea release approve` and exit 5, `gate_unmet`, where they exited 0), MCP `next_step`, the
+    autopilot driver and `idea eval` handle both.
+  - The guidance (`idea status`, `/guidance`) no longer says "Nothing to do — this initiative is
+    complete" while the release waits ("Merge the release") or while acceptance criteria wait for a
+    person ("Check what only you can verify", naming `idea inbox`), and a draft reads "Start this
+    captured idea", not "Workflow in progress".
+  - The web Verify page showed autopilot's manual criteria as **Passed** on a verified requirement,
+    while the Inbox, the run report and Gaps said they need you. Each criterion now carries
+    `awaiting_person` (response-only), and the page shows those as **Needs you** and leaves them out
+    of the passed count.
+  - `idea resolve manual:…` and `idea resolve <ini>:release` no longer pick the first choice when you
+    give none (it marked every criterion verified, or merged). They ask, like a finding does. An
+    answer that fits both choices (`req`, or the requirement id both carry) is refused instead of
+    taking the first.
 
 - **`idea status` no longer reports high gaps for a plan nobody has built yet.** At `plan_gate`
   (or with tasks still queued), every planned `must` requirement showed as a high

@@ -11,6 +11,14 @@ const crit = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("criterionView", () => {
+  // Autopilot verifies a requirement whose manual criteria still wait on a
+  // person; those must read "Needs you", not "Passed" (UX pass 2026-12).
+  it("shows a criterion awaiting a person as Needs you, even on a verified requirement", () => {
+    const v = criterionView(crit({ verify_kind: "manual", awaiting_person: true }), "verified");
+    expect(v).toMatchObject({ state: "manual", label: "Needs you", openManual: true });
+    expect(criterionView(crit({ verify_kind: "manual", awaiting_person: true }), "waived").openManual).toBe(false);
+  });
+
   it("passes every criterion of a verified requirement", () => {
     expect(criterionView(crit(), "verified")).toMatchObject({ state: "pass", label: "Passed" });
   });

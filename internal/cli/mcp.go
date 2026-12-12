@@ -595,6 +595,10 @@ func mcpNextHint(action, failure string, tier mcpTier) string {
 		return "the next step is the verification gate: `idea run` runs it."
 	case action == "done":
 		return "the initiative is complete."
+	case action == "release":
+		return "the initiative is complete and its release branch waits for a person to merge it: `idea release approve` (or POST …/release/approve) merges it; `idea release show` shows what it changes."
+	case action == "start":
+		return "the initiative is a captured draft that has not started: `idea run` (or POST …/start) starts it, and spends model budget."
 	case action == "failed":
 		if failure != "" {
 			return "the initiative failed: " + failure + " — `idea run --retry` re-runs it."

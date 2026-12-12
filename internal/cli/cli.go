@@ -965,7 +965,7 @@ func cmdNew(a cmdArgs, stdout, stderr io.Writer) error {
 		// the end, and this says how to look in and how to stop it.
 		step, nerr := nextAction(c, projectID, out["initiative_id"])
 		if nerr == nil && (step.Action == "advance" || step.Action == "wait" || step.Action == "execute" ||
-			strings.HasPrefix(step.Action, "gate ") || strings.HasPrefix(step.Action, "apply ") || step.Action == "verify" || step.Action == "done") {
+			strings.HasPrefix(step.Action, "gate ") || strings.HasPrefix(step.Action, "apply ") || step.Action == "verify" || step.Action == "done" || step.Action == "release") {
 			if a.has("--autopilot") {
 				// The flag is the whole run: follow it to the end and print the report.
 				fmt.Fprintln(stdout, ok("✓ reviewed PRD ready")+" "+muted("— autopilot is building it"))
