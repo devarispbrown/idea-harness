@@ -132,3 +132,18 @@ func parseFor(t *testing.T, name string, args []string) (cmdArgs, error) {
 	t.Fatalf("no command named %q in the table", name)
 	return cmdArgs{}, nil
 }
+
+// A value flag counts as given: `idea budget --set 5` used has("--set"),
+// which only read boolean flags, so the cap was never changed (UX pass 2026-12).
+func TestHasCountsValueAndRepeatedFlags(t *testing.T) {
+	_, f, err := parseArgs(flagSpec{"--set": flagValue, "--clear": flagBool, "--doc": flagRepeated}, []string{"x", "--set", "0.3", "--doc", "a.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.has("--set") || f.value("--set") != "0.3" {
+		t.Errorf("--set not seen: has=%v value=%q", f.has("--set"), f.value("--set"))
+	}
+	if !f.has("--doc") || f.has("--clear") {
+		t.Errorf("has(--doc)=%v has(--clear)=%v", f.has("--doc"), f.has("--clear"))
+	}
+}

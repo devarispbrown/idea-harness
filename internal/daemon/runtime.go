@@ -2321,9 +2321,15 @@ func (r *Runtime) ApprovePlanInitiative(ctx context.Context, projectID, initiati
 	case "", domain.JudgmentPlanReview, domain.JudgmentPlanGate:
 	case domain.JudgmentBudget:
 		return "", preconditionf("this initiative stopped at its spending cap; raise the cap with `idea budget %s --set <usd>` first", initiativeID)
-	default:
+	case domain.JudgmentPlanDependencies:
 		return "", preconditionf("approve-plan accepts a plan whose review raised findings; "+
-			"this initiative is waiting on %s, which only `idea reject PLAN` resolves", ini.JudgmentReason)
+			"this initiative is waiting on plan_dependencies, which only `idea reject PLAN` resolves")
+	case domain.JudgmentPRDReview, domain.JudgmentPRDGate:
+		return "", preconditionf("no plan to approve yet: this initiative is waiting on the PRD (%s); "+
+			"`idea approve PRD` approves it, `idea reject PRD` regenerates it", ini.JudgmentReason)
+	default:
+		return "", preconditionf("no plan to approve: this initiative is waiting on %s, not on the plan; "+
+			"`idea inbox` says what to decide (GET …/inbox)", ini.JudgmentReason)
 	}
 	// Matching RevisePlan and ReopenPhase. Without it a plan-level command swept
 	// the findings of an initiative that was already building, including a

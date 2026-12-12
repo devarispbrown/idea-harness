@@ -429,7 +429,10 @@ func (h *SocketHub) handleSlash(ctx context.Context, routes map[string]Route, p 
 		if cs == "" || (verdict != "approve" && verdict != "reject") {
 			return ephemeral(slashUsage)
 		}
-		if err := r.Actions.ReviewChangeSet(actx, r.ProjectID, cs, verdict); err != nil {
+		// The command takes the CLI word; the review API takes
+		// approved|rejected (as the Approve/Reject buttons above send).
+		wire := map[string]string{"approve": "approved", "reject": "rejected"}[verdict]
+		if err := r.Actions.ReviewChangeSet(actx, r.ProjectID, cs, wire); err != nil {
 			return ephemeral(":no_entry: " + escape(actionMessage(err)))
 		}
 		return ephemeral(":white_check_mark: Reviewed change set `" + escape(cs) + "` → " + escape(verdict) + ".")
