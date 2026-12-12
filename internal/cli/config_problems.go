@@ -17,7 +17,11 @@ import (
 func validateConfig(root string, stdout io.Writer) error {
 	cfg, err := config.Load(filepath.Join(root, config.Dir))
 	if err != nil {
-		return err
+		// A file that loads with an error (a negative cap, a value of the
+		// wrong type, an inline secret) is exactly what this command is for:
+		// exit 8 (config_invalid), as docs/cli.md says. It returned the bare
+		// error, which exited 1 (UX pass 2026-12).
+		return errorf(kindConfigInvalid, "%s", err.Error())
 	}
 	problems := cfg.ProblemsWithEnv(config.LoadDotEnv(root))
 	renderConfigProblems(problems, stdout)

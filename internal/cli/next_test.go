@@ -144,9 +144,12 @@ func TestNextUntilHumanStopsWhenAStepChangesNothing(t *testing.T) {
 		},
 	}
 
+	// Waiting on human evidence is not a failure, but it is an unmet gate:
+	// exit 5 (gate_unmet), as docs/cli.md promises, not 0 (a script read it as
+	// done) and not 1 (it blamed the initiative).
 	stdout, _, err := run(t, "next", "--until-human")
-	if err != nil {
-		t.Fatalf("waiting on human evidence is not a failure: %v", err)
+	if err == nil || classify(err).ExitCode != 5 {
+		t.Fatalf("waiting on human evidence = %v, want exit 5 (gate_unmet)", err)
 	}
 	if script.served > 3 {
 		t.Fatalf("loop ran %d rounds on an action that changes nothing", script.served)

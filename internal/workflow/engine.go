@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/blob"
@@ -63,6 +64,9 @@ const (
 // Engine drives the M1 workflow.
 type Engine struct {
 	db *store.DB
+	// cfgBroken holds the load error of a harness.yaml that no longer loads
+	// (SetConfigBroken), or "".
+	cfgBroken atomic.Value
 	// blobs, redactor, registry, cfg, dotEnv are swapped as a group by
 	// Reload (review H4) and are guarded by cfgMu, not by mu: Execute/
 	// ApplyChangeSet/RevertChangeSet hold mu for their whole duration and so

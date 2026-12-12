@@ -45,7 +45,7 @@ What `idea help` lists by default.
 | `idea release approve [--pr] [<initiative>]` | merge idea/<slug> into the branch the run started from, or push it and open a pull request | — | — |
 | `idea release discard [<initiative>]` | remove the release worktree and delete its branch (refused while the branch is not merged) | — | — |
 | `idea steer <run-id\|current> "<note>" [<initiative>] [--interrupt]` | send a note to a running coding agent (--interrupt ends the turn first) | `--interrupt`, `--json` | yes |
-| `idea cancel <op-id>` | interrupt a running operation | none | takes no flags |
+| `idea cancel [<op-id>\|<initiative>\|current]` | interrupt a running operation (with no id, what is running on the initiative) | none | takes no flags |
 | `idea config` | show or validate .idea-harness config | `validate` | takes no flags |
 | `idea config validate` | validate .idea-harness/harness.yaml (non-zero exit when invalid) | — | — |
 | `idea doctor` | check daemon/config/state health | none | takes no flags |

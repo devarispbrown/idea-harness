@@ -65,7 +65,25 @@ func resolveInitiative(c *client, projectID string, args []string) (string, erro
 				return ini.ID, nil
 			}
 		}
-		return "", errorf(kindNotFound, "no initiative matching %q; `idea status` lists them", args[0])
+		// A unique prefix of at least 6 characters, the short id `idea status`
+		// prints (docs/cli.md uses one). Only the full 32-character id
+		// worked, while no human-facing output showed it (UX pass 2026-12).
+		if len(args[0]) >= 6 {
+			var hits []string
+			for _, ini := range inis {
+				if strings.HasPrefix(ini.ID, args[0]) {
+					hits = append(hits, ini.ID)
+				}
+			}
+			switch len(hits) {
+			case 1:
+				return hits[0], nil
+			case 0:
+			default:
+				return "", usageErrorf("%q matches %d initiatives; give more of the id", args[0], len(hits))
+			}
+		}
+		return "", errorf(kindNotFound, "no initiative matching %q; `idea status <id>` takes the id `idea status` prints, or a unique prefix of it", args[0])
 	}
 	// The newest, which is what docs/cli.md promises: ListInitiatives is
 	// ORDER BY created_at ASC, so the last row is the most recently created.

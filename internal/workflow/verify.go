@@ -349,6 +349,20 @@ func (e *Engine) VerifyInitiative(ctx context.Context, initiativeID string) erro
 		return nil // not done yet; no error
 	}
 
+	// Nothing built is not done. A person's pass on every requirement right
+	// after the PRD (no plan, no change set) completed the initiative, and the
+	// run report then showed criteria passed for files that never existed (UX
+	// pass 2026-12). Completion needs at least one applied change set that
+	// changed something, unless every in-scope requirement was waived (the
+	// documented all-waived flow: a person ruled the work out of scope).
+	built, err := e.anythingBuilt(ctx, initiativeID)
+	if err != nil {
+		return err
+	}
+	if !built && !allWaived(reqs) {
+		return nil // verified, but nothing has been built yet; not done
+	}
+
 	blocking, err := e.hasOpenBlockingFindings(ctx, initiativeID)
 	if err != nil {
 		return err
@@ -437,4 +451,61 @@ func (e *Engine) hasOpenBlockingFindings(ctx context.Context, initiativeID strin
 		}
 	}
 	return false, nil
+}
+
+// anythingBuilt reports whether the build ran at all: an applied change set
+// (a no-op one included) or a task marked done.
+func (e *Engine) anythingBuilt(ctx context.Context, initiativeID string) (bool, error) {
+	sets, err := e.db.ListChangeSets(ctx, initiativeID)
+	if err != nil {
+		return false, err
+	}
+	// Applied, no-op included: a task the agent found already satisfied is
+	// closed with an applied no-op, and that initiative must still complete
+	// (red-team review). What is refused is no build at all.
+	for _, cs := range sets {
+		if cs.Status == domain.ChangeSetApplied {
+			return true, nil
+		}
+	}
+	tasks, err := e.db.ListTasks(ctx, initiativeID)
+	if err != nil {
+		return false, err
+	}
+	for _, t := range tasks {
+		if t.Status == domain.TaskDone {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// allWaived reports whether every requirement still in the active set was
+// waived by a person.
+func allWaived(reqs []domain.Requirement) bool {
+	n := 0
+	for _, r := range reqs {
+		if r.Status == domain.RequirementRemoved {
+			continue
+		}
+		if r.Status != domain.RequirementWaived {
+			return false
+		}
+		n++
+	}
+	return n > 0
+}
+
+// SetConfigBroken records that the project's harness.yaml no longer loads (msg
+// is the load error), or that it loads again (""). The autopilot driver stops
+// at its next step while it is set, instead of carrying on with a config the
+// user has since changed (UX pass 2026-12).
+func (e *Engine) SetConfigBroken(msg string) { e.cfgBroken.Store(msg) }
+
+// ConfigBroken is the load error SetConfigBroken recorded, or "".
+func (e *Engine) ConfigBroken() string {
+	if v, ok := e.cfgBroken.Load().(string); ok {
+		return v
+	}
+	return ""
 }
