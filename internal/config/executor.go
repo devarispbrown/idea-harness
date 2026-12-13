@@ -389,6 +389,10 @@ func executorProblems(e ExecutorConfig, dotEnv map[string]string) []Problem {
 				Message: "executor.kind is acp but executor.acp.command is empty; set the agent's argv inside the image, e.g. [claude-code-acp]"})
 		}
 	}
+	if e.Kind == ExecutorOMP && e.Image == "" {
+		problems = append(problems, Problem{Severity: SeverityError, Field: "harness.executor.image",
+			Message: "executor.kind is omp but executor.image is empty; there is no canonical omp image -- run `idea setup executor --kind omp --image <image>`"})
+	}
 	if e.Kind == ExecutorOpenHands {
 		if e.OpenHands.URL == "" {
 			problems = append(problems, Problem{Severity: SeverityError, Field: "harness.executor.openhands.url",

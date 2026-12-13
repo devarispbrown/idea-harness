@@ -12,11 +12,14 @@ import (
 )
 
 // No test in this package may reach a real Docker daemon through doctor: the
-// default answer is "docker unavailable", and a test that wants Docker swaps
-// in fakeDocker.
+// default answer is a reachable but empty Docker (it answers `info`, has no
+// images), and a test that wants more -- or none -- swaps in dockerFake.
 func init() {
-	dockerRunner = func(context.Context, ...string) (string, error) {
-		return "", errors.New("docker: not found")
+	dockerRunner = func(_ context.Context, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "info" {
+			return "x86_64\n", nil
+		}
+		return "", errors.New("docker: no such image")
 	}
 }
 
@@ -146,7 +149,7 @@ func TestDoctorDockerUnavailableSkips(t *testing.T) {
 	f := &dockerFake{noDaemo: true}
 	f.install(t)
 	got := runDoctorDocker(t, "golang:1.25")
-	if !strings.Contains(got, "docker: unavailable") || strings.Contains(got, "docker disk") {
+	if !strings.Contains(got, "docker") || !strings.Contains(got, "unavailable") || strings.Contains(got, "docker disk") {
 		t.Errorf("want only the skip line, got:\n%s", got)
 	}
 	if len(f.calls) != 1 {

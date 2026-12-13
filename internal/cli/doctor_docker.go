@@ -4,12 +4,15 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
+	"github.com/devarispbrown/idea-harness/internal/executor"
 	"github.com/devarispbrown/idea-harness/internal/workflow"
 )
 
@@ -40,15 +43,16 @@ const (
 //
 // It never pulls and never prunes. With Docker missing or not answering it
 // says so once and stops.
-func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer) {
+func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer) (unavailable bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), dockerProbeTimeout)
 	defer cancel()
 
 	info, err := dockerRunner(ctx, "info", "--format", "{{.Architecture}}")
 	if err != nil {
-		fmt.Fprintln(stdout, muted("• docker: unavailable — disk space and check image architecture not checked"))
-		return
+		fmt.Fprintln(stdout, errText("✗ docker")+" "+muted("unavailable — build/test checks and coding agents run in containers, so a run cannot start. Start Docker, then re-run doctor."))
+		return true
 	}
+	defer doctorAgentToolchain(ctx, cfg, cfgErr, root, stdout)
 	daemonArch := normalizeArch(info)
 
 	image := ""
@@ -120,6 +124,7 @@ func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer
 		fmt.Fprintln(stdout, warn("• docker disk: ")+fmt.Sprintf("%s%.1f GB free (%d%% used) where Docker keeps images and containers. ",
 			lead, float64(free)/(1<<30), usedPct)+diskImpact+" "+diskFix)
 	}
+	return false
 }
 
 // imageIsLocal reports whether image is already pulled.
@@ -176,4 +181,40 @@ func parseDF(out string) (free int64, usedPct int, ok bool) {
 		return 0, 0, false
 	}
 	return avail * 1024, pct, true
+}
+
+// doctorAgentToolchain warns when the project plainly needs a toolchain (a
+// go.mod) and the coding agent's image, which is already pulled, has none.
+//
+// The pinned Hermes image carries no project toolchain, so an agent working on
+// a Go module writes code it cannot compile or test, and the run burns its
+// rounds on that. One `docker run … command -v go` against a local image,
+// never pulling, answers it reliably. Go only: it is the one marker with a
+// single unambiguous binary to look for. Warning only; it never fails doctor.
+func doctorAgentToolchain(ctx context.Context, cfg config.Config, cfgErr error, root string, stdout io.Writer) {
+	if cfgErr != nil {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		return
+	}
+	kind := cfg.Harness.Executor.Kind
+	image := cfg.Harness.Executor.Image
+	switch kind {
+	case config.ExecutorHermes, config.ExecutorOMP, config.ExecutorACP:
+		if image == "" {
+			image = executor.DefaultAgentImage(string(kind))
+		}
+	default:
+		return // auto, internal, container, openhands: no agent image to inspect
+	}
+	if image == "" || !imageIsLocal(ctx, image) {
+		return
+	}
+	if _, err := dockerRunner(ctx, "run", "--rm", "--pull", "never", "--network", "none",
+		"--entrypoint", "sh", image, "-c", "command -v go"); err == nil {
+		return
+	}
+	fmt.Fprintln(stdout, warn("• agent toolchain: ")+"this project has a go.mod, but the coding agent's image "+code(image)+
+		" has no `go`, so the agent cannot compile or test its own code. Build an image with Go added and set executor.image to it; see docs/agents.md, \"Adding a toolchain to the agent image\".")
 }

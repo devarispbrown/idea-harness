@@ -555,6 +555,9 @@ func runDaemon(a cmdArgs, stdout, stderr io.Writer) error {
 			fmt.Fprintln(stdout, muted("web UI: ")+bold(uiURL()))
 			return nil
 		}
+		if anotherDaemonHolds() {
+			return errorf(kindDaemonUnavailable, "no daemon for this state directory: %s", otherDaemonMessage())
+		}
 		return errorf(kindDaemonUnavailable, "daemon is not running (it auto-starts on the first command that needs it)")
 	case "stop":
 		pid, err := stopDaemon()
@@ -1205,7 +1208,7 @@ func cmdDoctor(stdout io.Writer) error {
 	switch {
 	case tokenRejected:
 		fmt.Fprintln(stdout, warn("✗ daemon")+" "+muted("running, but it is rejecting this CLI's token"))
-		fmt.Fprintln(stdout, muted("  It is serving with a token from before the state directory changed."))
+		fmt.Fprintln(stdout, muted("  It is serving with a token from before the state directory changed — or it was started with a different IDEA_HARNESS_STATE, in which case leave it and set IDEA_HARNESS_ADDR to a free address instead."))
 		fmt.Fprintln(stdout, muted("  Fix: ")+bold("idea daemon stop")+
 			muted(" — or, if its pidfile went with the state directory, ")+bold(stopHint())+muted("."))
 		fmt.Fprintln(stdout, muted("  The next command starts a fresh one."))
@@ -1225,9 +1228,11 @@ func cmdDoctor(stdout io.Writer) error {
 		// not because nothing answered. Reporting "not running" here sent people
 		// to restart a daemon that was serving fine, while `idea daemon status`
 		// said running and every other command said `unauthorized`.
-		fmt.Fprintln(stdout, warn("✗ daemon")+" "+muted("running, but this CLI has no token for it"))
-		fmt.Fprintln(stdout, muted("  The state directory is gone or unreadable; the daemon still holds the token it read at start."))
-		fmt.Fprintln(stdout, muted("  Fix: ")+bold("idea daemon stop")+
+		fmt.Fprintln(stdout, warn("✗ daemon")+" "+muted("a daemon answers on "+daemonAddr()+", but this CLI has no token for it"))
+		fmt.Fprintln(stdout, muted("  Either it belongs to another state directory (a different IDEA_HARNESS_STATE) — it is healthy, so leave it —"))
+		fmt.Fprintln(stdout, muted("  or this state directory is gone or unreadable and the daemon still holds the token it read at start."))
+		fmt.Fprintln(stdout, muted("  Fix: use the state directory it was started with, or set ")+bold("IDEA_HARNESS_ADDR")+
+			muted(" to a free address; only if it is this project's own stale daemon, ")+bold("idea daemon stop")+
 			muted(" — or, if its pidfile went with the state directory, ")+bold(stopHint())+muted("."))
 		daemonProblem = errorf(kindUnauthorized, "a daemon is running but this CLI has no token for it; stop it and let the next command restart it")
 	default:
@@ -1370,7 +1375,17 @@ func cmdDoctor(stdout io.Writer) error {
 
 	// Docker environment warnings: disk space and check image architecture
 	// (doctor_docker.go). Warnings only; they never fail doctor.
-	doctorDocker(cfg, cfgErr, cwd, stdout)
+	dockerDown := doctorDocker(cfg, cfgErr, cwd, stdout)
+
+	// Settings that parse and still refuse every run (autopilot outside a git
+	// repository). validateConfig reports the same ones.
+	envProblems := projectEnvProblems(cfg, cwd)
+	if len(envProblems) > 0 {
+		for _, p := range envProblems {
+			fmt.Fprintf(stdout, "%s %s: %s\n", errText("✗ config:"), code(p.Field), p.Message)
+		}
+		configValid = false
+	}
 
 	// Product-graph edge audit (§M2 tail): untraced tasks/objects + cycles.
 	graphOK := true
@@ -1423,7 +1438,7 @@ func cmdDoctor(stdout io.Writer) error {
 	}
 
 	fmt.Fprintln(stdout)
-	if daemonUp && !tokenRejected && !staleDaemon && configValid && keyErr == nil && graphOK {
+	if daemonUp && !tokenRejected && !staleDaemon && configValid && keyErr == nil && graphOK && !dockerDown {
 		fmt.Fprintln(stdout, ok("all checks passed"))
 		return nil
 	}
@@ -1447,6 +1462,9 @@ func cmdDoctor(stdout io.Writer) error {
 	}
 	if !graphOK {
 		return fmt.Errorf("graph audit findings above must be resolved")
+	}
+	if dockerDown {
+		return errorf(kindDaemonUnavailable, "Docker is not available, so builds, tests and coding agents cannot run; start it and re-run doctor")
 	}
 	return nil
 }

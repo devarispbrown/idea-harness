@@ -20,6 +20,12 @@
 #   --executor acp --acp-image IMG --acp-command 'CMD'
 #                                  an ACP agent such as Claude Code; it talks to its
 #                                  own vendor, so it needs that vendor's key
+#   --agent-toolchain go           hermes only: the pinned Hermes image has no project
+#                                  toolchain, so an agent writing Go cannot run
+#                                  `go test`. This builds a local image FROM the
+#                                  pinned one with Go added (idea-local/hermes-go:<ver>)
+#                                  and uses it as executor.image. Needs Docker; the
+#                                  first build pulls the Hermes image (several GB).
 #
 # Limits and shape:
 #   --cap USD (default 2)  --minutes N (default 30; 90 for ollama)
@@ -37,6 +43,7 @@ ROLES=()
 EXECUTOR=hermes
 ACP_IMAGE=""
 ACP_COMMAND=""
+AGENT_TOOLCHAIN=""
 CAP=2
 MINUTES=""
 ROUNDS=3
@@ -56,6 +63,7 @@ while [ $# -gt 0 ]; do
     --executor) need "$@"; EXECUTOR="$2"; shift 2 ;;
     --acp-image) need "$@"; ACP_IMAGE="$2"; shift 2 ;;
     --acp-command) need "$@"; ACP_COMMAND="$2"; shift 2 ;;
+    --agent-toolchain) need "$@"; AGENT_TOOLCHAIN="$2"; shift 2 ;;
     --cap) need "$@"; CAP="$2"; shift 2 ;;
     --minutes) need "$@"; MINUTES="$2"; shift 2 ;;
     --rounds) need "$@"; ROUNDS="$2"; shift 2 ;;
@@ -66,7 +74,7 @@ while [ $# -gt 0 ]; do
       LIST=ollama
       if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then LIST="$2"; shift; fi
       shift ;;
-    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
@@ -76,6 +84,37 @@ case "$EXECUTOR" in
   acp) [ -n "$ACP_IMAGE" ] && [ -n "$ACP_COMMAND" ] || die "--executor acp needs --acp-image and --acp-command" ;;
   *) die "--executor must be hermes or acp" ;;
 esac
+
+case "$AGENT_TOOLCHAIN" in
+  "") ;;
+  go) [ "$EXECUTOR" = hermes ] || die "--agent-toolchain applies to --executor hermes (for acp, bring an image that has the toolchain)" ;;
+  *) die "--agent-toolchain supports: go" ;;
+esac
+
+# A local image FROM the pinned Hermes image with the Go toolchain copied in.
+# The pin is read from the code (internal/executor/verify.go), so the derived
+# image follows it. The agent container's root is read-only and its /tmp is a
+# noexec tmpfs, so `go test` could not run the binaries it builds there: Go's
+# temp files and caches go under /tmp/agent-home, the writable bind mount the
+# executor gives a Hermes agent as its HOME.
+AGENT_IMAGE=""
+build_toolchain_image() {
+  command -v docker >/dev/null 2>&1 || die "--agent-toolchain needs Docker"
+  local base gover tag
+  base="$(sed -n 's/^const defaultHermesImage = "\(.*\)"$/\1/p' "$ROOT/internal/executor/verify.go")"
+  [ -n "$base" ] || die "could not read the pinned Hermes image from internal/executor/verify.go"
+  gover="1.25"
+  tag="idea-local/hermes-go:$(echo "${base%%@*}" | sed 's/.*://')-go$gover"
+  echo "autopilot-real: building $tag (FROM the pinned Hermes image + Go $gover)" >&2
+  docker build -q -t "$tag" - >/dev/null <<DOCKERFILE || die "docker build failed"
+FROM $base
+COPY --from=golang:$gover-bookworm /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:\$PATH TMPDIR=/tmp/agent-home GOCACHE=/tmp/agent-home/.gocache GOPATH=/tmp/agent-home/go GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
+DOCKERFILE
+  docker run --rm --entrypoint go "$tag" version >&2 || die "go does not run inside $tag"
+  AGENT_IMAGE="$tag"
+}
+[ "$AGENT_TOOLCHAIN" = go ] && build_toolchain_image
 
 case "$IDEA" in ""|/*) ;; *) IDEA="$(pwd)/$IDEA" ;; esac
 if [ -z "$IDEA" ]; then
@@ -243,7 +282,7 @@ git add -A && git commit -qm "initial"
   if [ "$EXECUTOR" = acp ]; then
     "$IDEA" setup executor --kind acp --image "$ACP_IMAGE" --acp-command "$ACP_COMMAND" --model "$AGENT_MODEL" --yes
   else
-    "$IDEA" setup executor --model "$AGENT_MODEL" --yes
+    "$IDEA" setup executor ${AGENT_IMAGE:+--image "$AGENT_IMAGE"} --model "$AGENT_MODEL" --yes
   fi
 } > "$OUT/setup.txt" 2>&1 || die "setup failed: $(tail -5 "$OUT/setup.txt")"
 

@@ -430,6 +430,9 @@ func ensureDaemon() error {
 	if healthy() {
 		return nil
 	}
+	if anotherDaemonHolds() {
+		return errorf(kindDaemonUnavailable, "%s", otherDaemonMessage())
+	}
 	exe, err := daemonExecutable()
 	if err != nil {
 		return err

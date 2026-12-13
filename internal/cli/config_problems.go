@@ -23,8 +23,13 @@ func validateConfig(root string, stdout io.Writer) error {
 		// error, which exited 1 (UX pass 2026-12).
 		return errorf(kindConfigInvalid, "%s", err.Error())
 	}
-	problems := cfg.ProblemsWithEnv(config.LoadDotEnv(root))
+	problems := append(cfg.ProblemsWithEnv(config.LoadDotEnv(root)), projectEnvProblems(cfg, root)...)
 	renderConfigProblems(problems, stdout)
+	// "valid" alone leaves an empty harness.yaml looking configured. Say what
+	// the project actually falls back to.
+	if note := fallbackNote(cfg); note != "" {
+		fmt.Fprintln(stdout, muted("note: "+note))
+	}
 	if config.HasErrors(problems) {
 		return errorf(kindConfigInvalid, "config: %d problem(s) must be fixed", countSeverity(problems, config.SeverityError))
 	}

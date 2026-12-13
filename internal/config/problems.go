@@ -84,6 +84,7 @@ func (c Config) ProblemsWithEnv(dotEnv map[string]string) []Problem {
 		problems = append(problems, modelSpecProblems(field, h.Models[role], known, h.Providers, dotEnv, hasDefaultProvider)...)
 	}
 	problems = append(problems, executorProblems(h.Executor, dotEnv)...)
+	problems = append(problems, auditProblems(h)...)
 	return problems
 }
 
@@ -326,6 +327,11 @@ func ValidateBaseURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" || u.Opaque != "" {
 		return fmt.Errorf("base_url %q is not an absolute http(s) URL", raw)
+	}
+	// user:pass@host would travel in a stored, committable file and into every
+	// log line that prints the URL. Keys belong in api_key_env.
+	if u.User != nil {
+		return fmt.Errorf("base_url must not carry credentials (user:password@); put the key in the provider's api_key_env instead")
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "https":
