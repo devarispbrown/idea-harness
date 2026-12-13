@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attentionCount, currentPill, currentStage, derivePhases, nextAction, rollupPhaseSource, type PhaseSource } from "./phases";
+import { attentionCount, currentPill, currentStage, derivePhases, nextAction, nextFromToken, rollupPhaseSource, type PhaseSource } from "./phases";
 
 // The Define phase used to be derived from the presence of the execution-plan
 // ARTIFACT, as the disambiguator between an M1-review park and an M2-plan park,
@@ -238,7 +238,7 @@ describe("nextAction", () => {
   });
 
   it("verification park → verify", () => {
-    expect(nextAction(src("needs_human_judgment", "verification")).command).toBe("idea verify");
+    expect(nextAction(src("needs_human_judgment", "verification")).command).toBe("idea verify <REQ> --pass|--fail|--waive");
   });
 
   it("gate stops → approve, naming the gate", () => {
@@ -264,5 +264,36 @@ describe("currentStage", () => {
     expect(currentStage({ status: "needs_human_judgment", artifacts: [], tasks: [], changeSets: [], verifiedRequirements: 0 })).toBe("decide");
     expect(currentStage({ status: "complete", artifacts: [], tasks: [], changeSets: [], verifiedRequirements: 0 })).toBe("ship");
     expect(currentStage({ status: "plan_approved", artifacts: [{ kind: "execution_plan", version: 1 }], tasks: [], changeSets: [], verifiedRequirements: 0 })).toBe("build");
+  });
+});
+
+// UX pass 2026-12.
+describe("autopilot parks, the /next token and a finished Build", () => {
+  it("reads an autopilot park as past Define, with the Inbox as Next", () => {
+    for (const reason of ["hard_stop", "fix_rounds_exhausted", "cap_hit"]) {
+      const p = { ...base, status: "needs_human_judgment", judgmentReason: reason };
+      expect(derivePhases(p).find((x) => x.phase === "define")!.state).toBe("done");
+      expect(nextAction(p).command).toBe("idea inbox");
+    }
+  });
+
+  it("renders the daemon's next token, and falls back on the rest", () => {
+    expect(nextFromToken("review CHG-2")).toMatchObject({ command: "idea approve CHG-2" });
+    expect(nextFromToken("apply CHG-2")).toMatchObject({ command: "idea approve CHG-2 --apply" });
+    expect(nextFromToken("verify")?.command).toBe("idea run");
+    expect(nextFromToken("release")?.command).toBe("idea release approve");
+    expect(nextFromToken("start")?.command).toBe("idea run");
+    expect(nextFromToken("gate CHG-1")).toBeNull();
+    expect(nextFromToken("")).toBeNull();
+  });
+
+  it("finishes Build when a replaced or rejected change set sits beside an applied one", () => {
+    const p: PhaseSource = {
+      ...base,
+      status: "complete",
+      tasks: [{ status: "done" }] as PhaseSource["tasks"],
+      changeSets: [{ status: "superseded" }, { status: "rejected" }, { status: "applied" }] as PhaseSource["changeSets"],
+    };
+    expect(derivePhases(p).find((x) => x.phase === "build")!.state).toBe("done");
   });
 });

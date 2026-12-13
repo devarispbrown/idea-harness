@@ -70,7 +70,7 @@ export default function PhaseNav({
 
   return (
     <aside className="phase-nav">
-      <button className="pn-logo" onClick={() => onNavigate("#/")}>
+      <button className="pn-logo" aria-label="idea-harness: home" onClick={() => onNavigate("#/")}>
         <span className="pn-logo-mark">ih</span>
         <span className="pn-logo-text">idea-harness</span>
       </button>

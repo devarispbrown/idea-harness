@@ -562,7 +562,15 @@ export default function PlanPage({
                 // pausing for review" was untrue under it.
                 "Approving accepts the plan as it stands; autopilot then builds it."
               : "Approving accepts the plan as it stands and unlocks Build. Tasks run one at a time, each pausing for review.",
-        actionLabel: "Approve plan →",
+        // Approving records every open finding as accepted risk
+        // (approve-plan); say so on the button rather than do it unseen
+        // (UX pass 2026-12: a HIGH finding moved to Accept risk silently).
+        // Every open finding on the initiative, not only the plan's:
+        // approve-plan accepts them all (red-team review).
+        actionLabel: (() => {
+          const n = findings.filter((f) => !f.disposition).length;
+          return n > 0 ? `Approve plan, accepting ${n} finding${n === 1 ? "" : "s"} →` : "Approve plan →";
+        })(),
         onAction: approve,
         secondary: { label: "Ask for a revision…", onAction: openRevision },
       }

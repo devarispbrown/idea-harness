@@ -22,6 +22,7 @@ import ChangedPage from "./ChangedPage";
 import InboxPage from "./InboxPage";
 import ReleasePage from "./ReleasePage";
 import { useAutopilotData } from "./useAutopilotData";
+import { getNextToken } from "./autopilotApi";
 import { useExperimental } from "./useExperimental";
 import { experimentalSuggestion } from "./experimental";
 import AutomationsPage from "./AutomationsPage";
@@ -378,9 +379,16 @@ export default function App() {
       setRoute(currentRoute());
       const named = currentProjectFromHash();
       if (named && projects.some((p) => p.project_id === named)) {
+        // Cleared here too: after a bad `#/p/<id>` link, navigating within
+        // the current project never went through switchProject, so the
+        // not-found card stayed above every page until a reload (UX pass
+        // 2026-12).
+        setUnknownProject("");
         if (named !== projectId) switchProject(named);
       } else if (named && projects.length > 0) {
         setUnknownProject(named);
+      } else if (!named) {
+        setUnknownProject("");
       }
     };
     window.addEventListener("hashchange", onHash);
@@ -518,6 +526,28 @@ export default function App() {
     verifiedRequirements,
   };
   const phases = derivePhases(phaseSource);
+  // The daemon's own next step for the Now/Next strip, re-read whenever what
+  // it depends on changes (status, change sets, autopilot).
+  const [nextToken, setNextToken] = useState("");
+  const currentStatus = currentInitiative?.status ?? "";
+  // Keyed on what /next depends on, not on array identity: the arrays are new
+  // on every poll, which re-fetched /next each time (red-team review).
+  const changeSetsKey = changeSets.map((c) => `${c.id}:${c.status}`).join(",");
+  const autopilotState = autopilot?.state ?? "";
+  useEffect(() => {
+    if (!projectId || !currentInitiativeId) {
+      setNextToken("");
+      return;
+    }
+    let live = true;
+    getNextToken(projectId, currentInitiativeId).then(
+      (t) => live && setNextToken(t),
+      () => live && setNextToken(""),
+    );
+    return () => {
+      live = false;
+    };
+  }, [projectId, currentInitiativeId, currentStatus, changeSetsKey, autopilotState]);
   const activePhase: PhaseName | "settings" | "automations" | "runs" =
     route.name === "phase"
       ? route.phase
@@ -772,6 +802,7 @@ export default function App() {
               needsYou={currentNeedsYou}
               needsYouHref={needsYouHref}
               autopilot={autopilot}
+              nextToken={nextToken}
             />
           )}
 

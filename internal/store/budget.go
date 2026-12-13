@@ -176,7 +176,9 @@ func (db *DB) ResumeFromBudget(ctx context.Context, initiativeID, actor string) 
 				op += ":" + toReason
 			}
 		default:
-			why := "stopped at its budget cap before this step finished; the cap was raised -- run `idea run --retry` to continue"
+			// Prefixed "Stopped " so clients show a neutral state, not a
+			// failure: nothing went wrong but the money (UX pass 2026-12).
+			why := "Stopped at its spending cap partway through a step; the cap was raised, so Retry (`idea run --retry`) runs that step again"
 			if _, err := tx.Exec(`UPDATE initiatives SET status = ?, failure_reason = ?, judgment_reason = '', updated_at = ? WHERE id = ?`,
 				domain.InitiativeFailed, why, nowMS(), initiativeID); err != nil {
 				return err

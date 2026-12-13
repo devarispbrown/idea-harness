@@ -135,6 +135,12 @@ func (e *Engine) assessChangeSet(ctx context.Context, cs *domain.ChangeSet) (apA
 			}
 			a.Park = domain.JudgmentHardStop
 			a.Why = fmt.Sprintf("%s on %s: %s", code, cs.HumanID, oneLine(f.Finding, 160))
+			// The fix, where the finding has one (a missing check.image,
+			// say): the Inbox offered only "Give it one more round", which
+			// fails the same way until the cause is gone (UX pass 2026-12).
+			if rec := strings.TrimSpace(f.Recommendation); rec != "" {
+				a.Why += ". Fix: " + oneLine(rec, 200) + ". Another round stops the same way until that is fixed"
+			}
 			a.Signals = []string{"finding:" + code}
 			return a, nil
 		}

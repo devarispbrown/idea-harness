@@ -146,9 +146,12 @@ export function derivePhases(src: PhaseSource): PhaseState[] {
   // set reached a terminal state (applied/reverted) — never on a single apply.
   const allTasksFinished =
     taskCount > 0 && src.tasks.every((t) => t.status === "done" || t.status === "cancelled");
+  // Terminal includes a change set a later one replaced or a person turned
+  // down: after Request changes or Reject, Build never read done although the
+  // initiative was complete (UX pass 2026-12). At least one must be applied.
+  const terminal = new Set(["applied", "reverted", "superseded", "rejected"]);
   const allChangeSetsTerminal =
-    src.changeSets.length > 0 &&
-    src.changeSets.every((c) => c.status === "applied" || c.status === "reverted");
+    appliedChangeSets > 0 && src.changeSets.every((c) => terminal.has(c.status));
 
   // "Past define" = the PRD was approved.
   //
@@ -171,7 +174,12 @@ export function derivePhases(src: PhaseSource): PhaseState[] {
     judgmentReason === "plan_review" ||
     judgmentReason === "plan_gate" ||
     judgmentReason === "plan_dependencies" ||
-    judgmentReason === "verification";
+    judgmentReason === "verification" ||
+    // Autopilot's own parks happen in Build, after the plan (UX pass
+    // 2026-12: a parked run jumped back to "Define · waiting on you").
+    judgmentReason === "hard_stop" ||
+    judgmentReason === "fix_rounds_exhausted" ||
+    judgmentReason === "cap_hit";
   const pastDefine =
     status === "approved" ||
     status === "plan_approved" ||
@@ -324,6 +332,38 @@ export function currentStage(src: PhaseSource): StageName {
   }
 }
 
+// nextFromToken renders the daemon's own `GET .../next` token, which knows
+// the change sets and the release: the status-only table below said "Run the
+// next task" while a change set waited for review, after everything was
+// applied, and after a Fail (UX pass 2026-12). Tokens it does not know, and
+// autopilot's non-commands (gate, parked), return null so the caller falls
+// back.
+export function nextFromToken(token: string | null | undefined): { action: string; command?: string } | null {
+  const t = (token ?? "").trim();
+  let m: RegExpExecArray | null;
+  if ((m = /^review\s+(\S+)$/.exec(t))) {
+    return { action: `Review ${m[1]}: approve it, request changes or reject it.`, command: `idea approve ${m[1]}` };
+  }
+  if ((m = /^apply\s+(\S+)$/.exec(t))) return { action: `Apply ${m[1]} to your working tree.`, command: `idea approve ${m[1]} --apply` };
+  switch (t) {
+    case "advance":
+      return { action: "Advance to the execution plan.", command: "idea run" };
+    case "execute":
+      return { action: "Run the next task to build.", command: "idea run" };
+    case "verify":
+      return { action: "Run the verification gate.", command: "idea run" };
+    case "release":
+      return { action: "The work is complete; merge the release.", command: "idea release approve" };
+    case "start":
+      return { action: "Start this captured idea.", command: "idea run" };
+    case "done":
+      return { action: "Done — review what shipped." };
+    case "resolve verification":
+      return { action: "Record verification evidence.", command: "idea verify <REQ> --pass|--fail|--waive" };
+  }
+  return null;
+}
+
 // nextAction names the single next step as an imperative, with the CLI command
 // that performs it. Coarse by design: the exact server-side step resolution
 // (`idea next`) is the follow-up; this is legible from frontend state alone.
@@ -345,7 +385,11 @@ export function nextAction(src: PhaseSource): { action: string; command?: string
         case "plan_dependencies":
           return { action: "Approve or revise the plan.", command: "idea approve PLAN" };
         case "verification":
-          return { action: "Record verification evidence.", command: "idea verify" };
+          return { action: "Record verification evidence.", command: "idea verify <REQ> --pass|--fail|--waive" };
+        case "hard_stop":
+        case "fix_rounds_exhausted":
+        case "cap_hit":
+          return { action: "Autopilot parked work it could not finish. The Inbox says why.", command: "idea inbox" };
         case "budget_exceeded":
           return { action: "Raise or clear the spending cap.", command: "idea budget --set <usd>" };
         default:

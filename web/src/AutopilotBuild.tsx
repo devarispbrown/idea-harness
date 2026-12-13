@@ -93,10 +93,10 @@ export default function AutopilotBuild({
         </div>
       ))}
 
-      {autopilot.state === "complete" && releaseHref && (
+      {(autopilot.state === "complete" || autopilot.state === "merged") && releaseHref && (
         <p>
           <a className="inbox-open" href={releaseHref}>
-            Review the release
+            {autopilot.state === "merged" ? "Release record" : "Review the release"}
           </a>
         </p>
       )}

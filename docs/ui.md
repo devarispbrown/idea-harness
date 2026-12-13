@@ -165,7 +165,7 @@ Each initiative is a card with its number, title, a status chip, and six small p
 | `needs_human_judgment` | needs you |
 | `approved` | approved |
 | `plan_approved` | plan approved |
-| `complete` | shipped |
+| `complete` | complete |
 | `failed` | failed |
 
 ## The phase rail
@@ -192,7 +192,9 @@ questions a user has at any moment:
   daemon with no Inbox endpoint it falls back to the attention rollup's decisions + questions +
   findings, linked to the phase where those live. Zero when nothing is waiting.
 - **Next** — the single next action as an imperative, with the CLI command that performs it
-  (`nextAction` in `phases.ts`), e.g. "Approve or revise the plan · idea approve-plan".
+  (`nextAction` in `phases.ts`), e.g. "Approve or revise the plan · idea approve PLAN". When the daemon's `GET .../next` answers, Next
+  follows it instead (`review CHG-n`, `apply CHG-n`, `verify`, `release`, `start`), so it names the
+  change set to review or the release to merge rather than only the initiative's status.
 
 With autopilot on, **Now** also carries the autopilot status (Autopilot running, Parked (n), Ready
 for review, Merged) in place of the manual "working…" pill, and **Next** says what autopilot is
@@ -369,7 +371,8 @@ The **Spending cap** card shows the initiative's meter — spent against its cap
 calls and the coding agent split out, and a plain statement when the agent's spend is not counted
 (hermes and omp report none) — with a field to set this initiative's own cap (**Set cap**, or
 **Raise cap** when it is stopped at one) and **Use project default**; raising a cap past the spend
-sends a stopped initiative back to where it stopped. Below, one card per change set showing
+sends a stopped initiative back to where it stopped; one stopped partway through a step comes back
+as **Stopped** with **Retry**, which runs that step again. Below, one card per change set showing
 its `CHG-n` code, the task title, the first 12 characters of the patch digest, a status chip, and
 **View diff**.
 
@@ -507,7 +510,7 @@ signals ("Derived deterministically from the patch contents — no model, no sco
 each with its why and the command that closes it, and a **See all** link to the Gaps page — see
 [architecture.md](architecture.md#asking-the-graph-gaps)), a
 "Traceability gaps · *n*" list from the graph audit, a **Quality** card (below), and a daemon row
-showing the address, version and state directory. The sidebar's **Health ↗** opens it.
+showing the address and version (not the state directory, which is deliberately not shown). The sidebar's **Health ↗** opens it.
 
 **Quality** card (on Graph health, and on Build once a change set is applied) — the quality-dimension
 scorecard (`GET .../quality`): each enabled dimension with its mode (`advisory`/`gate`) and status,

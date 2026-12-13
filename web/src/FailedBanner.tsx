@@ -19,7 +19,7 @@ export default function FailedBanner({
   initiativeId,
   reason,
   defaultModel,
-  title = "Run failed",
+  title: titleProp,
   onRetry,
 }: {
   projectId: string;
@@ -31,6 +31,12 @@ export default function FailedBanner({
   // carries it.
   onRetry?: (note: string) => Promise<string>;
 }) {
+  // A run the person stopped is not a failure (UX pass 2026-12): the daemon
+  // records "Stopped by you…", and the banner says Stopped.
+  // "Stopped …" covers a stop by you and a spending-cap stop the person has
+  // since raised: neither is a failure.
+  const stopped = (reason ?? "").startsWith("Stopped ");
+  const title = titleProp ?? (stopped ? "Stopped" : "Run failed");
   const [model, setModel] = useState(defaultModel ?? "");
   // A note steering the retry -- `idea retry --note` / `idea execute --note`
   // had it; this banner's Retry did not, so a retry from the UI re-ran with
@@ -108,7 +114,7 @@ export default function FailedBanner({
   };
 
   return (
-    <section className="failed-banner" role="alert">
+    <section className={stopped ? "failed-banner failed-banner-stopped" : "failed-banner"} role={stopped ? "status" : "alert"}>
       <span className="failed-dot" aria-hidden="true" />
       <div className="failed-body">
         <div className="failed-title">{title}</div>

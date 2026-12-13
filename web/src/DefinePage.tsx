@@ -16,7 +16,7 @@ import {
   type FindingItem,
   type QuestionItem,
 } from "./JudgmentCard";
-import { blockingFindingsFirst, decisionsForDefine, decisionTypeLabel, findingsForDefine, isBlockingFinding, otherOpenFindings, sortFindingsBlockingFirst } from "./judgmentScope";
+import { blockingFindingsFirst, decisionsForDefine, decisionTypeLabel, findingsForDefine, otherOpenFindings, sortFindingsBlockingFirst } from "./judgmentScope";
 import { openItemsNote, showsRevisePrd } from "./judgmentCopy";
 import { optionalLabel, partitionByTriage, type TriageItemLike } from "./triage";
 
@@ -111,6 +111,7 @@ export default function DefinePage({
   const openQuestions = questions.filter((q) => q.status === "open");
   const openCount = openDecisions.length + openFindings.length + openQuestions.length;
   const clarifications = openQuestions.filter((q) => q.needs_clarification).length;
+  const allOpenFindings = findings.filter((f) => !f.disposition).length;
 
   const resolvedDecisions = prdDecisions.filter((d) => d.status !== "open");
   const resolvedFindings = prdFindings.filter((f) => !!f.disposition);
@@ -243,7 +244,7 @@ export default function DefinePage({
         explanation: string;
         actionLabel: string;
         onAction: () => void;
-        secondary?: { label: string; onAction: () => void };
+        secondary?: { label: string; onAction: () => void; disabled?: boolean };
         disabled?: boolean;
       }
     | undefined;
@@ -275,7 +276,6 @@ export default function DefinePage({
     // prd_review (or the undefined legacy case) is Define's to resolve — a
     // plan_review/plan_dependencies/verification park shows no commit bar
     // here at all, because "Revise PRD" would not be the right action.
-    const hasBlocking = openFindings.some(isBlockingFinding);
     commit = {
       explanation:
         openCount > 0
@@ -283,12 +283,21 @@ export default function DefinePage({
           : "All resolved — regenerate the PRD.",
       actionLabel: `Revise PRD to v${nextVersion} →`,
       onAction: revise,
-      // P1.4: "accept the reviewed PRD as it stands" (idea approve) is now a
-      // first-class action, offered only when nothing blocking is open — an
-      // approve the daemon would system-deny is never dangled.
-      ...(hasBlocking
-        ? {}
-        : { secondary: { label: "Approve as-is", onAction: approve } }),
+      // P1.4: "accept the reviewed PRD as it stands" (idea approve). The
+      // daemon accepts it with blocking findings open, recording them as
+      // accepted risk, and the CLI offers it; hiding it here made the two
+      // disagree (UX pass 2026-12). With findings open the label says what
+      // approving does to them.
+      // Counted over the whole initiative: approve accepts every open
+      // finding, not only the PRD's (red-team review). Held while a
+      // [NEEDS CLARIFICATION] question is open, which the daemon refuses.
+      secondary: {
+        label: allOpenFindings > 0
+          ? `Approve, accepting ${allOpenFindings} finding${allOpenFindings === 1 ? "" : "s"}`
+          : "Approve as-is",
+        onAction: approve,
+        disabled: clarifications > 0,
+      },
     };
   }
 

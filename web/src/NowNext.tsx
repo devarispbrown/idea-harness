@@ -1,6 +1,6 @@
 import type { AutopilotStatus } from "./autopilotApi";
 import { autopilotNext, statusLabel } from "./autopilot";
-import { currentPill, currentStage, nextAction, STAGE_LABELS, STAGE_PURPOSE, type PhaseSource } from "./phases";
+import { currentPill, currentStage, nextAction, nextFromToken, STAGE_LABELS, STAGE_PURPOSE, type PhaseSource } from "./phases";
 
 // NowNext is the persistent "Now · Needs you · Next" strip (P0.1). It answers,
 // at a glance and from any initiative view, the three questions a user actually
@@ -15,6 +15,7 @@ export default function NowNext({
   needsYou,
   needsYouHref,
   autopilot,
+  nextToken,
 }: {
   phaseSource: PhaseSource;
   needsYou: number;
@@ -22,11 +23,19 @@ export default function NowNext({
   // M10 S5: when autopilot drives the initiative, Now carries its status
   // (running, parked, ready for review, merged) and Next says what it is doing.
   autopilot?: AutopilotStatus | null;
+  // The daemon's `GET .../next` token, when App has it: it decides Next over
+  // the status-only table (nextAction).
+  nextToken?: string;
 }) {
   const stage = currentStage(phaseSource);
   const pill = currentPill(phaseSource.status);
   const status = statusLabel(autopilot);
-  const next = autopilotNext(autopilot) ?? nextAction(phaseSource);
+  let next = autopilotNext(autopilot) ?? nextFromToken(nextToken) ?? nextAction(phaseSource);
+  // "Merged. Nothing left to do." beside a Needs you count above zero read
+  // as a contradiction: what is left is what only a person can check.
+  if (needsYou > 0 && /Nothing left to do|^Done/.test(next.action)) {
+    next = { action: "The work is done; check what only you can verify in the Inbox.", command: "idea inbox" };
+  }
 
   const needsYouBody = (
     <>
@@ -59,9 +68,17 @@ export default function NowNext({
 
       <div className="nn-item nn-next">
         <span className="nn-label">Next</span>
-        <span className="nn-action">{next.action}</span>
+        <span className="nn-action">{withCode(next.action)}</span>
         {next.command && <code className="nn-command">{next.command}</code>}
       </div>
     </section>
   );
+}
+
+// withCode renders `backticked` spans of a daemon-written sentence (autopilot's
+// why, a gate's explanation) as code instead of showing raw backticks (UX pass
+// 2026-12).
+function withCode(text: string) {
+  const parts = text.split(/`([^`]+)`/g);
+  return parts.map((p, i) => (i % 2 === 1 ? <code key={i}>{p}</code> : p));
 }

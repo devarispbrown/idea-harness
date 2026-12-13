@@ -20,7 +20,7 @@ export default function PhasePage({
     explanation: string;
     actionLabel: string;
     onAction: () => void;
-    secondary?: { label: string; onAction: () => void };
+    secondary?: { label: string; onAction: () => void; disabled?: boolean };
     disabled?: boolean;
   };
 }) {
