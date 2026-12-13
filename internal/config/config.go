@@ -232,6 +232,11 @@ type ExecutorConfig struct {
 	Kind  ExecutorKind `json:"kind" yaml:"kind"`
 	Image string       `json:"image,omitempty" yaml:"image,omitempty"`
 	Model string       `json:"model,omitempty" yaml:"model,omitempty"`
+	// TimeoutMinutes bounds one agent attempt, for every kind. Zero uses the
+	// default: 15 minutes, or 60 when the coding model runs on this machine
+	// (Ollama, or any provider whose base_url is loopback), where a round
+	// can take far longer. See AttemptTimeout.
+	TimeoutMinutes int `json:"timeout_minutes,omitempty" yaml:"timeout_minutes,omitempty"`
 	// ACP configures kind: acp (executor.go). Ignored by every other kind.
 	ACP ACPConfig `json:"acp,omitempty" yaml:"acp,omitempty"`
 	// OpenHands configures kind: openhands (executor.go). Ignored by every

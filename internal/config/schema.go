@@ -96,6 +96,7 @@ var harnessSchema = `{
         "kind":  { "enum": ["auto", "internal", "container", "omp", "hermes", "acp", "openhands"] },
         "image": { "type": "string" },
         "model": { "type": "string" },
+        "timeout_minutes": { "type": "integer", "minimum": 0, "maximum": 240 },
         "acp": {
           "type": "object",
           "properties": {

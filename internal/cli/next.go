@@ -14,9 +14,11 @@ const (
 	// operationPollInterval is how often the --until-human loop asks whether the
 	// step it started has finished.
 	operationPollInterval = 500 * time.Millisecond
-	// operationTimeout bounds one automatable step. A model-backed advance can
-	// legitimately take minutes; hanging forever is what this prevents.
-	operationTimeout = 15 * time.Minute
+	// operationTimeout bounds how long the CLI waits on one automatable step
+	// (the step itself goes on; this only stops waiting). A hosted model's
+	// step takes minutes; a local model's (Ollama on a laptop) took 13 minutes
+	// to write and review one PRD in a real run, so the wait allows an hour.
+	operationTimeout = 60 * time.Minute
 
 	// maxAutomaticSteps stops a loop that keeps being handed the same action
 	// without the initiative moving.

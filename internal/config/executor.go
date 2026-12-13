@@ -271,6 +271,9 @@ func ValidateExecutor(e ExecutorConfig) error { return validateExecutorExtras(e)
 // command) are Problems, not load errors: a config that names acp before the
 // image is chosen must still open.
 func validateExecutorExtras(e ExecutorConfig) error {
+	if e.TimeoutMinutes < 0 || e.TimeoutMinutes > MaxAttemptTimeoutMinutes {
+		return fmt.Errorf("config: harness.executor.timeout_minutes must be between 0 and %d", MaxAttemptTimeoutMinutes)
+	}
 	if e.ACP.TimeoutSeconds < 0 {
 		return fmt.Errorf("config: harness.executor.acp.timeout_seconds must be >= 0")
 	}

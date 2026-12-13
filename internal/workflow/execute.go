@@ -853,7 +853,9 @@ func (e *Engine) executeTask(ctx context.Context, initiativeID string, task doma
 			_ = exec.Cancel(context.Background(), attempt.ID)
 		}
 	}()
-	if err := waitForCompletion(ctx, exec, attempt.ID, onStatus); err != nil {
+	snap := e.snapshotConfig()
+	attemptLimit := snap.cfg.AttemptTimeout(ImplementerModelSpec(snap.cfg, snap.registry))
+	if err := waitForCompletion(ctx, exec, attempt.ID, attemptLimit, onStatus); err != nil {
 		stopPump()
 		if ctx.Err() != nil {
 			rec.Emit(domain.RunEvent{Kind: domain.RunEventStatus, Status: "stopped", Title: "Stopped"})
@@ -2251,12 +2253,11 @@ func (e *Engine) RestoreWorkspace(ctx context.Context, changeSetID, manifestDige
 // waitForCompletion polls the executor until the attempt reaches a terminal
 // state. It never exposes chain-of-thought: only the terminal status is used.
 // External executors (container, OMP) can take minutes, so it polls with
-// exponential backoff up to a generous ceiling, still honoring ctx cancellation.
-func waitForCompletion(ctx context.Context, exec executor.Executor, attemptID string, onStatus func(executor.Status)) error {
-	const (
-		maxDuration = 15 * time.Minute
-		maxSleep    = time.Second
-	)
+// exponential backoff up to maxDuration (executor.timeout_minutes, or its
+// default; see config.HarnessConfig.AttemptTimeout), still honoring ctx
+// cancellation.
+func waitForCompletion(ctx context.Context, exec executor.Executor, attemptID string, maxDuration time.Duration, onStatus func(executor.Status)) error {
+	const maxSleep = time.Second
 	deadline := time.NewTimer(maxDuration)
 	defer deadline.Stop()
 	sleep := 5 * time.Millisecond
@@ -2267,7 +2268,7 @@ func waitForCompletion(ctx context.Context, exec executor.Executor, attemptID st
 			return ctx.Err()
 		case <-deadline.C:
 			_ = exec.Cancel(context.Background(), attemptID)
-			return fmt.Errorf("workflow: execute: attempt did not complete within %s", maxDuration)
+			return fmt.Errorf("workflow: execute: attempt did not complete within %s (executor.timeout_minutes in harness.yaml raises the limit; a faster model shortens the round)", maxDuration)
 		default:
 		}
 		st, err := exec.Status(ctx, attemptID)

@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // ProviderType is the wire protocol a provider speaks.
 type ProviderType string
@@ -111,4 +114,37 @@ func ParseModelSpec(spec string) (provider, model string) {
 		return spec[:i], spec[i+1:]
 	}
 	return "", spec
+}
+
+// Attempt bounds for one agent run (executor.timeout_minutes).
+const (
+	DefaultAttemptTimeout      = 15 * time.Minute
+	DefaultLocalAttemptTimeout = 60 * time.Minute
+	MaxAttemptTimeoutMinutes   = 240
+)
+
+// ModelIsLocal reports whether spec ("provider/model") is served on this
+// machine: its provider's effective base URL is loopback (the ollama preset,
+// or any provider pointed at localhost). Such calls cost nothing and are
+// often much slower than a hosted API.
+func (h HarnessConfig) ModelIsLocal(spec string) bool {
+	name, _ := ParseModelSpec(spec)
+	if name == "" {
+		return false
+	}
+	_, base, _ := ResolveProvider(name, h.Providers[name])
+	return base != "" && isLoopbackURL(base)
+}
+
+// AttemptTimeout is how long one agent attempt running codingModel may take
+// before it is stopped: executor.timeout_minutes when set, else 60 minutes for
+// a local coding model and 15 for a hosted one.
+func (h HarnessConfig) AttemptTimeout(codingModel string) time.Duration {
+	if m := h.Executor.TimeoutMinutes; m > 0 {
+		return time.Duration(m) * time.Minute
+	}
+	if h.ModelIsLocal(codingModel) {
+		return DefaultLocalAttemptTimeout
+	}
+	return DefaultAttemptTimeout
 }

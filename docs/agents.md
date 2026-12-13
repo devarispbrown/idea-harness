@@ -138,6 +138,11 @@ Two providers need more than a base URL:
   neither step.
 
   A small local model can be slow and weak at tool use. Larger tasks take longer than the smoke.
+  Local models get longer limits by default: one agent attempt may run 60 minutes instead of 15
+  (`executor.timeout_minutes` sets it, up to 240), and one model call 30 minutes instead of 5.
+  "Local" means the provider's base URL is loopback: the `ollama` preset, or any provider pointed
+  at `localhost`. In a real run a 35B Ollama model spent 13 minutes writing and reviewing the PRD
+  and over 15 minutes on one coding round, which failed the run under the old fixed limit.
 
 **Model ids go stale.** On 2026-09-17 Google returned 404 for `gemini-2.5-flash` and
 `gemini-2.5-pro` ("no longer available to new users"), while its model listing still showed them.
@@ -301,7 +306,7 @@ While the turn runs:
   feeds the same live view and change-set `agent_output` as the other agents. Thought chunks are
   not kept. Known secret values (the key, MCP `value_env` values) are redacted.
 - **Timeout and cancel.** After `executor.acp.timeout_seconds` (default 840 s, under the engine's
-  15-minute ceiling), or when the run is stopped, the harness sends `session/cancel`, waits 10 s for
+  attempt limit, `executor.timeout_minutes`: 15 minutes, 60 for a local model), or when the run is stopped, the harness sends `session/cancel`, waits 10 s for
   the agent to answer `cancelled`, then kills the container.
 
 **The model.** ACP has no standard way to choose a model, so `executor.model` does two things: it
@@ -514,7 +519,7 @@ conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs
 - **Retries.** Network errors, timeouts, 408/429 and 5xx are retried with exponential backoff
   (up to 5 tries per call; a watcher keeps retrying until the run's timeout). 401/403 and 404 are
   answers, not outages, and are never retried.
-- **Timeout.** `timeout_seconds` (default 840 s, under the engine's own 15-minute ceiling) is
+- **Timeout.** `timeout_seconds` (default 840 s, under the engine's own attempt limit, `executor.timeout_minutes`) is
   measured from dispatch; past it the run is interrupted on the server and failed.
 - **The engine lock.** `idea run` holds the engine's lock while it waits on its own run, as it
   does for every kind. Reconciliation and the watchers never take it: they write only their own

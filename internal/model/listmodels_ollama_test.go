@@ -37,12 +37,25 @@ func TestOllamaListSkipsEmbeddingModels(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := NewOllama(srv.URL+"/v1").ListModels(context.Background())
+	got, err := NewOllama(srv.URL + "/v1").ListModels(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"qwen4:35b", "old-ollama:7b", "broken:1b"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ListModels = %v, want %v", got, want)
+	}
+}
+
+// A call to a local model may run far longer than a hosted API's.
+func TestLocalModelCallsGetALongerTimeout(t *testing.T) {
+	if got := NewOllama("").client.Timeout; got != localCallTimeout {
+		t.Errorf("ollama call timeout = %s, want %s", got, localCallTimeout)
+	}
+	if got := NewOpenAICompat("lmstudio", "", "http://127.0.0.1:1234/v1").client.Timeout; got != localCallTimeout {
+		t.Errorf("loopback call timeout = %s, want %s", got, localCallTimeout)
+	}
+	if got := NewOpenAI("k", "").client.Timeout; got != hostedCallTimeout {
+		t.Errorf("hosted call timeout = %s, want %s", got, hostedCallTimeout)
 	}
 }

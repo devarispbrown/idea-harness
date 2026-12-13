@@ -267,3 +267,20 @@ func TestAutopilotIsDriven(t *testing.T) {
 		t.Fatal("an initiative with a journal is not driven")
 	}
 }
+
+// A run that failed before anything was built leaves a release branch with no
+// commits of its own. git calls that branch merged (it is an ancestor of the
+// start branch), and approve used to answer "✓ merged into your branch" for
+// it (real run 21, an Ollama run whose first task timed out). It now says
+// there is nothing to merge.
+func TestApproveReleaseWithNothingBuiltRefuses(t *testing.T) {
+	ctx := context.Background()
+	f := newAPFix(t, config.AutopilotConfig{}, []string{"A"}, nil)
+	if _, err := f.eng.EnsureAutopilotWorkspace(ctx, f.iniID); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.eng.ApproveRelease(ctx, f.iniID, false)
+	if !errors.Is(err, ErrNothingToMerge) {
+		t.Fatalf("approve with nothing built = %+v, %v; want ErrNothingToMerge", out, err)
+	}
+}
