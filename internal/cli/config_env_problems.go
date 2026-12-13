@@ -17,27 +17,41 @@ import (
 func projectEnvProblems(cfg config.Config, root string) []config.Problem {
 	var out []config.Problem
 	if cfg.Harness.Autopilot.Enabled {
-		if !insideGitRepo(root) {
+		top, ok := gitRepoRoot(root)
+		switch {
+		case !ok:
 			out = append(out, config.Problem{
 				Severity: config.SeverityError,
 				Field:    "harness.autopilot.enabled",
-				Message:  root + " is not a git repository, and autopilot needs one (it cuts a release branch and merges back); run `git init` and commit, or set autopilot.enabled: false",
+				Message:  root + " is not inside a git repository, and autopilot needs one (it cuts a release branch and merges back); run `git init` and commit, or set autopilot.enabled: false",
+			})
+		case isHomeDir(top):
+			out = append(out, config.Problem{
+				Severity: config.SeverityWarn,
+				Field:    "harness.autopilot.enabled",
+				Message:  "the git repository containing this project is your home directory (" + top + "), probably a dotfiles repo; autopilot would branch and merge there. Run `git init` in the project directory to give it its own",
 			})
 		}
 	}
 	return out
 }
 
-// insideGitRepo reports whether dir or a parent holds a .git (a directory, or a
-// file for a worktree or submodule).
-func insideGitRepo(dir string) bool {
+func isHomeDir(dir string) bool {
+	home, err := os.UserHomeDir()
+	return err == nil && filepath.Clean(home) == filepath.Clean(dir)
+}
+
+// gitRepoRoot finds the repository containing dir the way `git rev-parse
+// --show-toplevel` does: the nearest directory at or above dir holding a .git
+// (a directory, or a file for a worktree or submodule).
+func gitRepoRoot(dir string) (string, bool) {
 	for {
 		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
-			return true
+			return dir, true
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return false
+			return "", false
 		}
 		dir = parent
 	}

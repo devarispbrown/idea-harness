@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -49,10 +50,14 @@ func doctorDocker(cfg config.Config, cfgErr error, root string, stdout io.Writer
 
 	info, err := dockerRunner(ctx, "info", "--format", "{{.Architecture}}")
 	if err != nil {
-		fmt.Fprintln(stdout, errText("✗ docker")+" "+muted("unavailable — build/test checks and coding agents run in containers, so a run cannot start. Start Docker, then re-run doctor."))
+		if dockerRequired(cfg, cfgErr) {
+			fmt.Fprintln(stdout, errText("✗ docker")+" "+muted("unavailable — this project's executor or checks run in containers, so a run cannot start. Start Docker, then re-run doctor."))
+		} else {
+			fmt.Fprintln(stdout, warn("• docker")+" "+muted("unavailable — fine for planning-only work; a build/test check or coding agent run needs it"))
+		}
 		return true
 	}
-	defer doctorAgentToolchain(ctx, cfg, cfgErr, root, stdout)
+	defer doctorAgentToolchain(cfg, cfgErr, root, stdout)
 	daemonArch := normalizeArch(info)
 
 	image := ""
@@ -191,10 +196,14 @@ func parseDF(out string) (free int64, usedPct int, ok bool) {
 // rounds on that. One `docker run … command -v go` against a local image,
 // never pulling, answers it reliably. Go only: it is the one marker with a
 // single unambiguous binary to look for. Warning only; it never fails doctor.
-func doctorAgentToolchain(ctx context.Context, cfg config.Config, cfgErr error, root string, stdout io.Writer) {
+func doctorAgentToolchain(cfg config.Config, cfgErr error, root string, stdout io.Writer) {
 	if cfgErr != nil {
 		return
 	}
+	// Its own deadline: the caller's is shared with the disk probe, which may
+	// already have spent it.
+	ctx, cancel := context.WithTimeout(context.Background(), dockerProbeTimeout)
+	defer cancel()
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		return
 	}
@@ -211,10 +220,36 @@ func doctorAgentToolchain(ctx context.Context, cfg config.Config, cfgErr error, 
 	if image == "" || !imageIsLocal(ctx, image) {
 		return
 	}
-	if _, err := dockerRunner(ctx, "run", "--rm", "--pull", "never", "--network", "none",
-		"--entrypoint", "sh", image, "-c", "command -v go"); err == nil {
+	_, err := dockerRunner(ctx, "run", "--rm", "--pull", "never", "--network", "none",
+		"--entrypoint", "sh", image, "-c", "command -v go")
+	if err == nil {
+		return
+	}
+	// Only `command -v` itself saying no (exit 1) or the shell not finding it
+	// (127) means "no go". A timeout, a missing sh, or Docker failing says
+	// nothing about the toolchain.
+	var ee *exec.ExitError
+	if ctx.Err() != nil || !errors.As(err, &ee) || (ee.ExitCode() != 1 && ee.ExitCode() != 127) {
+		fmt.Fprintln(stdout, muted("• agent toolchain: could not check whether "+image+" has `go`"))
 		return
 	}
 	fmt.Fprintln(stdout, warn("• agent toolchain: ")+"this project has a go.mod, but the coding agent's image "+code(image)+
 		" has no `go`, so the agent cannot compile or test its own code. Build an image with Go added and set executor.image to it; see docs/agents.md, \"Adding a toolchain to the agent image\".")
+}
+
+// dockerRequired reports whether this project's configuration needs Docker to
+// run at all: a containerised coding agent (hermes, omp, acp, container), an
+// autopilot run, or a configured check sandbox. With none of those -- planning
+// only, the placeholder executor, `auto` which falls back with its own loud
+// warning -- Docker being down is a warning, not a failure.
+func dockerRequired(cfg config.Config, cfgErr error) bool {
+	if cfgErr != nil {
+		return false
+	}
+	h := cfg.Harness
+	switch h.Executor.Kind {
+	case config.ExecutorHermes, config.ExecutorOMP, config.ExecutorACP, config.ExecutorContainer:
+		return true
+	}
+	return h.Autopilot.Enabled || h.Check.Image != "" || h.BuildCmd != "" || h.TestCmd != ""
 }

@@ -1375,16 +1375,18 @@ func cmdDoctor(stdout io.Writer) error {
 
 	// Docker environment warnings: disk space and check image architecture
 	// (doctor_docker.go). Warnings only; they never fail doctor.
-	dockerDown := doctorDocker(cfg, cfgErr, cwd, stdout)
+	dockerDown := doctorDocker(cfg, cfgErr, cwd, stdout) && dockerRequired(cfg, cfgErr)
 
 	// Settings that parse and still refuse every run (autopilot outside a git
 	// repository). validateConfig reports the same ones.
 	envProblems := projectEnvProblems(cfg, cwd)
-	if len(envProblems) > 0 {
-		for _, p := range envProblems {
+	for _, p := range envProblems {
+		if p.Severity == config.SeverityError {
 			fmt.Fprintf(stdout, "%s %s: %s\n", errText("✗ config:"), code(p.Field), p.Message)
+			configValid = false
+		} else {
+			fmt.Fprintf(stdout, "%s %s: %s\n", warn("• config:"), code(p.Field), p.Message)
 		}
-		configValid = false
 	}
 
 	// Product-graph edge audit (§M2 tail): untraced tasks/objects + cycles.

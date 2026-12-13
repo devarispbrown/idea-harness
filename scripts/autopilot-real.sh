@@ -100,15 +100,22 @@ esac
 AGENT_IMAGE=""
 build_toolchain_image() {
   command -v docker >/dev/null 2>&1 || die "--agent-toolchain needs Docker"
-  local base gover tag
+  local base gover tag goimg plat
   base="$(sed -n 's/^const defaultHermesImage = "\(.*\)"$/\1/p' "$ROOT/internal/executor/verify.go")"
   [ -n "$base" ] || die "could not read the pinned Hermes image from internal/executor/verify.go"
   gover="1.25"
+  # The Go image is pinned by digest (the multi-arch index, as looked up with
+  # `docker image inspect golang:1.25-bookworm`), so the toolchain copied in is
+  # fixed. Both stages use the daemon's own platform.
+  goimg="golang:$gover-bookworm@sha256:3b4a11519ad929d1e1d261a12cff056f0c85b735253d7d861346b9c6f8b36437"
+  plat="$(docker version --format '{{.Server.Os}}/{{.Server.Arch}}' 2>/dev/null)"
+  [ -n "$plat" ] || die "cannot ask Docker for its platform"
   tag="idea-local/hermes-go:$(echo "${base%%@*}" | sed 's/.*://')-go$gover"
   echo "autopilot-real: building $tag (FROM the pinned Hermes image + Go $gover)" >&2
   docker build -q -t "$tag" - >/dev/null <<DOCKERFILE || die "docker build failed"
-FROM $base
-COPY --from=golang:$gover-bookworm /usr/local/go /usr/local/go
+FROM --platform=$plat $goimg AS gotool
+FROM --platform=$plat $base
+COPY --from=gotool /usr/local/go /usr/local/go
 ENV PATH=/usr/local/go/bin:\$PATH TMPDIR=/tmp/agent-home GOCACHE=/tmp/agent-home/.gocache GOPATH=/tmp/agent-home/go GOTOOLCHAIN=local GOFLAGS=-buildvcs=false
 DOCKERFILE
   docker run --rm --entrypoint go "$tag" version >&2 || die "go does not run inside $tag"

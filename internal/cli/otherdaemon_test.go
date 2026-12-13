@@ -28,12 +28,12 @@ func TestAnotherStateDirsDaemonIsNamedAsSuch(t *testing.T) {
 		t.Fatal("anotherDaemonHolds() = false for a healthy foreign daemon")
 	}
 	err := ensureDaemon()
-	if err == nil || !strings.Contains(err.Error(), "another idea-harness daemon") || strings.Contains(err.Error(), "address already in use") {
+	if err == nil || !strings.Contains(err.Error(), "not started from this state directory") || strings.Contains(err.Error(), "address already in use") {
 		t.Fatalf("ensureDaemon err = %v", err)
 	}
 	var out strings.Builder
 	err = runDaemon(cmdArgs{sub: "status"}, &out, &out)
-	if err == nil || !strings.Contains(err.Error(), "another idea-harness daemon") {
+	if err == nil || !strings.Contains(err.Error(), "not started from this state directory") {
 		t.Fatalf("daemon status err = %v", err)
 	}
 }

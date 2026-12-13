@@ -35,7 +35,7 @@ func (p *OpenAIProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, httpError(p.name, "", resp)
+		return nil, listError(p.name, resp)
 	}
 	var parsed struct {
 		Data []struct {
@@ -68,7 +68,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, httpError("anthropic", "", resp)
+		return nil, listError("anthropic", resp)
 	}
 	var parsed struct {
 		Data []struct {
@@ -100,7 +100,7 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, httpError("gemini", "", resp)
+		return nil, listError("gemini", resp)
 	}
 	var parsed struct {
 		Models []struct {

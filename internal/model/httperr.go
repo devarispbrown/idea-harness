@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // maxErrBody bounds how much of a provider's error response is read into the
@@ -49,14 +51,26 @@ const maxErrBody = 2048
 // walkthrough real time that `idea model set <provider>/<model>` or Settings
 // -> Providers would have saved in one line.
 func httpError(provider, model string, resp *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrBody))
-	raw := scrubForLog(string(body))
-	pe := classifyProviderError(provider, model, resp.StatusCode, raw)
+	pe := readProviderError(provider, model, resp)
 	// The full (scrubbed) provider text is kept for the log only; the error
 	// shown to a person is the short, classified message.
-	if raw != "" {
-		slog.Warn("provider error response", "provider", provider, "model", model, "status", resp.StatusCode, "body", raw)
+	if pe.Raw != "" {
+		slog.Warn("provider error response", "provider", provider, "model", model, "status", pe.Status, "body", pe.Raw)
 	}
+	return pe
+}
+
+// listError is httpError for a model-list call: same classification, but not
+// logged, so a poll of a failing /models endpoint does not write a warning line
+// per request (or print one to the CLI's stderr from doctor's probe).
+func listError(provider string, resp *http.Response) error {
+	return readProviderError(provider, "", resp)
+}
+
+func readProviderError(provider, model string, resp *http.Response) *ProviderError {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrBody))
+	pe := classifyProviderError(provider, model, resp.StatusCode, scrubForLog(string(body)))
+	pe.RetryAfter = resp.Header.Get("Retry-After")
 	return pe
 }
 
@@ -71,6 +85,9 @@ const (
 	ErrKindAuth     ErrorKind = "auth"
 	ErrKindRate     ErrorKind = "rate_limit"
 	ErrKindNotFound ErrorKind = "model_not_found"
+	// ErrKindUnverified is a 403 whose body is not the provider's own JSON
+	// error (an HTML proxy or gateway page): the key was not judged at all.
+	ErrKindUnverified ErrorKind = "unverified"
 )
 
 // ProviderError is a non-200 provider response reduced to a short message and a
@@ -83,6 +100,8 @@ type ProviderError struct {
 	Kind     ErrorKind
 	Message  string // the provider's own message, parsed out of its JSON body
 	Raw      string // scrubbed, bounded raw body; log-only
+	// RetryAfter is the Retry-After header, when the provider sent one.
+	RetryAfter string
 }
 
 // Error renders the short, classified message with a fix hint.
@@ -94,7 +113,13 @@ func (e *ProviderError) Error() string {
 	case ErrKindAuth:
 		return fmt.Sprintf("%s rejected the API key (status %d)%s: check or replace the key (`idea setup`, or the key's environment variable), or switch with `idea setup model set <provider/model>`", name, e.Status, e.detail())
 	case ErrKindRate:
-		return fmt.Sprintf("%s is rate-limiting requests (status %d): wait a minute and retry, or switch with `idea setup model set <provider/model>`", name, e.Status)
+		wait := ""
+		if e.RetryAfter != "" {
+			wait = " (retry after " + e.RetryAfter + "s)"
+		}
+		return fmt.Sprintf("%s is rate-limiting requests (status %d)%s%s: wait and retry, or switch with `idea setup model set <provider/model>`", name, e.Status, wait, e.detail())
+	case ErrKindUnverified:
+		return fmt.Sprintf("%s: status %d with a reply that is not the provider's own error format -- could not verify the key (is a proxy or gateway in the way?)", name, e.Status)
 	case ErrKindNotFound:
 		return fmt.Sprintf("%s: model %q not found (status 404)%s -- "+
 			"this model id is unknown, retired, or unavailable on your account; "+
@@ -130,84 +155,117 @@ func providerDisplayName(p string) string {
 const maxParsedMessage = 300
 
 // classifyProviderError parses the provider body (Anthropic, OpenAI-compatible
-// and Gemini shapes) and classifies the failure.
+// and Gemini shapes) and classifies the failure on structured fields -- the
+// provider's error type, code and status -- not on prose. Prose is used only
+// where a provider has no structured marker (Anthropic's credit-balance text).
 func classifyProviderError(provider, model string, status int, raw string) *ProviderError {
 	pe := &ProviderError{Provider: provider, Model: model, Status: status, Raw: raw, Kind: ErrKindOther}
-	pe.Message, _ = extractProviderMessage(raw)
+	f, parsed := extractProviderError(raw)
+	pe.Message = f.message
 	if pe.Message == "" {
-		pe.Message = raw
+		pe.Message = fallbackMessage(raw)
 	}
-	if len(pe.Message) > maxParsedMessage {
-		pe.Message = pe.Message[:maxParsedMessage] + "…"
-	}
-	lower := strings.ToLower(raw)
-	has := func(subs ...string) bool {
-		for _, s := range subs {
-			if strings.Contains(lower, s) {
-				return true
-			}
-		}
-		return false
-	}
+	pe.Message = truncateRunes(pe.Message, maxParsedMessage)
+
+	marker := strings.ToLower(f.typ + " " + f.code + " " + f.status)
+	has := func(s string) bool { return strings.Contains(marker, s) }
+	lowMsg := strings.ToLower(f.message)
 	switch {
 	case status == http.StatusPaymentRequired,
-		has("credit balance", "insufficient_quota", "insufficient credit", "billing_hard_limit", "exceeded your current quota", "payment required"):
+		has("insufficient_quota"), has("billing_hard_limit"), has("insufficient_credit"),
+		strings.Contains(lowMsg, "credit balance"):
 		pe.Kind = ErrKindBilling
+	case has("resource_exhausted"), status == http.StatusTooManyRequests:
+		// Gemini's free-tier 429 says "exceeded your current quota ... billing
+		// details" and is a rate limit that clears; it is not an empty account.
+		pe.Kind = ErrKindRate
 	case status == http.StatusUnauthorized, status == http.StatusForbidden,
-		has("api key not valid", "api_key_invalid", "invalid x-api-key", "invalid_api_key", "incorrect api key"):
+		has("api_key_invalid"), has("invalid_api_key"), has("authentication_error"),
+		strings.Contains(lowMsg, "api key not valid"),
+		strings.Contains(lowMsg, "invalid x-api-key"):
 		pe.Kind = ErrKindAuth
+		if status == http.StatusForbidden && !parsed {
+			pe.Kind = ErrKindUnverified
+		}
 	case status == http.StatusNotFound:
 		pe.Kind = ErrKindNotFound
-	case status == http.StatusTooManyRequests:
-		pe.Kind = ErrKindRate
 	}
 	return pe
 }
 
-// extractProviderMessage pulls the human message out of the error body shapes:
-// {"error":{"message":..}} (OpenAI, Gemini, Anthropic), {"error":".."}, and
-// {"message":".."}. ok is false when the body is not such JSON.
-func extractProviderMessage(raw string) (string, bool) {
+type providerErrFields struct{ message, typ, code, status string }
+
+// extractProviderError pulls message, type, code and status out of the error
+// body shapes: {"error":{"message","type","code","status"}} (OpenAI, Gemini,
+// Anthropic), {"error":".."} and {"message":".."}. parsed is false when the
+// body is not JSON of that shape.
+func extractProviderError(raw string) (f providerErrFields, parsed bool) {
 	var v struct {
 		Error   json.RawMessage `json:"error"`
 		Message string          `json:"message"`
 	}
 	if json.Unmarshal([]byte(raw), &v) != nil {
-		return "", false
+		return f, false
 	}
+	f.message = v.Message
 	if len(v.Error) > 0 {
 		var obj struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(v.Error, &obj) == nil && obj.Message != "" {
-			return obj.Message, true
+			Message string          `json:"message"`
+			Type    string          `json:"type"`
+			Code    json.RawMessage `json:"code"`
+			Status  string          `json:"status"`
 		}
 		var str string
-		if json.Unmarshal(v.Error, &str) == nil && str != "" {
-			return str, true
+		switch {
+		case json.Unmarshal(v.Error, &obj) == nil:
+			f.message, f.typ, f.status = obj.Message, obj.Type, obj.Status
+			f.code = strings.Trim(string(obj.Code), `"`)
+		case json.Unmarshal(v.Error, &str) == nil:
+			f.message = str
 		}
 	}
-	return v.Message, v.Message != ""
+	return f, f.message != "" || f.typ != "" || f.status != ""
 }
+
+var messageFieldRE = regexp.MustCompile(`"message"\s*:\s*"([^"]*)`)
+
+// fallbackMessage is the short message for a body that did not parse as JSON
+// (an HTML page, or JSON the redactor broke): a "message" field if one can be
+// found, else the head of the text -- never the whole blob.
+func fallbackMessage(raw string) string {
+	if m := messageFieldRE.FindStringSubmatch(raw); m != nil && m[1] != "" {
+		return m[1]
+	}
+	return raw
+}
+
+// truncateRunes cuts s to at most n bytes without splitting a rune.
+func truncateRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// secretTokenRE splits text into the runs a credential could be, so one inside
+// a JSON string ("key":"sk-...") is tested on its own, not as part of a field
+// that merely contains it.
+var secretTokenRE = regexp.MustCompile(`[^\s"'=:,{}\[\]()]+`)
 
 // scrubForLog collapses whitespace and removes anything shaped like a bearer
 // token or an API key, so an echoed credential does not travel with the error.
 func scrubForLog(s string) string {
-	s = strings.Join(strings.FieldsFunc(s, func(r rune) bool {
-		return r == '\n' || r == '\r' || r == '\t'
-	}), " ")
-	s = strings.TrimSpace(s)
-
-	var b strings.Builder
-	for _, field := range strings.Fields(s) {
-		if looksLikeSecret(field) {
-			b.WriteString("[REDACTED]")
-		} else {
-			b.WriteString(field)
+	s = strings.Join(strings.Fields(s), " ")
+	return secretTokenRE.ReplaceAllStringFunc(s, func(tok string) string {
+		if looksLikeSecret(tok) {
+			return "[REDACTED]"
 		}
-		b.WriteByte(' ')
-	}
-	return strings.TrimSpace(b.String())
+		return tok
+	})
 }
 
 // looksLikeSecret is deliberately blunt: a long unbroken run of credential-ish

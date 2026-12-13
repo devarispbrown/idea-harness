@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -17,7 +19,7 @@ func TestAutopilotOutsideAGitRepoIsAnError(t *testing.T) {
 	cfg.Harness.Autopilot.Enabled = true
 	dir := t.TempDir()
 	got := projectEnvProblems(cfg, dir)
-	if len(got) != 1 || got[0].Severity != config.SeverityError || !strings.Contains(got[0].Message, "not a git repository") {
+	if len(got) != 1 || got[0].Severity != config.SeverityError || !strings.Contains(got[0].Message, "not inside a git repository") {
 		t.Fatalf("problems = %+v", got)
 	}
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
@@ -58,7 +60,7 @@ func TestValidateFailsAutopilotOutsideGit(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := validateConfig(dir, &out); err == nil || !strings.Contains(out.String(), "not a git repository") {
+	if err := validateConfig(dir, &out); err == nil || !strings.Contains(out.String(), "not inside a git repository") {
 		t.Fatalf("err=%v out=%s", err, out.String())
 	}
 }
@@ -92,12 +94,12 @@ func TestAgentToolchainWarning(t *testing.T) {
 		t.Cleanup(func() { dockerRunner = old })
 		dockerRunner = func(_ context.Context, args ...string) (string, error) {
 			if args[0] == "run" && !hasGo {
-				return "", errors.New("exit 1")
+				return "", exitErr(t, 1)
 			}
 			return "ok", nil // image inspect, and `command -v go` when present
 		}
 		var out bytes.Buffer
-		doctorAgentToolchain(context.Background(), cfg, nil, dir, &out)
+		doctorAgentToolchain(cfg, nil, dir, &out)
 		return out.String()
 	}
 	if got := run(false); !strings.Contains(got, "has no `go`") || !strings.Contains(got, "docs/agents.md") {
@@ -112,5 +114,83 @@ func TestAgentToolchainWarning(t *testing.T) {
 	}
 	if got := run(false); got != "" {
 		t.Errorf("warned without a go.mod:\n%s", got)
+	}
+}
+
+func exitErr(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	if err == nil {
+		t.Fatal("expected an exit error")
+	}
+	return err
+}
+
+func TestDockerRequiredDecision(t *testing.T) {
+	mk := func(f func(*config.Config)) config.Config {
+		var c config.Config
+		f(&c)
+		return c
+	}
+	for name, c := range map[string]struct {
+		cfg  config.Config
+		want bool
+	}{
+		"planning only":   {mk(func(*config.Config) {}), false},
+		"auto":            {mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorAuto }), false},
+		"internal":        {mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorInternal }), false},
+		"hermes":          {mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorHermes }), true},
+		"omp":             {mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorOMP }), true},
+		"acp":             {mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorACP }), true},
+		"container":       {mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorContainer }), true},
+		"autopilot":       {mk(func(c *config.Config) { c.Harness.Autopilot.Enabled = true }), true},
+		"check image set": {mk(func(c *config.Config) { c.Harness.Check.Image = "golang:1.25" }), true},
+	} {
+		if got := dockerRequired(c.cfg, nil); got != c.want {
+			t.Errorf("%s: dockerRequired = %v, want %v", name, got, c.want)
+		}
+	}
+	if dockerRequired(mk(func(c *config.Config) { c.Harness.Executor.Kind = config.ExecutorHermes }), errors.New("bad config")) {
+		t.Error("an unreadable config must not claim Docker is required")
+	}
+}
+
+func TestDockerDownIsAWarningWhenNothingNeedsIt(t *testing.T) {
+	f := &dockerFake{noDaemo: true}
+	f.install(t)
+	var out bytes.Buffer
+	doctorDocker(config.Config{}, nil, t.TempDir(), &out)
+	if strings.Contains(out.String(), "✗") || !strings.Contains(out.String(), "unavailable") {
+		t.Fatalf("want a warning, got:\n%s", out.String())
+	}
+	var hermes config.Config
+	hermes.Harness.Executor.Kind = config.ExecutorHermes
+	out.Reset()
+	doctorDocker(hermes, nil, t.TempDir(), &out)
+	if !strings.Contains(out.String(), "✗") {
+		t.Fatalf("want a failure when hermes needs Docker, got:\n%s", out.String())
+	}
+}
+
+func TestToolchainProbeThatCannotRunSaysCouldNotCheck(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var cfg config.Config
+	cfg.Harness.Executor.Kind = config.ExecutorHermes
+	cfg.Harness.Executor.Image = "agent/img:1"
+	old := dockerRunner
+	t.Cleanup(func() { dockerRunner = old })
+	dockerRunner = func(_ context.Context, args ...string) (string, error) {
+		if args[0] == "run" {
+			return "", errors.New("docker: daemon went away") // not an exit status
+		}
+		return "ok", nil
+	}
+	var out bytes.Buffer
+	doctorAgentToolchain(cfg, nil, dir, &out)
+	if !strings.Contains(out.String(), "could not check") || strings.Contains(out.String(), "has no `go`") {
+		t.Fatalf("got:\n%s", out.String())
 	}
 }

@@ -22,6 +22,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   default and coding provider (5 s timeout, never a billed call) and fails on a refused key; a
   provider with no such endpoint is reported `set, not verified`. Credit balance is not visible to
   a free call, so doctor says so and the classified error on a real call is what names it.
+  OpenRouter, whose model list is public, is checked through its authenticated `/key` endpoint.
+  Billing is classified on structured fields (`insufficient_quota`, HTTP 402, Anthropic's credit
+  balance), so a Gemini free-tier 429 (`RESOURCE_EXHAUSTED`) is a rate limit and is retried; a 403
+  that is not the provider's own JSON (a proxy page) is "could not verify", not "key refused".
 - **Ollama model listing no longer eats the daemon's list deadline.** The per-model `/api/show`
   capability lookups run four at a time, and a list whose filtering was cut short is returned but
   not cached.
@@ -29,7 +33,9 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `models:` and on a malformed `check.image` / `executor.image`; error on `executor.kind: omp` with
   no image, on `autopilot.enabled` outside a git repository, and on a `base_url` carrying
   `user:pass@`; and say what an empty `harness.yaml` falls back to. `idea doctor` exits non-zero when
-  Docker is unavailable (it printed `all checks passed`). A healthy daemon from another state
+  Docker is unavailable and the project needs it (executor hermes/omp/acp/container, autopilot, or a
+  configured check sandbox); otherwise it is a warning, so planning-only work and a Docker-less CI
+  runner still pass. A healthy daemon from another state
   directory holding the address is named as such by `daemon status`, `doctor` and the auto-start
   path, instead of "not running" or advice to kill it.
 - **Docs:** `review.max_cost_usd` reset rules no longer contradict (a config reload keeps the

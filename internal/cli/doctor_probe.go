@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"sync"
@@ -104,6 +105,13 @@ func probeOne(ctx context.Context, name, field string, pc config.ProviderConfig,
 		res.State = probeNotApplicable // keyFindings reports a missing key
 		return res
 	}
+	if name == "openrouter" {
+		// Its /models is public, so any key "lists models". GET /key is the
+		// authenticated, free endpoint that judges the key.
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		return probeKeyEndpoint(pctx, res, base+"/key", key)
+	}
 	var lister model.ModelLister
 	switch typ {
 	case config.ProviderAnthropic:
@@ -133,6 +141,36 @@ func probeOne(ctx context.Context, name, field string, pc config.ProviderConfig,
 		} else {
 			res.Detail = err.Error()
 		}
+	}
+	return res
+}
+
+// probeKeyEndpoint judges a key with a free authenticated GET.
+func probeKeyEndpoint(ctx context.Context, res probeResult, url, key string) probeResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		res.State, res.Detail = probeNotVerified, err.Error()
+		return res
+	}
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		res.State = probeNotVerified
+		if ctx.Err() != nil {
+			res.Detail = fmt.Sprintf("no answer within %s", probeTimeout)
+		} else {
+			res.Detail = "could not reach the provider"
+		}
+		return res
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		res.State = probeAccepted
+	case resp.StatusCode == http.StatusUnauthorized:
+		res.State, res.Detail = probeRejected, fmt.Sprintf("%s rejected the API key (status %d)", res.Provider, resp.StatusCode)
+	default:
+		res.State, res.Detail = probeNotVerified, fmt.Sprintf("status %d from the key endpoint", resp.StatusCode)
 	}
 	return res
 }
