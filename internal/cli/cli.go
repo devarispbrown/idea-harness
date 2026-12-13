@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1346,6 +1347,18 @@ func cmdDoctor(stdout io.Writer) error {
 		if view.Demo {
 			fmt.Fprintln(stdout, warn("demo mode — no model configured; run `idea setup model set <provider>/<model>` for real output."))
 		}
+	}
+
+	// A key being SET is not it being USABLE: a revoked key or one without
+	// access passed every check above. One free list-models call per default /
+	// coding provider asks the provider itself (doctor_probe.go). It cannot see
+	// a credit balance; that surfaces as the classified error on a real call.
+	if cfgErr == nil {
+		pctx, cancel := context.WithTimeout(context.Background(), 2*probeTimeout)
+		if perr := renderProbes(doctorProbe(pctx, cfg.Harness, dotEnv), stdout); perr != nil && keyErr == nil {
+			keyErr = perr
+		}
+		cancel()
 	}
 
 	// Which executor the next run uses -- loud when auto fell back to the
