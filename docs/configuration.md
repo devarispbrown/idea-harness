@@ -178,7 +178,7 @@ Top-level fields:
 | `constitution` | list of strings — the project's immutable principles, injected into every stage and reviewer as hard constraints (`project_policy` trust); a reviewer flags violations | (none) |
 | `review.max_cycles` | how many **review passes** the M1 review loop may run before it stops and sets the initiative to `needs_human_judgment`. A revise happens between passes, so `n` passes allow at most `n-1` revisions. `0` is **not** unlimited: the engine coerces any value `<= 0` to 3 | `3` |
 | `review.max_tokens` | the **output-token budget requested for every model call**, and the ceiling checked against the response — it is a per-call figure, not a pool that drains. Set, it directly overrides a stage's own built-in request size (still bounded by the model's real output ceiling — see "Model output ceilings" below); a response over it still fails that stage. Unset (`0`), each stage uses its own built-in request size as before | `0` (each stage's built-in size) |
-| `review.max_cost_usd` | **cumulative** spend ceiling across every model call the daemon makes for this project. The running total is charged per billed attempt (retries included) and is never reset while the daemon lives, so a crossed ceiling refuses every later call until the daemon restarts | `0` (no ceiling) |
+| `review.max_cost_usd` | **cumulative** spend ceiling across every model call the daemon makes for this project. The running total is charged per billed attempt (retries included) and is never reset while the daemon lives: a config reload keeps it (and applies a new ceiling to it), only a daemon restart zeroes it, and nothing is counted while the ceiling is `0`. A crossed ceiling therefore refuses every later call until the daemon restarts or you raise the ceiling | `0` (no ceiling) |
 | `review.rigor` | `auto` \| `quick` \| `standard` \| `thorough` — how much scrutiny the PRD, plan and change-set reviews apply (review B1). See "Review rigor" below | `auto` |
 | `review.convergence.mode` | `guarded` \| `legacy` — whether the review convergence rules apply. `legacy` is the pre-0.7 loop exactly. See "Review convergence" below | `guarded` |
 | `review.convergence.gate_severity` | `high` \| `critical` — the lowest adversarial-reviewer severity that blocks the PRD or plan review; anything below is recorded as advisory. Deterministic checks are unaffected | `high` |
@@ -186,8 +186,8 @@ Top-level fields:
 | `review.convergence.later_findings` | `changed` \| `critical` \| `any` — what a finding first raised in cycle 2+ must be to block: about a requirement the revision added or changed (or critical), critical, or anything | `changed` |
 | `review.convergence.stall_cycles` | how many consecutive PRD review cycles the open blocking count may fail to decrease before the loop stops for a human, ahead of `max_cycles` | `1` |
 | `research.urls` | seed URLs fetched during research when `network: enabled` | none |
-| `default_model` | `provider/model` used by every role without an override | unset — deterministic demo output |
-| `models` | per-role overrides, role name → `provider/model` | falls back to `default_model` |
+| `default_model` | `provider/model` used by every role without an override | unset — with no providers configured, deterministic demo output; with providers configured, the first one alphabetically, using its catalog default model |
+| `models` | per-role overrides, role name → `provider/model`. Valid roles: `adversarial_reviewer`, `architect`, `engineering_lead`, `product_designer`, `product_manager`, `product_orchestrator`, `research_analyst`, `verification_engineer`, plus `implementer` (the coding agent) and `vision` (image descriptions). Any other key is ignored; `idea config validate` warns about it | falls back to `default_model` |
 | `providers` | provider map (fields below) | none |
 | `executor.kind` | `auto` \| `internal` \| `container` \| `omp` \| `hermes` \| `acp` \| `openhands`. `openhands` runs the agent on an OpenHands Agent Server and is never chosen by `auto` ([agents.md](agents.md#openhands-agent-server-kind-openhands)). `auto` (what an unset kind means) runs `hermes` when Docker is reachable and the coding model's key is set, and otherwise falls back to `internal` with a warning on every surface that no real code will be written ([agents.md](agents.md#the-default-auto-with-a-loud-placeholder-fallback)). `internal` set explicitly keeps the placeholder quietly | `auto` |
 | `executor.image` | container image for the non-internal kinds. The default is **per-kind**, not one blanket value: `alpine:3.20` only for `kind: container`; the digest-pinned `nousresearch/hermes-agent:…@sha256:…` for `kind: hermes` (and for `auto` when it resolves to hermes); `kind: omp` and `kind: acp` have no default image at all and refuse every execute until one is set | `alpine:3.20` for `container`, the pinned Hermes image for `hermes`, none for `omp`/`acp` |
@@ -733,6 +733,7 @@ Each provider entry supports:
 runtimes such as Ollama and LM Studio. The built-in presets' endpoints may not be overridden: a
 preset name keeps inheriting its well-known `api_key_env`, so repointing it would send that key and
 the full prompt context to another host. Point a differently-named provider at the endpoint instead.
+`base_url` may not carry credentials (`https://user:pass@host`): they would sit in a committable file and in every log line that prints the URL, so `idea config validate` and the write path refuse it; put the key in `api_key_env`.
 Keyless local presets (`ollama`) may still move between loopback ports. `idea config validate`
 reports a `harness.yaml` that breaks these rules, and the API rejects the write.
 
@@ -1392,7 +1393,7 @@ meter, or `PUT …/initiatives/{id}/budget`. Its own cap wins; `--clear` returns
   stopped — `plan_approved` (or its earlier judgment) for a build-phase stop, `failed` naming
   `idea run --retry` for a stop in a new initiative's design pipeline — and the step is run again.
 - **Not the same as `review.max_cost_usd`**, which is a process-lifetime ceiling on model calls
-  reset by every daemon restart or config reload. The budget survives both.
+  reset by a daemon restart (a config reload keeps the running total). The budget survives both.
 
 ## Automations
 
