@@ -1062,7 +1062,8 @@ paths:
         `POST /initiatives/{id}/pr`; `pr_url` is set and the release is not merged.
 
         A branch that is already merged answers `200` with `merged: true` (nothing is merged
-        again). `409` when the initiative has no release branch (it was discarded, or never ran
+        again) and the `merge_sha` the first merge recorded (empty only for a branch merged by
+        hand, which left no record). `409` when the initiative has no release branch (it was discarded, or never ran
         under autopilot), while a driver is still working on it, and for `pr: true` when the
         branch is already merged or has no commits the start branch lacks (the message says
         which). Without `pr`, `409` also when nothing was built on the release branch (no change
@@ -1337,6 +1338,7 @@ paths:
                 properties:
                   operation_id: { type: string }
                 required: [operation_id]
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
@@ -1414,6 +1416,7 @@ paths:
                     created_at: { type: string, format: date-time }
                     last_used_at: { type: [string, "null"], format: date-time }
                   required: [id, label, created_at, last_used_at]
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
     post:
@@ -1440,6 +1443,7 @@ paths:
                 properties:
                   token: { type: string }
                 required: [token]
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -3986,7 +3990,13 @@ paths:
                       One entry per file in the change set, always present (an unreadable patch
                       manifest yields an empty array, with the reason in `patch`).
                     items: { $ref: "#/components/schemas/StructuredFile" }
-                required: [patch, files]
+                  total_files:
+                    type: integer
+                    description: How many files the change set touches, whether or not `files` lists them all.
+                  truncated:
+                    type: boolean
+                    description: True when `files` (and `patch`) were cut at the endpoint's per-request file cap, so `total_files` is larger than `files.length`.
+                required: [patch, files, total_files, truncated]
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -4669,10 +4679,10 @@ paths:
       - name: name
         in: path
         required: true
-        description: The integration.
+        description: "The integration. `telegram` is accepted but answers `400`, because it only delivers captures to the daemon and there is no connection to test."
         schema:
           type: string
-          enum: [slack, linear]
+          enum: [slack, linear, email, telegram]
     post:
       tags: [config]
       operationId: testIntegration
@@ -4682,7 +4692,8 @@ paths:
         channel, and, when `socket_mode` is on and an app-level token is set, checks that it can
         open a Socket Mode connection. `linear`: validates the API key, the team key, every
         `state_mapping` name, the project (when set) and whether the inbound label exists; writes
-        nothing. A check that reached the service and failed answers `200` with `ok: false` and the
+        nothing. `email`: **sends one test message** to `to` through the configured SMTP server.
+        `telegram`: `400` (nothing to test). A check that reached the service and failed answers `200` with `ok: false` and the
         (redacted) error, so `idea integrations test` can show it.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
@@ -4692,7 +4703,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/IntegrationTestResult" }
         "400":
-          description: The integration is not configured in harness.yaml, or its token is not set.
+          description: The integration is not configured in harness.yaml, its token is not set, or (telegram) there is nothing to test.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -6541,6 +6552,9 @@ components:
               type: array
               items: { type: object }
           required: [kind]
+        max_parallel:
+          type: integer
+          description: "`execute.max_parallel` as it is enforced (unset or below 1 reads as 1): how many independent ready tasks run at once."
         compat:
           description: The executor/model compatibility advisory; null when verified or nothing to say.
           oneOf:
@@ -6564,7 +6578,7 @@ components:
               field: { type: string }
               message: { type: string }
             required: [severity, field, message]
-      required: [config, compat, env, problems]
+      required: [config, max_parallel, compat, env, problems]
 
     ExperimentalView:
       type: object
@@ -6654,8 +6668,10 @@ components:
       type: object
       title: Error
       description: |
-        Every error response in this API has this shape and nothing else - no code, no details
-        object. Status selection is centralized: a store miss is 404 naming the reference, a storage
+        Every error response in this API has this shape - no code, no details object - with one
+        optional addition: a `409` whose message names `idea` commands also carries `remedies`,
+        each command paired with the HTTP call that does the same, so a client that cannot run the
+        CLI knows what to call. Status selection is centralized: a store miss is 404 naming the reference, a storage
         failure is 500 with a correlation id and a generic message, and every other (domain) error
         keeps its own message and the status its handler chose. Handlers that validate their own
         request bodies write 400 directly.
@@ -6678,6 +6694,18 @@ components:
         error:
           type: string
           description: A message written to be read by a human.
+        remedies:
+          type: array
+          description: |
+            Only on a `409` whose message names `idea` commands in backticks: the ways out, each as
+            the CLI command the message names and the HTTP call that does the same (path
+            parameters left as templates). Absent when the message names none.
+          items:
+            type: object
+            properties:
+              cli: { type: string, examples: ["idea verify"] }
+              api: { type: string, examples: ["POST /api/v1/projects/{projectId}/initiatives/{id}/verify"] }
+            required: [cli, api]
       required: [error]
       examples:
         - { error: 'no change set matching "CHG-99"' }
@@ -7320,13 +7348,14 @@ components:
       properties:
         id: { type: string }
         artifact_id: { type: string }
+        initiative_id: { type: string }
         kind: { $ref: "#/components/schemas/ArtifactKind" }
         version: { type: integer }
         status: { type: string }
         body_digest: { type: string }
         produced_by_run: { type: string }
         created_at: { type: string, format: date-time }
-      required: [id, artifact_id, kind, version, status, body_digest, produced_by_run, created_at]
+      required: [id, artifact_id, initiative_id, kind, version, status, body_digest, produced_by_run, created_at]
 
     ContextDoc:
       type: object
@@ -8942,13 +8971,13 @@ components:
       type: object
       title: IntegrationTestResult
       properties:
-        name: { type: string, enum: [slack, linear] }
+        name: { type: string, enum: [slack, linear, email] }
         ok: { type: boolean }
         result:
           type: object
           description: |
             What the check found. Slack: `team`, `bot_user`, `message_ts`, `socket_mode`. Linear:
-            `user`, `team`, `project`, `label`, `label_exists`.
+            `user`, `team`, `project`, `label`, `label_exists`. Email: `to`, `smtp_host`.
         error:
           type: string
           description: Present when `ok` is false.

@@ -70,8 +70,10 @@ export SLACK_APP_TOKEN="xapp-…"
 ```
 
 **4. Configure `integrations.slack`** — one command (or hand-edit `harness.yaml`):
-`idea channel slack --channel <id> --allowed-users U0123`. Then **invite the bot
-to the channel** (`/invite @<bot>`).
+`idea channel slack --channel <id> --allowed-users U0123`. The channel is its ID (`C…`, from
+Slack's channel details), not a `#name`; a name is refused. Re-running the command changes only
+the flags you give: `--allowed-users`, the token variable names and the events stay as they were.
+Then **invite the bot to the channel** (`/invite @<bot>`).
 
 **5. Restart the daemon** and check it: `idea integrations test slack`. Then use:
 
@@ -129,6 +131,7 @@ integrations:
     # events: [initiative.needs_judgment, change_set.ready_for_review, verify.failed, outcome.drifted]
 ```
 
-Each wanted event lands in your inbox as a one-line subject with the reason and a
-deep link. `events` defaults to the same set Slack uses; narrow it to just the
+Each wanted event lands in your inbox as a one-line subject (what happened and to which
+initiative) and a short body with the reason in words and a deep link. `idea integrations test email`
+sends one test message. `events` defaults to the same set Slack uses; narrow it to just the
 four "needs you" kinds if you only want pings.

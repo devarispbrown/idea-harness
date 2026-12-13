@@ -47,6 +47,8 @@ func TestIntegrationsConfigRejects(t *testing.T) {
 		"missing channel":    {"integrations:\n  slack:\n    events: [run.failed]\n", "channel"},
 		"bad allowed user":   {"integrations:\n  slack:\n    channel: C1\n    allowed_users: [devaris]\n", "Slack user ID"},
 		"bad mention":        {"integrations:\n  slack:\n    channel: C1\n    mention_on_judgment: [everyone]\n", "mention_on_judgment"},
+		"channel name":       {"integrations:\n  slack:\n    channel: \"#general\"\n", "channel ID"},
+		"bad email address":  {"integrations:\n  email:\n    to: not-an-email\n    from: a@b.co\n    smtp_host: h\n", "plain email address"},
 		"missing team":       {"integrations:\n  linear:\n    project: X\n", "team_key"},
 		"poll too fast":      {"integrations:\n  linear:\n    team_key: ENG\n    poll_interval_seconds: 5\n", "poll_interval_seconds"},
 		"bad env name":       {"integrations:\n  linear:\n    team_key: ENG\n    api_key_env: \"lin api\"\n", "environment variable"},

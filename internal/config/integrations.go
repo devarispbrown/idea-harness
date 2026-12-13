@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/mail"
 	"regexp"
 	"strings"
 
@@ -258,8 +259,15 @@ func orDefault(v, d string) string {
 
 var (
 	slackUserIDRe = regexp.MustCompile(`^[UW][A-Z0-9]{2,}$`)
-	envNameRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// A channel (C…), private channel or group (G…) or direct message (D…) ID,
+	// not a "#name": Slack's API takes the ID and a name posts nowhere.
+	slackChannelIDRe = regexp.MustCompile(`^[CGD][A-Z0-9]+$`)
+	envNameRe        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
+
+// Validate is validate for callers outside the package (`idea channel`), so
+// what it writes is what Load would accept.
+func (c IntegrationsConfig) Validate() error { return c.validate() }
 
 // validate checks what the JSON Schema cannot express: cross-field rules and
 // the shape of Slack IDs. The schema already rejects unknown keys and bad
@@ -268,6 +276,9 @@ func (c IntegrationsConfig) validate() error {
 	if s := c.Slack; s != nil {
 		if strings.TrimSpace(s.Channel) == "" {
 			return fmt.Errorf("config: integrations.slack.channel is required")
+		}
+		if !slackChannelIDRe.MatchString(strings.TrimSpace(s.Channel)) {
+			return fmt.Errorf("config: integrations.slack.channel must be a channel ID (C…, G… or D…; in Slack: channel details, then copy the channel ID), not a #name")
 		}
 		for _, u := range s.AllowedUsers {
 			if !slackUserIDRe.MatchString(u) {
@@ -298,6 +309,14 @@ func (c IntegrationsConfig) validate() error {
 		}
 	}
 	if e := c.Email; e != nil {
+		for _, f := range []struct{ name, addr string }{{"to", e.To}, {"from", e.From}} {
+			if f.addr == "" {
+				continue
+			}
+			if a, err := mail.ParseAddress(f.addr); err != nil || a.Address != f.addr {
+				return fmt.Errorf("config: integrations.email.%s must be a plain email address like you@example.com", f.name)
+			}
+		}
 		if err := checkEnvName("integrations.email.smtp_password_env", e.SMTPPasswordEnv); err != nil {
 			return err
 		}

@@ -3,6 +3,8 @@ package integrations
 import (
 	"fmt"
 	"strings"
+
+	"github.com/devarispbrown/idea-harness/internal/domain"
 )
 
 // Autopilot notification text and the one rule that is about autopilot rather
@@ -66,4 +68,27 @@ func (q quiet) Wants(ev Event) bool {
 // initiative: one built by hand in the same project still pings.
 func QuietUnderAutopilot(sub Subscriber, drivenFor func(initiativeID string) bool) Subscriber {
 	return quiet{Subscriber: sub, drivenFor: drivenFor}
+}
+
+// JudgmentReasonText explains a JudgmentReason in one line.
+func JudgmentReasonText(reason string) string {
+	switch domain.JudgmentReason(reason) {
+	case domain.JudgmentPRDReview:
+		return "the PRD review did not converge"
+	case domain.JudgmentPlanReview:
+		return "the execution-plan review raised blocking findings"
+	case domain.JudgmentPlanDependencies:
+		return "the execution plan has unresolved task dependencies"
+	case domain.JudgmentPRDGate:
+		return "the PRD passed its review and waits for approval (autopilot.prd_gate)"
+	case domain.JudgmentPlanGate:
+		return "the plan passed its review and waits for approval (autopilot.plan_gate)"
+	case domain.JudgmentVerification:
+		return "a requirement failed verification after completion"
+	case domain.JudgmentBudget:
+		return "it reached its spending cap"
+	case "":
+		return "a human decision is needed"
+	}
+	return reason
 }

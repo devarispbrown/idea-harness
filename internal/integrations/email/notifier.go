@@ -64,6 +64,12 @@ func (n *Notifier) uiURL(ev integrations.Event) string {
 	return strings.TrimRight(n.UIBase, "/") + "/#/i/" + ev.InitiativeID
 }
 
+// SendTest sends one message through the configured SMTP server, the check
+// behind POST .../integrations/email/test. It reports the server's refusal.
+func (n *Notifier) SendTest() error {
+	return n.send("idea-harness: test message", "This is a test message from idea-harness. If you can read it, email notifications are set up.")
+}
+
 func (n *Notifier) send(subject, text string) error {
 	addr := fmt.Sprintf("%s:%d", n.Cfg.SMTPHost, n.Cfg.EffectivePort())
 	var auth smtp.Auth
@@ -137,7 +143,12 @@ func body(ev integrations.Event, url string) string {
 		b.WriteString("\nChange set: " + ev.ChangeSetRef)
 	}
 	if ev.Reason != "" {
-		b.WriteString("\nReason: " + ev.Reason)
+		// The reason code ("prd_gate") is a machine word; say it in words.
+		reason := ev.Reason
+		if ev.Kind == integrations.KindNeedsJudgment {
+			reason = integrations.JudgmentReasonText(reason)
+		}
+		b.WriteString("\nReason: " + reason)
 	}
 	if ev.Summary != "" {
 		b.WriteString("\nRun report: " + ev.Summary)

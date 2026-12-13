@@ -42,7 +42,7 @@ type cliIntegrationsView struct {
 }
 
 // cmdIntegrations is `idea integrations [status]` and
-// `idea integrations test slack|linear`.
+// `idea integrations test slack|linear|email`.
 func cmdIntegrations(a cmdArgs, stdout, _ io.Writer) error {
 	c, projectID, err := connect()
 	if err != nil {
@@ -50,8 +50,8 @@ func cmdIntegrations(a cmdArgs, stdout, _ io.Writer) error {
 	}
 	if a.sub == "test" {
 		name := a.arg(0)
-		if name != "slack" && name != "linear" {
-			return fmt.Errorf("usage: idea integrations test slack|linear")
+		if name != "slack" && name != "linear" && name != "email" {
+			return fmt.Errorf("usage: idea integrations test slack|linear|email")
 		}
 		var out struct {
 			Name   string          `json:"name"`

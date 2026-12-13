@@ -665,8 +665,34 @@ func (s *Server) handleIntegrationTest(w http.ResponseWriter, r *http.Request) {
 		}
 		syncer := &linear.Syncer{Cfg: *lc, Client: &linear.Client{Endpoint: hub.linearEndpoint, APIKey: key, HTTP: hub.httpClient}}
 		result, testErr = syncer.Check(ctx)
+	case "email":
+		ec := cfg.Email
+		if ec == nil {
+			writeError(w, http.StatusBadRequest, "integrations.email is not configured in harness.yaml")
+			return
+		}
+		if ec.SMTPHost == "" || ec.To == "" || ec.From == "" {
+			writeError(w, http.StatusBadRequest, "integrations.email needs smtp_host, to and from before it can be tested")
+			return
+		}
+		n := &email.Notifier{Cfg: *ec, Password: lookupEnv(ec.SMTPPasswordEnvName(), pr.dotEnv)}
+		// smtp.SendMail takes no context; the test is abandoned (not the
+		// connection) when the request's deadline passes.
+		done := make(chan error, 1)
+		go func() { done <- n.SendTest() }()
+		select {
+		case testErr = <-done:
+		case <-ctx.Done():
+			testErr = ctx.Err()
+		}
+		result = map[string]any{"to": ec.To, "smtp_host": ec.SMTPHost}
+	case "telegram":
+		// Telegram only delivers captures to the daemon; the daemon never
+		// sends to it, so there is no connection for a test to exercise.
+		writeError(w, http.StatusBadRequest, "telegram has no connection test: it only delivers captures to the daemon, and the daemon sends nothing to it (testable: slack, linear, email)")
+		return
 	default:
-		writeError(w, http.StatusNotFound, fmt.Sprintf("no integration matching %q (use slack or linear)", name))
+		writeError(w, http.StatusNotFound, fmt.Sprintf("no integration matching %q (use slack, linear, email or telegram)", name))
 		return
 	}
 	resp := map[string]any{"name": name, "ok": testErr == nil, "result": result}

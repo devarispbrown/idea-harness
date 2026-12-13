@@ -361,6 +361,22 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   heading takes it as its title instead of "untitled". The Explore grounding copy no longer
   claims images are redacted (they are not; see the security model). `docs/ui.md` documents the
   Git, Review rigor and Secret exemptions cards.
+- **API and integration leftovers from the UX pass.** A `409` whose message names `idea` commands
+  now also carries `remedies`, each command paired with the HTTP call that does the same (the
+  message used to name only the CLI). A second `release/approve` on a merged release answers the
+  `merge_sha` the first merge recorded instead of an empty one. `show_prd` with a kind that does
+  not exist says so, instead of "run `idea new` first". `POST .../integrations/email/test` sends a
+  test message (and `idea integrations test email` runs it); `telegram` answers a clear `400`
+  rather than a `404` that contradicted `PUT`. `harness.yaml` and `PUT .../integrations/slack`
+  refuse a `#name` where a channel ID belongs, and `integrations.email.to`/`from` must be plain
+  email addresses. Re-running `idea channel slack` (or `email`) keeps `allowed_users`, token
+  variable names and events you did not pass. The email notification's reason is in words, not a
+  reason code, and `docs/channels.md` says what the subject and body carry. `slack-manifest.yaml`
+  advertises every `/idea` subcommand (a test keeps it in step), `docs/icp-and-channels.md` no
+  longer describes an operate token, and `docs/api.md` states the capture route's `403` for a
+  missing `Content-Type`. `openapi.yaml` documents `artifacts[].initiative_id`, the change-set
+  diff's `total_files` and `truncated`, the executor config's `max_parallel`, the missing `401`s
+  and the `remedies` field.
 - **`idea status` blamed the PRD for an autopilot park.** A task parked after its fix rounds
   (`fix_rounds_exhausted`), a cap stop (`cap_hit`) and a hard stop (`hard_stop`) all read
   "Adversarial review did not converge; the PRD is paused … `idea approve` accepts the PRD", while

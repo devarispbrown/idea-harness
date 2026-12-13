@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -22,7 +23,8 @@ func TestSlackManifestMatchesWhatTheCodeUses(t *testing.T) {
 	var m struct {
 		Features struct {
 			SlashCommands []struct {
-				Command string `yaml:"command"`
+				Command   string `yaml:"command"`
+				UsageHint string `yaml:"usage_hint"`
 			} `yaml:"slash_commands"`
 		} `yaml:"features"`
 		OAuth struct {
@@ -50,5 +52,15 @@ func TestSlackManifestMatchesWhatTheCodeUses(t *testing.T) {
 	}
 	if len(m.Features.SlashCommands) != 1 || m.Features.SlashCommands[0].Command != "/idea" {
 		t.Fatalf("slash commands = %+v", m.Features.SlashCommands)
+	}
+	// The hint must name every subcommand /idea serves (it advertised only
+	// new and status once), so it cannot drift from slashUsage.
+	for _, sub := range []string{"new", "status", "approve", "advance", "execute", "review", "apply"} {
+		if !strings.Contains(m.Features.SlashCommands[0].UsageHint, sub) {
+			t.Errorf("usage_hint %q does not name /idea %s", m.Features.SlashCommands[0].UsageHint, sub)
+		}
+		if !strings.Contains(slashUsage, "/idea "+sub) {
+			t.Errorf("slashUsage does not name /idea %s", sub)
+		}
 	}
 }

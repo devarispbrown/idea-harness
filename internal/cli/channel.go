@@ -40,7 +40,15 @@ func cmdChannel(a cmdArgs, stdout, _ io.Writer) error {
 		if channel == "" {
 			return usageErrorf("--channel <id> is required (a channel ID, not a #name)")
 		}
-		sc := &config.SlackConfig{Channel: channel}
+		// Re-running to change one thing must not drop the others
+		// (allowed_users, token env names, events, ...): start from what is
+		// there and override only the flags given.
+		sc := &config.SlackConfig{}
+		if h.Integrations.Slack != nil {
+			cp := *h.Integrations.Slack
+			sc = &cp
+		}
+		sc.Channel = channel
 		if v := a.value("--allowed-users"); v != "" {
 			sc.AllowedUsers = splitCSV(v)
 		}
@@ -51,6 +59,9 @@ func cmdChannel(a cmdArgs, stdout, _ io.Writer) error {
 			sc.AppTokenEnv = v
 		}
 		h.Integrations.Slack = sc
+		if err := h.Integrations.Validate(); err != nil {
+			return usageErrorf("%s", err.Error())
+		}
 		if err := config.WriteHarness(dir, h); err != nil {
 			return err
 		}
@@ -65,7 +76,12 @@ func cmdChannel(a cmdArgs, stdout, _ io.Writer) error {
 		if to == "" || from == "" || host == "" {
 			return usageErrorf("--to, --from and --smtp-host are all required")
 		}
-		ec := &config.EmailConfig{To: to, From: from, SMTPHost: host}
+		ec := &config.EmailConfig{}
+		if h.Integrations.Email != nil {
+			cp := *h.Integrations.Email
+			ec = &cp
+		}
+		ec.To, ec.From, ec.SMTPHost = to, from, host
 		if v := a.value("--smtp-port"); v != "" {
 			if n, err := parsePositiveInt(v); err != nil {
 				return err
@@ -80,6 +96,9 @@ func cmdChannel(a cmdArgs, stdout, _ io.Writer) error {
 			ec.SMTPPasswordEnv = v
 		}
 		h.Integrations.Email = ec
+		if err := h.Integrations.Validate(); err != nil {
+			return usageErrorf("%s", err.Error())
+		}
 		if err := config.WriteHarness(dir, h); err != nil {
 			return err
 		}
