@@ -1140,7 +1140,7 @@ apply, revert, commits and the product graph. Autopilot never commits in your ow
 - A project that is not a git repository is refused with an error saying so.
 - A dirty checkout is **not** refused. The harness warns, lists the dirty paths and says they are
   not in the branch, because the worktree starts from `HEAD`, not from your working tree. The
-  warning is in the daemon log and under "Warnings" in `idea report` (the `warnings` field of the
+  warning is in the daemon log and under "Warnings" in the run report (`idea release show`; the `warnings` field of the
   run report).
 - Dependencies that git ignores (`node_modules`, a virtualenv) are not in a fresh worktree. Install
   them with the existing `verify.setup.prepare` step.

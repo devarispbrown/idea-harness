@@ -1765,7 +1765,7 @@ func (db *DB) DispositionOpenFindings(ctx context.Context, initiativeID string, 
 //     using it to accept a change set's findings would also sign off every open
 //     finding on the initiative -- including the PRD review's.
 //   - `code = ”`. Every producer that raises a system deny stamps a DenyCode:
-//     secret_sweep, pii, host_exec, blob_digest_mismatch. Only the adversarial
+//     secret_sweep, pii, host_exec, sandbox_unavailable, blob_digest_mismatch. Only the adversarial
 //     reviewer leaves it empty (review.ParseFindings never sets it). So this
 //     cannot sign off a credential detection, whatever the caller intends, and
 //     "system deny beats human approve" survives.

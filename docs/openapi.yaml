@@ -4043,7 +4043,7 @@ paths:
                     `suppression` finding a skipped, focused or removed test or an edited check
                     command raises (signing either off is the explicit approval it exists to
                     require). A finding carrying a deny code —
-                    `secret_sweep`, `pii`, `host_exec`, `blob_digest_mismatch` — is untouched, and so is one already
+                    `secret_sweep`, `pii`, `host_exec`, `sandbox_unavailable`, `blob_digest_mismatch` — is untouched, and so is one already
                     dispositioned (a failing build check is `rejected`, not a judgment to accept
                     away). The deny gate is re-run afterwards, so anything left alone still refuses
                     — except a finding a HUMAN already dispositioned `rejected` on their own, with
@@ -6382,15 +6382,17 @@ components:
             names one item.
         kind:
           type: string
-          enum: [decision, question, finding, parked_task, manual_criterion, release, change_set, approval, failed, budget]
+          enum: [decision, question, finding, parked_task, manual_criterion, release, change_set, approval, failed, budget, verification]
           description: |
             `approval` is a PRD or plan stopped at `autopilot.prd_gate` / `plan_gate`: it passed its
             review and waits for a person. Its one action approves it (`.../approve` or
             `.../approve-plan`); `reason` is `prd_gate` or `plan_gate`.
             `failed` is an initiative whose run failed outright: `detail` is the failure reason and
-            its one action retries it (`.../retry`). `budget` is a run stopped at its spending cap
+            its one action retries it (`.../retry`). It stays listed for 14 days after the initiative last changed, then drops out (`idea run --retry` still works). `budget` is a run stopped at its spending cap
             (`reason` is `budget_exceeded`); it has no action, because raising the cap takes a
             number: `detail` names `idea budget <initiative> --set <usd>`, which resumes the run.
+            `verification` is a requirement failed after the initiative completed (`reason` is `verification`),
+            one item per failed requirement; its actions mark it verified or waive it (`.../verify`).
         initiative_id: { type: string }
         title: { type: string }
         detail: { type: string }
@@ -6783,7 +6785,7 @@ components:
         status it was stopped from. The last three are autopilot's:
         `fix_rounds_exhausted` (a task used its rounds, or a round made no progress),
         `cap_hit` (the round or agent-minute cap) and `hard_stop` (a credential, `path_escape`,
-        `host_exec` or `blob_digest_mismatch`); the park record names the task and the cause.
+        `host_exec`, `sandbox_unavailable` or `blob_digest_mismatch`); the park record names the task and the cause.
         `prd_gate` and `plan_gate` are autopilot's gate stops (`autopilot.prd_gate` /
         `autopilot.plan_gate`): the PRD or plan passed its review, nothing is open, and it waits
         for a person's approval (`POST .../approve` / `.../approve-plan`), which releases the run.

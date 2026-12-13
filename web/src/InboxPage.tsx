@@ -27,6 +27,7 @@ function itemHref(item: InboxItem): string {
     case "parked_task":
       return phaseHref(id, "build");
     case "manual_criterion":
+    case "verification":
       return phaseHref(id, "verify");
     case "approval":
       return phaseHref(id, item.reason === "plan_gate" ? "plan" : "define");

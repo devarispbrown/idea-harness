@@ -27,6 +27,7 @@ describe("inbox", () => {
     expect(kindLabel("approval")).toBe("Approval");
     expect(kindLabel("failed")).toBe("Failed run");
     expect(kindLabel("budget")).toBe("Spending cap");
+    expect(kindLabel("verification")).toBe("Failed requirement");
     expect(kindLabel("brand_new_kind")).toBe("Brand new kind");
     expect(kindLabel("")).toBe("Item");
   });

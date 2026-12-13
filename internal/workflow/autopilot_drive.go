@@ -35,6 +35,9 @@ const (
 	apEvStarted = "autopilot.started"
 	apEvRound   = "autopilot.round"  // a round of a task began
 	apEvResult  = "autopilot.result" // what the round ended as
+	// apEvWarning is synthetic: apJournal makes it from a release-worktree
+	// setup note that carries warnings (Rec.Why holds them). Never written.
+	apEvWarning = "autopilot.warning"
 	apEvPark    = "autopilot.park"
 	apEvUnpark  = "autopilot.unpark"
 	apEvReplan  = "autopilot.replan"
@@ -156,6 +159,14 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 		}
 		for _, r := range rows {
 			since = r.Seq
+			if r.EventType == autopilotEvent {
+				// A release-worktree setup note; its warnings ride this read
+				// so the report needs no second scan of the event log.
+				if _, rest, ok := strings.Cut(r.Operation, "; warning: "); ok {
+					out = append(out, apEntry{Type: apEvWarning, Seq: r.Seq, At: r.CreatedAt(), Rec: apRecord{Why: rest}})
+				}
+				continue
+			}
 			if !strings.HasPrefix(r.EventType, "autopilot.") {
 				continue
 			}
@@ -172,10 +183,13 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 type apTaskState struct {
 	Code   string
 	Rounds int
-	// Open: the newest round began and has no result yet. A round that is
-	// begun again while still open was interrupted (the daemon stopped
-	// mid-attempt) and is not counted twice.
-	Open   bool
+	// Open: the newest round began and has no result yet. OpenPause is how
+	// many pauses (daemon restarts) the journal had seen when it began. A round
+	// begun again while still open, with a pause in between, was cut off by a
+	// restart and is not counted twice. Without a pause the earlier attempt
+	// ended some other way (a timeout, a model error) and was a real round.
+	Open      bool
+	OpenPause int
 	Parked bool
 	// Satisfied: autopilot closed the task as satisfied with nothing to change.
 	Satisfied  bool
@@ -209,6 +223,7 @@ type apState struct {
 
 func apFold(entries []apEntry) apState {
 	st := apState{Tasks: map[string]*apTaskState{}}
+	pauses := 0
 	task := func(rec apRecord) *apTaskState {
 		t := st.Tasks[rec.TaskID]
 		if t == nil {
@@ -224,13 +239,14 @@ func apFold(entries []apEntry) apState {
 		switch en.Type {
 		case apEvRound:
 			t := task(en.Rec)
-			if t.Open {
-				// The earlier attempt never got a result: it was cut off, not
-				// spent, so it must not use up one of the task's rounds.
+			if t.Open && pauses > t.OpenPause {
+				// The earlier attempt never got a result and the daemon
+				// restarted in between: it was cut off, not spent, so it must
+				// not use up one of the task's rounds.
 				t.Rounds--
 				st.TotalRounds--
 			}
-			t.Open = true
+			t.Open, t.OpenPause = true, pauses
 			t.Rounds++
 			st.TotalRounds++
 		case apEvResult:
@@ -266,6 +282,7 @@ func apFold(entries []apEntry) apState {
 		case apEvReplan:
 			st.Replans++
 		case apEvPaused:
+			pauses++
 			st.Paused = true
 		case apEvResumed:
 			st.Paused = false
@@ -1165,7 +1182,7 @@ func (e *Engine) reportFrom(ctx context.Context, initiativeID string, entries []
 	if err := e.fillReport(ctx, initiativeID, rep, entries); err != nil {
 		return nil, err
 	}
-	rep.Warnings = e.releaseWarnings(ctx, initiativeID)
+	rep.Warnings = releaseWarnings(entries)
 	return rep, nil
 }
 

@@ -73,13 +73,15 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // mkdirAllOrClean is os.MkdirAll that, when it fails partway, removes the
-// directories this call created (deepest first, and only while they are
-// empty), so a typo in a deep path does not leave a stub tree behind.
-// Directories that already existed are never touched.
+// directories this call created (deepest first, and only while they are real,
+// empty directories), so a typo in a deep path does not leave a stub tree
+// behind. Anything that existed before the call is never touched, a dangling
+// or bad symlink included: the scan up the path uses Lstat and stops at any
+// existing entry, and the cleanup skips what is not a plain directory.
 func mkdirAllOrClean(path string, perm os.FileMode) error {
 	var created []string // deepest first
 	for p := filepath.Clean(path); ; {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := os.Lstat(p); err == nil {
 			break
 		}
 		created = append(created, p)
@@ -92,11 +94,12 @@ func mkdirAllOrClean(path string, perm os.FileMode) error {
 	err := os.MkdirAll(path, perm)
 	if err != nil {
 		for _, p := range created {
-			if _, serr := os.Lstat(p); serr != nil {
+			fi, serr := os.Lstat(p)
+			if serr != nil {
 				continue // never made: the component that failed
 			}
-			if os.Remove(p) != nil {
-				break // not empty: someone put something in it
+			if !fi.IsDir() || os.Remove(p) != nil {
+				break // not ours, or not empty: someone put something in it
 			}
 		}
 	}
@@ -3614,7 +3617,7 @@ func (s *Server) handleReviewChangeSet(w http.ResponseWriter, r *http.Request) {
 	// from everything, a review kept the engine lock through `idea daemon
 	// stop`, so the stop waited out its whole budget and the process exited
 	// mid-review without recording the run.
-	ctx, cancel := s.rt.detachedContext(pr.engine.ReviewerIsLocal())
+	ctx, cancel := s.rt.detachedContext()
 	defer cancel()
 	if err := review(ctx, cs.InitiativeID, cs.ID, body.Verdict); err != nil {
 		s.writeErr(w, http.StatusBadRequest, err)

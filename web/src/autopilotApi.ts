@@ -163,6 +163,8 @@ export type InboxKind =
   | "failed"
   // The run stopped at its spending cap; raising the cap resumes it.
   | "budget"
+  // A requirement failed after the initiative completed: verify or waive it.
+  | "verification"
   // A change set awaiting a person's review (built by hand, or a gate left on).
   | "change_set";
 

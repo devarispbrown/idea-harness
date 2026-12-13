@@ -615,7 +615,7 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 			}
 		}
 		noteUsed := false
-		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), note, &noteUsed, stdout, stderr); err != nil {
+		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), note, &noteUsed, true, stdout, stderr); err != nil {
 			return err
 		}
 		if note != "" && !noteUsed {
@@ -739,7 +739,7 @@ func cmdInbox(a cmdArgs, stdout, _ io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s\n", heading(fmt.Sprintf("%d item(s) need you", len(items))))
 	for _, it := range items {
-		fmt.Fprintf(stdout, "  %s  %s\n", code(shortID(it)), it.Title)
+		fmt.Fprintf(stdout, "  %s  %s\n", code(shortID(it)), termSafe(it.Title))
 		if hint := resolveHint(it); hint != "" {
 			fmt.Fprintf(stdout, "      %s\n", muted(hint))
 		} else if it.Detail != "" {

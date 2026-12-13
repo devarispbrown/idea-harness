@@ -60,6 +60,14 @@ func (e *Engine) Inbox(ctx context.Context, initiativeID string) ([]InboxItem, e
 	}
 	out := []InboxItem{}
 	for _, ini := range inis {
+		if ini.Status == domain.InitiativeFailed {
+			// Before the journal and the report are read: a failed run's item
+			// needs neither.
+			if it, ok := failedInboxItem(ini); ok {
+				out = append(out, it)
+			}
+			continue
+		}
 		entries, err := e.apJournal(ctx, ini.ID)
 		if err != nil {
 			return nil, err
@@ -83,16 +91,10 @@ func (e *Engine) Inbox(ctx context.Context, initiativeID string) ([]InboxItem, e
 func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *AutopilotReport, entries []apEntry, rg *relGit) ([]InboxItem, error) {
 	items := []InboxItem{}
 	if ini.Status == domain.InitiativeFailed {
-		// A run that failed outright needs a person to retry it; without this
-		// the inbox said "nothing needs you" over a dead run.
-		why := ini.FailureReason
-		if why == "" {
-			why = "the initiative failed; `idea logs` has the details"
+		if it, ok := failedInboxItem(ini); ok {
+			items = append(items, it)
 		}
-		return append(items, InboxItem{ID: ini.ID + ":failed", Kind: "failed", InitiativeID: ini.ID,
-			Title: "The run failed: " + oneLine(why, 140), Detail: why + "\nRetrying runs the initiative again (`idea run --retry`).",
-			Reason: "failed", CreatedAt: ini.UpdatedAt,
-			Actions: []InboxAction{{Label: "Retry the run", Method: "POST", Path: "/initiatives/" + ini.ID + "/retry", Body: map[string]any{}}}}), nil
+		return items, nil
 	}
 	finished := ini.Status == domain.InitiativeComplete
 	ip := "/initiatives/" + ini.ID
@@ -263,6 +265,25 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 			items = append(items, InboxItem{ID: id("approval:PRD"), Kind: "approval", InitiativeID: ini.ID,
 				Title: "The PRD is ready for your approval", Detail: detail,
 				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt, Actions: actions})
+		case domain.JudgmentVerification:
+			// A requirement was failed after the initiative was complete. Nothing
+			// else lists it, and the way on is a verdict on that requirement.
+			reqs, err := e.db.ListRequirements(ctx, ini.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range reqs {
+				if r.Status != domain.RequirementFailed {
+					continue
+				}
+				items = append(items, InboxItem{ID: id("verification:" + r.Code), Kind: "verification", InitiativeID: ini.ID,
+					Title: r.Code + " was marked failed: " + oneLine(r.Statement, 120), Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt,
+					Detail: "A requirement was failed after the initiative completed. Fix it and re-verify, or waive it: `idea verify " + r.Code + " --pass|--waive`",
+					Actions: []InboxAction{
+						post("Mark "+r.Code+" verified", ip+"/verify", map[string]any{"requirement": r.Code, "pass": true}),
+						post("Waive "+r.Code, ip+"/verify", map[string]any{"requirement": r.Code, "waived": true}),
+					}})
+			}
 		case domain.JudgmentBudget:
 			// The run stopped at its spending cap. Raising the cap resumes it by
 			// itself (PUT .../budget); that call takes a number, which an inbox
@@ -294,6 +315,27 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 			}})
 	}
 	return items, nil
+}
+
+// inboxFailedMaxAge is how long a failed run stays in the inbox. A failure
+// nobody retried for two weeks is history, not something waiting on a person;
+// `idea run --retry` still works on it.
+const inboxFailedMaxAge = 14 * 24 * time.Hour
+
+// failedInboxItem is the item for a run that failed outright: the reason and a
+// retry. It reports false once the failure is older than inboxFailedMaxAge.
+func failedInboxItem(ini domain.Initiative) (InboxItem, bool) {
+	if !ini.UpdatedAt.IsZero() && time.Since(ini.UpdatedAt) > inboxFailedMaxAge {
+		return InboxItem{}, false
+	}
+	why := ini.FailureReason
+	if why == "" {
+		why = "the initiative failed; `idea logs` has the details"
+	}
+	return InboxItem{ID: ini.ID + ":failed", Kind: "failed", InitiativeID: ini.ID,
+		Title: "The run failed: " + oneLine(why, 140), Detail: why + "\nRetrying runs the initiative again (`idea run --retry`).",
+		Reason: "failed", CreatedAt: ini.UpdatedAt,
+		Actions: []InboxAction{{Label: "Retry the run", Method: "POST", Path: "/initiatives/" + ini.ID + "/retry", Body: map[string]any{}}}}, true
 }
 
 // manualSince is when a criterion started waiting for a person: the time of its

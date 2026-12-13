@@ -657,20 +657,9 @@ func (r *Runtime) lifetimeContext() context.Context {
 
 // detachedContext is for work a request starts that must finish even if the
 // client goes away (approving a change set runs a model review), bounded, and
-// cancelled when the daemon stops. The bound follows the model the work calls
-// (detachedBound): a model served on this machine needs far longer than a
-// hosted one, as model.callTimeout already allows it.
-func (r *Runtime) detachedContext(localModel bool) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(r.lifetimeContext(), detachedBound(localModel))
-}
-
-// detachedBound is 5 minutes for a hosted model and 30 for a local one,
-// matching the model clients' own per-call timeouts.
-func detachedBound(localModel bool) time.Duration {
-	if localModel {
-		return 30 * time.Minute
-	}
-	return 5 * time.Minute
+// cancelled when the daemon stops.
+func (r *Runtime) detachedContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.lifetimeContext(), 5*time.Minute)
 }
 
 // waitSwept blocks until the startup sweep is done, for work that starts a

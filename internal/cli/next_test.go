@@ -77,10 +77,8 @@ func TestNextUntilHumanStopsAtAJudgmentPoint(t *testing.T) {
 	f.seedNextSequence(script, "succeeded")
 
 	stdout, _, err := run(t, "next", "--until-human")
-	// A run that stops at a change set waiting for review is a gate a person
-	// opens: exit 5, not 0 (a script read it as finished).
-	if err == nil || classify(err).ExitCode != 5 || classify(err).Kind != kindGateUnmet {
-		t.Fatalf("idea next --until-human at a review = %v (exit %d), want gate_unmet exit 5", err, classify(err).ExitCode)
+	if err != nil {
+		t.Fatalf("idea next --until-human: %v (it stops cleanly at a review, exit 0)", err)
 	}
 	if script.served != 3 {
 		t.Fatalf("loop consumed %d actions, want 3 (advance, execute, review)", script.served)

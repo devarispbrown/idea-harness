@@ -2652,7 +2652,7 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	if cmdNote != "" {
 		imagePrefix += cmdNote + "\n"
 	}
-	if runErr != nil {
+	if runErr != nil && checkCtx.Err() != context.DeadlineExceeded {
 		// Docker unavailable or launch failed → fail closed (the check never
 		// runs on the host). That is an environment problem, not the
 		// host_exec security deny it used to be reported as: say Docker is
@@ -4592,7 +4592,7 @@ func dockerNotRunning(err error, stderr string) bool {
 		"is the docker daemon running",
 		"error during connect",
 		"docker daemon is not running",
-		"executable file not found",
+		`exec: "docker": executable file not found`, // the docker CLI itself; an image with no sh is not this
 	} {
 		if strings.Contains(msg, s) {
 			return true

@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+// A dangling symlink that was already there is not ours to delete when the
+// create fails beneath it.
+func TestMkdirAllOrCleanKeepsADanglingSymlink(t *testing.T) {
+	base := t.TempDir()
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	// Dangling: its target sits under a regular file, so it can never exist.
+	if err := os.Symlink(filepath.Join(file, "x"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := mkdirAllOrClean(filepath.Join(link, "a", "b"), 0o755); err == nil {
+		t.Fatal("expected the create under a dangling symlink to fail")
+	}
+	if _, err := os.Lstat(link); err != nil {
+		t.Fatalf("the pre-existing symlink was removed: %v", err)
+	}
+}
+
 // A deep path that fails partway must not leave the directories this request
 // created. The failing component here has a NUL byte, which Mkdir refuses
 // after its parents were made.
