@@ -10,7 +10,8 @@ const (
 	DefaultMaxRoundsPerTask = 3
 	// DefaultMaxReleaseMinutes bounds the agent minutes of one release.
 	DefaultMaxReleaseMinutes = 60
-	// DefaultMaxParallelTasks is reserved for slice S7; only 1 is honoured.
+	// DefaultMaxParallelTasks is reserved for slice S7; only 1 is honoured, and
+	// `idea config validate` / `idea doctor` warn about a larger value.
 	DefaultMaxParallelTasks = 1
 	// ReleaseRoundsPerTask and ReleaseRoundsCeiling size the release-wide
 	// round cap when max_rounds_per_release is 0: 3 x tasks, at most 30.

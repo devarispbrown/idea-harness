@@ -25,6 +25,8 @@ describe("inbox", () => {
     expect(kindLabel("manual_criterion")).toBe("Manual criterion");
     expect(kindLabel("release")).toBe("Release");
     expect(kindLabel("approval")).toBe("Approval");
+    expect(kindLabel("failed")).toBe("Failed run");
+    expect(kindLabel("budget")).toBe("Spending cap");
     expect(kindLabel("brand_new_kind")).toBe("Brand new kind");
     expect(kindLabel("")).toBe("Item");
   });
@@ -75,6 +77,7 @@ describe("inbox", () => {
       "/initiatives/i1/release/approve",
       "/initiatives/i1/approve",
       "/initiatives/i1/approve-plan",
+      "/initiatives/i1/retry",
       "/change-sets/c1/review",
     ]) {
       expect(inboxActionError(act(P + ok), "p1"), ok).toBe("");

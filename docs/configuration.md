@@ -157,7 +157,7 @@ autopilot:
   max_rounds_per_task: 3        # agent runs one task gets, the first included
   max_rounds_per_release: 0     # 0 = 3 x tasks, at most 30
   max_release_minutes: 60       # agent minutes per release
-  max_parallel_tasks: 1         # reserved; only 1 is honoured today
+  max_parallel_tasks: 1         # reserved; only 1 is honoured today (validate and doctor warn about more)
 
 # Scheduled background jobs, every one off until enabled. See "Automations".
 automations:
@@ -1120,7 +1120,7 @@ first commit and set `autopilot.enabled: true` to turn it on later. Either way i
 | `max_rounds_per_task` | agent runs one task gets (the first included) before it is parked | `3` |
 | `max_rounds_per_release` | agent runs for the whole release; `0` means `3 × tasks`, at most `30` | `0` |
 | `max_release_minutes` | agent minutes for the whole release | `60` |
-| `max_parallel_tasks` | reserved for parallel tasks; only `1` is honoured | `1` |
+| `max_parallel_tasks` | reserved for parallel tasks; only `1` is honoured. A larger value is accepted, and `idea config validate` and `idea doctor` warn that it has no effect | `1` |
 
 The caps are always finite. A value of `0` means "use the default"; a negative value is a
 validation error (`config: harness.autopilot.<key> must be positive`), so a config can never be
@@ -1139,7 +1139,9 @@ apply, revert, commits and the product graph. Autopilot never commits in your ow
 
 - A project that is not a git repository is refused with an error saying so.
 - A dirty checkout is **not** refused. The harness warns, lists the dirty paths and says they are
-  not in the branch, because the worktree starts from `HEAD`, not from your working tree.
+  not in the branch, because the worktree starts from `HEAD`, not from your working tree. The
+  warning is in the daemon log and under "Warnings" in `idea report` (the `warnings` field of the
+  run report).
 - Dependencies that git ignores (`node_modules`, a virtualenv) are not in a fresh worktree. Install
   them with the existing `verify.setup.prepare` step.
 - If the worktree is removed behind the harness's back, apply, revert and restore refuse with
@@ -1306,7 +1308,8 @@ CHG-n`; `parked` means nothing automatic is left):
   names the criterion (`REQ-1 AC-2`) and the error line, as the fix-loop park reasons do.
 - **Hard stops** park a task at once, with no fix round, as `hard_stop`: a credential in the change
   set or in a check's output (`secret_sweep`), `path_escape`, `host_exec` (a command that would
-  run on your machine) and `blob_digest_mismatch`. Exactly these. A cap parks the whole run: the
+  run on your machine), `sandbox_unavailable` (Docker is not running, so the check could not start; start it and
+  resume the task) and `blob_digest_mismatch`. Exactly these. A cap parks the whole run: the
   rounds or minutes caps as `cap_hit`, the measured-dollar budget as `budget_exceeded` (raising
   the cap with `idea budget` resumes it). Nothing else stops a run, and autopilot never approves
   past a deny.

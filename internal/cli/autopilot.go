@@ -111,6 +111,7 @@ type cliAPReport struct {
 		TestCountDelta *int     `json:"test_count_delta"`
 	} `json:"hotspots"`
 	Merge           *cliAPMerge `json:"merge"`
+	Warnings        []string    `json:"warnings"`
 	InboxCount      int         `json:"inbox_count"`
 	Demo            bool        `json:"demo"`
 	CommitsUnsigned bool        `json:"commits_unsigned"`
@@ -419,6 +420,13 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	}
 	for _, p := range r.Parked {
 		fmt.Fprintf(w, "  %s %s: %s\n", warn(p.Task), p.Reason, termSafe(p.Why))
+	}
+
+	if len(r.Warnings) > 0 {
+		fmt.Fprintln(w, bold("\nWarnings"))
+		for _, wn := range r.Warnings {
+			fmt.Fprintf(w, "  %s %s\n", warn("!"), termSafe(wn))
+		}
 	}
 
 	if len(r.Satisfied) > 0 {

@@ -213,7 +213,7 @@ func outputSweepTripped(category string, findings []domain.Finding) bool {
 func failedCheck(findings []domain.Finding, category string) (domain.Finding, bool) {
 	want := checkDescriptions[category] + " — FAIL"
 	for _, f := range findings {
-		if f.Category != category || f.Code == domain.DenyCodeHostExec {
+		if f.Category != category || f.Code == domain.DenyCodeHostExec || f.Code == domain.DenyCodeSandboxUnavailable {
 			continue
 		}
 		if f.ReviewRunID == "" && f.Finding == want && f.Impact == "deterministic check failed" {

@@ -41,6 +41,7 @@ var apHardStops = map[domain.DenyCode]bool{
 	domain.DenyCodeSecretSweep:        true,
 	domain.DenyCodePathEscape:         true,
 	domain.DenyCodeHostExec:           true,
+	domain.DenyCodeSandboxUnavailable: true,
 	domain.DenyCodeBlobDigestMismatch: true,
 }
 

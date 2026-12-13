@@ -43,6 +43,12 @@ export const DENY_CODES: Record<string, DenyExplanation> = {
     next: "Set check.image (or a detected toolchain) and re-run.",
     command: "idea config validate",
   },
+  sandbox_unavailable: {
+    label: "sandbox not available",
+    what: "The build/test check could not start its sandbox: Docker is not running, or the check image could not be pulled.",
+    why: "Checks run only in the sandbox and never on your machine, so without it nothing was checked. This is your environment, not the code.",
+    next: "Start Docker, then give the task another round.",
+  },
   blob_digest_mismatch: {
     label: "content hash mismatch",
     what: "Stored content does not match its expected digest.",

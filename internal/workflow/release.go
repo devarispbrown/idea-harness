@@ -271,6 +271,42 @@ func (e *Engine) hasUncommittedApplied(ctx context.Context, initiativeID string)
 	return false, nil
 }
 
+// releaseWarnings are the warnings EnsureAutopilotWorkspace recorded when it
+// set the release worktree up (it appends them to the "release worktree ready"
+// journal line as "; warning: ..."), oldest first, without repeats. They were
+// only in the daemon log; the run report lists them. A read error is no
+// warnings: the report must not fail over a note.
+func (e *Engine) releaseWarnings(ctx context.Context, initiativeID string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	since := int64(0)
+	for {
+		rows, err := e.db.ListEventsForInitiative(ctx, initiativeID, since, 500)
+		if err != nil {
+			return out
+		}
+		for _, r := range rows {
+			since = r.Seq
+			if r.EventType != autopilotEvent {
+				continue
+			}
+			_, rest, ok := strings.Cut(r.Operation, "; warning: ")
+			if !ok {
+				continue
+			}
+			for _, w := range strings.Split(rest, "; warning: ") {
+				if w = strings.TrimSpace(w); w != "" && !seen[w] {
+					seen[w] = true
+					out = append(out, w)
+				}
+			}
+		}
+		if len(rows) < 500 {
+			return out
+		}
+	}
+}
+
 func dirtyWarning(dirty []string) string {
 	shown := dirty
 	more := ""

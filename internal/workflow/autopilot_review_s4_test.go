@@ -102,7 +102,7 @@ func TestAutopilotLeavesQuestionsAtThePRDGate(t *testing.T) {
 }
 
 // A finished initiative lists no question, decision or finding, and a failed
-// one lists nothing.
+// one lists only its failure with the retry.
 func TestAutopilotInboxSkipsFinishedInitiatives(t *testing.T) {
 	ctx := context.Background()
 	f := newAPFix(t, config.AutopilotConfig{}, []string{"A"}, nil)
@@ -125,8 +125,8 @@ func TestAutopilotInboxSkipsFinishedInitiatives(t *testing.T) {
 	if err := f.db.FailInitiative(ctx, f.iniID, "boom"); err != nil {
 		t.Fatal(err)
 	}
-	if items, _ := f.eng.Inbox(ctx, f.iniID); len(items) != 0 {
-		t.Fatalf("a failed initiative lists %+v", items)
+	if items, _ := f.eng.Inbox(ctx, f.iniID); len(items) != 1 || items[0].Kind != "failed" {
+		t.Fatalf("a failed initiative lists %+v, want only the failure", items)
 	}
 }
 

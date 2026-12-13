@@ -85,6 +85,16 @@ func (c Config) ProblemsWithEnv(dotEnv map[string]string) []Problem {
 	}
 	problems = append(problems, executorProblems(h.Executor, dotEnv)...)
 	problems = append(problems, auditProblems(h)...)
+	// Accepted since the key shipped, but only one task runs at a time: say so
+	// rather than let a value above 1 look like it is doing something.
+	if n := h.Autopilot.MaxParallelTasks; n > DefaultMaxParallelTasks {
+		problems = append(problems, Problem{
+			Severity: SeverityWarn,
+			Field:    "harness.autopilot.max_parallel_tasks",
+			Message: fmt.Sprintf("%d is accepted but not honoured: autopilot runs one task at a time. "+
+				"Set it to 1 (or remove it) so the file says what happens.", n),
+		})
+	}
 	return problems
 }
 

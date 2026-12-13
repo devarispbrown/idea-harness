@@ -1114,6 +1114,10 @@ type AutopilotReport struct {
 	// across the release's applied change sets, or nil when it could not be
 	// counted. Mirrors Hotspots.TestCountDelta.
 	TestCountDelta *int `json:"test_count_delta"`
+	// Warnings are things the run's setup told the person and nothing else
+	// shows, for example uncommitted work in the checkout that is not in the
+	// release branch (the worktree starts from HEAD).
+	Warnings []string `json:"warnings"`
 	// Summary is the report in one line, for a notification.
 	Summary string `json:"summary"`
 }
@@ -1145,6 +1149,7 @@ func (e *Engine) reportFrom(ctx context.Context, initiativeID string, entries []
 	if err := e.fillReport(ctx, initiativeID, rep, entries); err != nil {
 		return nil, err
 	}
+	rep.Warnings = e.releaseWarnings(ctx, initiativeID)
 	return rep, nil
 }
 

@@ -40,9 +40,9 @@ const AnswerPlaceholder = "<answer>"
 
 // Inbox lists every open item that needs a person, for one initiative or (when
 // initiativeID is empty) the whole project, oldest first. It aggregates what
-// the engine already tracks; nothing is stored. A failed initiative has
-// nothing in it, and a complete one only the criteria that still need a person
-// and a release that waits.
+// the engine already tracks; nothing is stored. A failed initiative has one
+// item, the failure with its retry, and a complete one only the criteria that
+// still need a person and a release that waits.
 func (e *Engine) Inbox(ctx context.Context, initiativeID string) ([]InboxItem, error) {
 	var inis []domain.Initiative
 	if initiativeID != "" {
@@ -60,9 +60,6 @@ func (e *Engine) Inbox(ctx context.Context, initiativeID string) ([]InboxItem, e
 	}
 	out := []InboxItem{}
 	for _, ini := range inis {
-		if ini.Status == domain.InitiativeFailed {
-			continue
-		}
 		entries, err := e.apJournal(ctx, ini.ID)
 		if err != nil {
 			return nil, err
@@ -86,7 +83,16 @@ func (e *Engine) Inbox(ctx context.Context, initiativeID string) ([]InboxItem, e
 func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *AutopilotReport, entries []apEntry, rg *relGit) ([]InboxItem, error) {
 	items := []InboxItem{}
 	if ini.Status == domain.InitiativeFailed {
-		return items, nil
+		// A run that failed outright needs a person to retry it; without this
+		// the inbox said "nothing needs you" over a dead run.
+		why := ini.FailureReason
+		if why == "" {
+			why = "the initiative failed; `idea logs` has the details"
+		}
+		return append(items, InboxItem{ID: ini.ID + ":failed", Kind: "failed", InitiativeID: ini.ID,
+			Title: "The run failed: " + oneLine(why, 140), Detail: why + "\nRetrying runs the initiative again (`idea run --retry`).",
+			Reason: "failed", CreatedAt: ini.UpdatedAt,
+			Actions: []InboxAction{{Label: "Retry the run", Method: "POST", Path: "/initiatives/" + ini.ID + "/retry", Body: map[string]any{}}}}), nil
 	}
 	finished := ini.Status == domain.InitiativeComplete
 	ip := "/initiatives/" + ini.ID
@@ -257,6 +263,18 @@ func (e *Engine) inboxFor(ctx context.Context, ini domain.Initiative, base *Auto
 			items = append(items, InboxItem{ID: id("approval:PRD"), Kind: "approval", InitiativeID: ini.ID,
 				Title: "The PRD is ready for your approval", Detail: detail,
 				Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt, Actions: actions})
+		case domain.JudgmentBudget:
+			// The run stopped at its spending cap. Raising the cap resumes it by
+			// itself (PUT .../budget); that call takes a number, which an inbox
+			// action cannot carry, so the item names the command instead.
+			detail := "the run stopped at its spending cap"
+			if b, err := e.BudgetStatus(ctx, ini.ID); err == nil && b.CapUSD != nil {
+				detail = fmt.Sprintf("the run stopped at its spending cap ($%.2f of $%.2f spent)", b.SpentUSD, *b.CapUSD)
+			}
+			items = append(items, InboxItem{ID: id("budget"), Kind: "budget", InitiativeID: ini.ID,
+				Title: "Stopped at the spending cap", Reason: string(ini.JudgmentReason), CreatedAt: ini.UpdatedAt,
+				Detail:  detail + "; raise the cap with `idea budget " + ini.ID + " --set <usd>` and the run continues",
+				Actions: []InboxAction{}})
 		case domain.JudgmentPlanGate:
 			items = append(items, InboxItem{ID: id("approval:PLAN"), Kind: "approval", InitiativeID: ini.ID,
 				Title: "The plan is ready for your approval", Detail: apGateWhy(ini.JudgmentReason) + staleNote(),
