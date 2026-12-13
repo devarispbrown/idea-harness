@@ -821,7 +821,7 @@ Three cards, in this order:
   branch** (the guard that refuses a commit straight onto `main` unless you allow it) and **Branch
   per initiative** (`idea/<name>`, checked out the first time the initiative applies; refused if the
   workspace has unrelated uncommitted changes). Agent commits always run with git hooks disabled.
-  The resulting commit SHA is not surfaced in the UI; revert remains a byte-for-byte file restore,
+  The resulting commit SHA is not surfaced anywhere in the UI; revert remains a byte-for-byte file restore,
   not git history.
 - **Review rigor** — `auto` (the default), `quick`, `standard` or `thorough`, with one line of explanation per level.
 - **Secret exemptions** — every finding marked "not a secret", as a fingerprint (never the value)
