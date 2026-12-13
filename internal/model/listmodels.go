@@ -1,9 +1,11 @@
 package model
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -158,11 +160,48 @@ func (p *OllamaProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	out := make([]string, 0, len(parsed.Models))
 	for _, m := range parsed.Models {
-		if m.Name != "" {
+		if m.Name != "" && !p.embeddingOnly(ctx, m.Name) {
 			out = append(out, m.Name)
 		}
 	}
 	return out, nil
+}
+
+// embeddingOnly reports whether Ollama says the model cannot generate text
+// (an embedding model such as nomic-embed-text), so it is not offered as a
+// chat or coding model. It asks POST /api/show for the model's capabilities and
+// answers false whenever it cannot tell: an older Ollama without capabilities,
+// or any error, keeps the model listed.
+func (p *OllamaProvider) embeddingOnly(ctx context.Context, name string) bool {
+	body, err := json.Marshal(map[string]string{"model": name})
+	if err != nil {
+		return false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.root+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var show struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&show); err != nil || len(show.Capabilities) == 0 {
+		return false
+	}
+	for _, c := range show.Capabilities {
+		if c == "completion" {
+			return false
+		}
+	}
+	return true
 }
 
 // ListModels returns live models for a provider, falling back to the catalog.

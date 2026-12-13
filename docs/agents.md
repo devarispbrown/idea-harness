@@ -572,6 +572,27 @@ rather than CI defaults — so it runs manually (workflow_dispatch), not on ever
 `ACP_IMAGE` and `ACP_COMMAND` (a YAML flow sequence such as `[claude-code-acp]`, optionally
 `ACP_KEY_ENV`) instead runs the same task through an ACP agent.
 
+**A whole autopilot run, any model:** [`scripts/autopilot-real.sh`](../scripts/autopilot-real.sh)
+runs one release end to end on a small Go project in a throwaway state directory (`idea new
+--autopilot`, then `next`, `status`, `inbox`, `run`, `release approve`, and the project's own tests).
+Every model is chosen per run: `--model <provider/model>` for every role, `--agent-model` for the
+coding agent, and `--role <role>=<provider/model>` (repeatable) for one role, such as a hosted
+`adversarial_reviewer` over a local default. `--list [provider]` prints a provider's live models
+(Ollama by default: what is installed), and with no `--model` on a terminal it offers the installed
+Ollama models to pick from. A local Ollama run costs nothing and needs no key:
+
+```bash
+scripts/autopilot-real.sh --list                                # installed Ollama models
+scripts/autopilot-real.sh --model ollama/qwen3.8:latest         # all local, Hermes agent
+scripts/autopilot-real.sh --model ollama/qwen3.8:latest \
+  --role adversarial_reviewer=anthropic/claude-sonnet-5 --cap 1   # local, one hosted reviewer
+```
+
+The agent is Hermes unless `--executor acp --acp-image … --acp-command …` names an ACP agent.
+`--cap` (default $2) bounds hosted spend; `--minutes` defaults to 90 for an Ollama agent and 30
+otherwise. `auto_merge` is off unless `--auto-merge`, so the run stops at the release and the
+script approves it. It is not part of `make ci`.
+
 ## Watching and stopping a run
 
 While the agent runs, the Build page's running card shows the **run panel** (see

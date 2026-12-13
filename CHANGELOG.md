@@ -11,6 +11,12 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **`scripts/autopilot-real.sh`: one real autopilot run with the models you choose.** `--model`
+  sets every role, `--agent-model` the coding agent, `--role <role>=<provider/model>` one role;
+  `--list` prints the installed Ollama models (or another provider's), and with no `--model` on a
+  terminal the script offers them to pick from. It runs on Ollama with no key and no spend, checks
+  the model is installed before starting, and reports `new`, `next`, the release and the
+  project's tests. See [docs/agents.md](docs/agents.md).
 - **`idea doctor` warns about two Docker problems.** When Docker's disk has under 5 GB free or is 95%
   or more used, doctor warns that check and agent containers cannot start and suggests
   `docker builder prune` or `docker image prune` (it never runs them). When the project's check image
@@ -238,6 +244,11 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`idea setup model ls ollama` no longer offers embedding models.** An embedding-only model such
+  as `nomic-embed-text` was listed as a chat and coding choice, and picking it failed on the first
+  call. The list now leaves out a model whose Ollama capabilities lack `completion` (the web UI's
+  "Load latest models" uses the same list). An Ollama too old to report capabilities keeps every
+  model.
 - **Security: email notifications could carry headers an initiative's author chose.** The subject
   carries the initiative's title, and a CR or LF in it ended the `Subject:` line, so a title such as
   `Habit\r\nBcc: someone@example.com` added a real `Bcc:` (or `Reply-To:`, `Content-Type:`) to the
