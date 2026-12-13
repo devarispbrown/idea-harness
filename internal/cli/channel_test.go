@@ -59,3 +59,16 @@ func TestChannelEmailRefusesABadAddress(t *testing.T) {
 		t.Fatalf("err = %v, want a refusal naming the address", err)
 	}
 }
+
+// A config written with a "#name" before the check still loads, and the same
+// command repairs it.
+func TestChannelSlackRepairsAnOldChannelName(t *testing.T) {
+	cfgDir := channelProject(t, "integrations:\n  slack:\n    channel: \"#general\"\n    allowed_users: [U0AAAA1]\n")
+	if _, _, err := run(t, "channel", "slack", "--channel", "C0123456789"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(cfgDir)
+	if err != nil || cfg.Harness.Integrations.Slack.Channel != "C0123456789" || len(cfg.Harness.Integrations.Slack.AllowedUsers) != 1 {
+		t.Fatalf("after repair: %+v, %v", cfg.Harness.Integrations.Slack, err)
+	}
+}

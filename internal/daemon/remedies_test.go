@@ -6,20 +6,61 @@ import (
 	"testing"
 )
 
-func TestRemediesInPairsCLIWithHTTP(t *testing.T) {
-	got := remediesIn("waiting on plan_dependencies, which only `idea reject PLAN` resolves; `idea inbox` lists it; `idea release approve --pr 3` merges; `idea nonsense` is unknown")
-	want := map[string]string{
-		"idea reject PLAN":            "POST /api/v1/projects/{projectId}/initiatives/{id}/revise-plan",
-		"idea inbox":                  "GET /api/v1/projects/{projectId}/inbox",
-		"idea release approve --pr 3": "POST /api/v1/projects/{projectId}/initiatives/{id}/release/approve",
+func TestRemedyFollowedLiterallyIsExact(t *testing.T) {
+	cases := []struct {
+		cmd    string
+		method string
+		path   string
+		body   string // JSON, "" for none
+	}{
+		{"idea reject PLAN", "POST", "/api/v1/projects/{projectId}/initiatives/{initiativeId}/revise-plan", ""},
+		{"idea inbox", "GET", "/api/v1/projects/{projectId}/inbox", ""},
+		// The change set is the one the command names, not the request's id,
+		// and the verdict is the API's word.
+		{"idea review CHG-3 rerun", "POST", "/api/v1/projects/{projectId}/change-sets/CHG-3/review", `{"verdict":"rerun"}`},
+		{"idea review CHG-3 approve", "POST", "/api/v1/projects/{projectId}/change-sets/CHG-3/review", `{"verdict":"approved"}`},
+		// Without --pr the call merges; with it, opens a pull request.
+		{"idea release approve", "POST", "/api/v1/projects/{projectId}/initiatives/{initiativeId}/release/approve", `{"pr":false}`},
+		{"idea release approve --pr", "POST", "/api/v1/projects/{projectId}/initiatives/{initiativeId}/release/approve", `{"pr":true}`},
 	}
-	if len(got) != len(want) {
-		t.Fatalf("remedies = %+v, want %d", got, len(want))
-	}
-	for _, r := range got {
-		if want[r.CLI] != r.API {
-			t.Errorf("remedy %+v, want api %q", r, want[r.CLI])
+	for _, c := range cases {
+		got := remedyFor(c.cmd)
+		if got == nil || got.Method != c.method || got.Path != c.path {
+			t.Errorf("%q = %+v", c.cmd, got)
+			continue
 		}
+		b := ""
+		if got.Body != nil {
+			raw, _ := json.Marshal(got.Body)
+			b = string(raw)
+		}
+		if b != c.body {
+			t.Errorf("%q body = %s, want %s", c.cmd, b, c.body)
+		}
+	}
+}
+
+// A command whose flags or arguments change the call in a way the table cannot
+// express gets no API remedy at all: a wrong call is worse than none.
+func TestRemedyOmittedWhenNotExact(t *testing.T) {
+	for _, cmd := range []string{
+		"idea verify REQ-1 --fail",
+		"idea verify --pass",
+		"idea approve CHG-3 --accept-findings",
+		"idea release approve --pr 3",
+		"idea reject PLAN --note x",
+		"idea budget ini-1 --set <usd>",
+		"idea review CHG-3 explode",
+		"idea nonsense",
+	} {
+		if got := remedyFor(cmd); got != nil {
+			t.Errorf("%q = %+v, want no API remedy", cmd, got)
+		}
+	}
+	// The CLI text still comes through.
+	r := remediesIn("run `idea approve CHG-3 --accept-findings` or `idea inbox`")
+	if len(r) != 2 || r[0].API != nil || r[1].API == nil {
+		t.Fatalf("remediesIn = %+v", r)
 	}
 }
 
@@ -37,7 +78,7 @@ func TestPreconditionBodyCarriesRemedies(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	if len(body.Remedies) != 1 || body.Remedies[0].API != "POST /api/v1/projects/{projectId}/initiatives/{id}/approve" {
+	if len(body.Remedies) != 1 || body.Remedies[0].API == nil || body.Remedies[0].API.Path != "/api/v1/projects/{projectId}/initiatives/{initiativeId}/approve" {
 		t.Fatalf("remedies = %+v", body.Remedies)
 	}
 

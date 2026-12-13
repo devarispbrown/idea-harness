@@ -159,11 +159,17 @@ A `409` message often names the `idea` command that resolves it. The body then a
 `remedies`, so a client that cannot run the CLI knows what to call:
 
 ```json
-{"error": "... `idea verify` ...",
- "remedies": [{"cli": "idea verify", "api": "POST /api/v1/projects/{projectId}/initiatives/{id}/verify"}]}
+{"error": "... `idea review CHG-3 rerun` ...",
+ "remedies": [{"cli": "idea review CHG-3 rerun",
+               "api": {"method": "POST",
+                       "path": "/api/v1/projects/{projectId}/change-sets/CHG-3/review",
+                       "body": {"verdict": "rerun"}}}]}
 ```
 
-A command with no HTTP equivalent is named in the message and left out of `remedies`.
+`api` is the call to make, followed literally (`{projectId}` is your project, `{initiativeId}` the
+initiative). It is left out when the command cannot be turned into one call exactly, such as one
+with a flag the table does not know (`idea approve CHG-3 --accept-findings`): the CLI text is then
+all there is.
 
 ## Conventions
 
@@ -471,7 +477,7 @@ human-added objective is never rewritten by a later PRD revision.
 | PUT | `/projects/{projectId}/executors` | Field-level merge of `{kind, image, model}` (and `acp_*` / `openhands_*` for those kinds) into `harness.yaml`, validated, then reload. An `openhands_url` that is plain http to a non-loopback host is refused. |
 | POST | `/projects/{projectId}/executors/smoke` | Run the coding agent's smoke test with the daemon's own config and keys; one small real model call. **202** |
 | GET | `/projects/{projectId}/integrations` | Slack and Linear health: configured/running, which token env vars are set (never values), problems, outbox counts, Socket Mode and poll state. See [integrations.md](integrations.md). |
-| POST | `/projects/{projectId}/integrations/{name}/test` | `slack`: `auth.test`, a test message to the channel, and a Socket Mode token check. `linear`: key, team, state names, project and label. `email`: sends one test message to `to` through the SMTP server. `telegram`: always `400` (it only delivers captures, so there is nothing to test). `200` with `ok: false` when the service answered with a failure; `400` when not configured or the token is unset. |
+| POST | `/projects/{projectId}/integrations/{name}/test` | `slack`: `auth.test`, a test message to the channel, and a Socket Mode token check. `linear`: key, team, state names, project and label. `email`: sends one test message to `to` through the SMTP server. `telegram`: always `400` (it only delivers captures, so there is nothing to test). One email test at a time per project (`409` for a second); the SMTP conversation times out after 30 seconds. `200` with `ok: false` when the service answered with a failure; `400` when not configured or the token is unset. |
 | PUT | `/projects/{projectId}/integrations/{name}` | `{config: {...}\|null}`: replace (or, with `null`, remove) `integrations.slack`/`.linear` in `harness.yaml`, validated like a hand edit, comments kept, applied without a restart. Token *names* only; a value that looks like a credential is refused. Closed body. |
 | GET | `/projects/{projectId}/executors/config` | The executor block as `harness.yaml` holds it (`acp`, `openhands`, `mcp_servers` included), which referenced env vars are set, its config problems, and the executor/model compatibility advisory for `?kind=&model=`. |
 | GET | `/projects/{projectId}/experimental` | Which deferred features the UI lists: the `experimental.*` switches from `harness.yaml`, the features on only because the project already uses them, and the effective answer. The features' own endpoints work whatever it says. |

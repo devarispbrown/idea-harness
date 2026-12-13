@@ -47,8 +47,6 @@ func TestIntegrationsConfigRejects(t *testing.T) {
 		"missing channel":    {"integrations:\n  slack:\n    events: [run.failed]\n", "channel"},
 		"bad allowed user":   {"integrations:\n  slack:\n    channel: C1\n    allowed_users: [devaris]\n", "Slack user ID"},
 		"bad mention":        {"integrations:\n  slack:\n    channel: C1\n    mention_on_judgment: [everyone]\n", "mention_on_judgment"},
-		"channel name":       {"integrations:\n  slack:\n    channel: \"#general\"\n", "channel ID"},
-		"bad email address":  {"integrations:\n  email:\n    to: not-an-email\n    from: a@b.co\n    smtp_host: h\n", "plain email address"},
 		"missing team":       {"integrations:\n  linear:\n    project: X\n", "team_key"},
 		"poll too fast":      {"integrations:\n  linear:\n    team_key: ENG\n    poll_interval_seconds: 5\n", "poll_interval_seconds"},
 		"bad env name":       {"integrations:\n  linear:\n    team_key: ENG\n    api_key_env: \"lin api\"\n", "environment variable"},
@@ -104,5 +102,26 @@ func TestWriteHarnessKeepsIntegrations(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(dir2, "harness.yaml"))
 	if strings.Contains(string(data), "integrations") {
 		t.Fatalf("empty integrations serialized:\n%s", data)
+	}
+}
+
+// A harness.yaml written before the channel and address checks (a "#name", a
+// malformed address) must still load, so `idea channel slack --channel C...` can
+// repair it; only a NEW write is refused (Validate), and the status reports it.
+func TestOldChannelAndAddressStillLoadButNewWritesAreRefused(t *testing.T) {
+	cfg, err := loadHarness(t, "integrations:\n  slack:\n    channel: \"#general\"\n  email:\n    to: not-an-email\n    from: a@b.co\n    smtp_host: h\n")
+	if err != nil {
+		t.Fatalf("an existing config must still load: %v", err)
+	}
+	ic := cfg.Harness.Integrations
+	if ic.Slack.ChannelProblem() == "" || ic.Email.AddressProblem() == "" {
+		t.Fatal("the problems must be reported")
+	}
+	if err := ic.Validate(); err == nil || !strings.Contains(err.Error(), "channel ID") {
+		t.Fatalf("Validate (new writes) = %v, want a refusal naming a channel ID", err)
+	}
+	ic.Slack.Channel = "C0123456"
+	if err := ic.Validate(); err == nil || !strings.Contains(err.Error(), "plain email address") {
+		t.Fatalf("Validate = %v, want the address refusal", err)
 	}
 }

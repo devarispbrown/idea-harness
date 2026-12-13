@@ -197,12 +197,18 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 				hub.sockets.Register(slackApp, slack.Route{ProjectID: projectID, Cfg: *s, Bot: bot, Actions: actions})
 			}
 		}
+		if p := s.ChannelProblem(); p != "" {
+			pi.problems["slack"] = append(pi.problems["slack"], "channel "+p+" (notifications will not post)")
+		}
 		if len(s.AllowedUsers) == 0 {
 			pi.problems["slack"] = append(pi.problems["slack"], "allowed_users is empty: Slack is notify-only (buttons and /idea are refused)")
 		}
 	}
 
 	if e := cfg.Email; e != nil {
+		if p := e.AddressProblem(); p != "" {
+			pi.problems["email"] = append(pi.problems["email"], p)
+		}
 		if e.SMTPHost == "" || e.To == "" || e.From == "" {
 			pi.problems["email"] = append(pi.problems["email"], "smtp_host, to and from are all required: email is off")
 		} else {
@@ -676,15 +682,14 @@ func (s *Server) handleIntegrationTest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n := &email.Notifier{Cfg: *ec, Password: lookupEnv(ec.SMTPPasswordEnvName(), pr.dotEnv)}
-		// smtp.SendMail takes no context; the test is abandoned (not the
-		// connection) when the request's deadline passes.
-		done := make(chan error, 1)
-		go func() { done <- n.SendTest() }()
-		select {
-		case testErr = <-done:
-		case <-ctx.Done():
-			testErr = ctx.Err()
+		// One test at a time per project: each opens a connection to a mail
+		// server and sends a message, and a double click must not send two.
+		if _, busy := s.emailTesting.LoadOrStore(projectID, true); busy {
+			writeError(w, http.StatusConflict, "an email test is already running for this project; wait for it to finish")
+			return
 		}
+		defer s.emailTesting.Delete(projectID)
+		testErr = n.SendTest(ctx)
 		result = map[string]any{"to": ec.To, "smtp_host": ec.SMTPHost}
 	case "telegram":
 		// Telegram only delivers captures to the daemon; the daemon never

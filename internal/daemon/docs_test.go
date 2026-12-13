@@ -600,3 +600,22 @@ func settleOperation(t *testing.T, pr *projectRuntime, opID string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestFirstHeading(t *testing.T) {
+	for name, tc := range map[string]struct{ in, want string }{
+		"plain":          {"# PRD\n\ntext", "PRD"},
+		"level three":    {"intro\n### The plan  \n", "The plan"},
+		"closing hashes": {"## Title ##\n", "Title"},
+		"shebang":        {"#!/bin/sh\necho hi\n", ""},
+		"hashtag":        {"#hashtag is not a heading\n", ""},
+		"no space":       {"#Title\n", ""},
+		"seven hashes":   {"####### too deep\n", ""},
+		"fenced":         {"```sh\n# a comment\n```\n## Real\n", "Real"},
+		"only fenced":    {"~~~\n# comment\n~~~\n", ""},
+		"empty heading":  {"#   \nbody\n", ""},
+	} {
+		if got := firstHeading(tc.in); got != tc.want {
+			t.Errorf("%s: firstHeading(%q) = %q, want %q", name, tc.in, got, tc.want)
+		}
+	}
+}

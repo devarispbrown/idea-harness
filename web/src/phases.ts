@@ -364,6 +364,17 @@ export function nextFromToken(token: string | null | undefined): { action: strin
   return null;
 }
 
+// WORKING_ON says what a run is doing in a phase before there is a plan to
+// build, in the words a person uses (not the phase's label).
+const WORKING_ON: Record<PhaseName, string> = {
+  explore: "framing the idea",
+  define: "the PRD",
+  design: "the design",
+  plan: "the plan",
+  build: "the build",
+  verify: "verification",
+};
+
 // nextAction names the single next step as an imperative, with the CLI command
 // that performs it. Coarse by design: the exact server-side step resolution
 // (`idea next`) is the follow-up; this is legible from frontend state alone.
@@ -382,7 +393,7 @@ export function nextAction(src: PhaseSource): { action: string; command?: string
         if (phase === "build" || phase === "verify" || (phase === "plan" && started)) {
           return { action: "Building — watch it live.", command: "idea watch" };
         }
-        return { action: `Working on ${PHASE_LABELS[phase].toLowerCase()} — watch it live.`, command: "idea watch" };
+        return { action: `Working on ${WORKING_ON[phase]} — watch it live.`, command: "idea watch" };
       }
     case "needs_human_judgment":
       switch (src.judgmentReason) {

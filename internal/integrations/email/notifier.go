@@ -5,10 +5,13 @@ package email
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"mime"
+	"net"
 	"net/smtp"
 	"strings"
+	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
 	"github.com/devarispbrown/idea-harness/internal/integrations"
@@ -54,7 +57,7 @@ func (n *Notifier) Deliver(ctx context.Context, ev integrations.Event) error {
 		ev.TaskTitle = n.Redact(ev.TaskTitle)
 		ev.Summary = n.Redact(ev.Summary)
 	}
-	return n.send(headline(ev), body(ev, n.uiURL(ev)))
+	return n.send(ctx, headline(ev), body(ev, n.uiURL(ev)))
 }
 
 func (n *Notifier) uiURL(ev integrations.Event) string {
@@ -66,18 +69,61 @@ func (n *Notifier) uiURL(ev integrations.Event) string {
 
 // SendTest sends one message through the configured SMTP server, the check
 // behind POST .../integrations/email/test. It reports the server's refusal.
-func (n *Notifier) SendTest() error {
-	return n.send("idea-harness: test message", "This is a test message from idea-harness. If you can read it, email notifications are set up.")
+func (n *Notifier) SendTest(ctx context.Context) error {
+	return n.send(ctx, "idea-harness: test message", "This is a test message from idea-harness. If you can read it, email notifications are set up.")
 }
 
-func (n *Notifier) send(subject, text string) error {
-	addr := fmt.Sprintf("%s:%d", n.Cfg.SMTPHost, n.Cfg.EffectivePort())
-	var auth smtp.Auth
-	if n.Cfg.SMTPUser != "" {
-		auth = smtp.PlainAuth("", n.Cfg.SMTPUser, n.Password, n.Cfg.SMTPHost)
+// sendTimeout bounds one whole SMTP conversation (dial, TLS, auth, data). A
+// server that accepts the connection and then says nothing used to hold the
+// caller until the OS gave up: smtp.SendMail has no deadline.
+var sendTimeout = 30 * time.Second
+
+// send is smtp.SendMail with a deadline: the same STARTTLS-when-offered, auth
+// and envelope, on a connection that is dialed with ctx and cut off at
+// sendTimeout.
+func (n *Notifier) send(ctx context.Context, subject, text string) error {
+	addr := net.JoinHostPort(n.Cfg.SMTPHost, fmt.Sprint(n.Cfg.EffectivePort()))
+	dctx, cancel := context.WithTimeout(ctx, sendTimeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(dctx, "tcp", addr)
+	if err != nil {
+		return err
 	}
-	msg := n.message(subject, text)
-	return smtp.SendMail(addr, auth, n.Cfg.From, []string{n.Cfg.To}, msg)
+	defer conn.Close()
+	deadline, _ := dctx.Deadline()
+	_ = conn.SetDeadline(deadline)
+	c, err := smtp.NewClient(conn, n.Cfg.SMTPHost)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: n.Cfg.SMTPHost}); err != nil {
+			return err
+		}
+	}
+	if n.Cfg.SMTPUser != "" {
+		if err := c.Auth(smtp.PlainAuth("", n.Cfg.SMTPUser, n.Password, n.Cfg.SMTPHost)); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(n.Cfg.From); err != nil {
+		return err
+	}
+	if err := c.Rcpt(n.Cfg.To); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(n.message(subject, text)); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
 
 // message is the RFC 5322 message send hands to SMTP.

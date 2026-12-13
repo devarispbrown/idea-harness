@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -18,8 +19,31 @@ func TestPutIntegrationValidatesAddressesAndChannels(t *testing.T) {
 		var e map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&e)
 		resp.Body.Close()
-		if resp.StatusCode < 400 || resp.StatusCode >= 500 {
-			t.Errorf("PUT %s = %d %v, want a 4xx refusal", name, resp.StatusCode, e)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("PUT %s = %d %v, want 400", name, resp.StatusCode, e)
 		}
+	}
+}
+
+// An existing "#general" still loads; the status reports it as a problem.
+func TestOldSlackChannelNameIsReportedNotFatal(t *testing.T) {
+	_, ts, token, projectID := newIntegrationServer(t, "integrations:\n  slack:\n    channel: \"#general\"\n", "", nil)
+	resp := doReq(t, http.MethodGet, ts.URL+"/api/v1/projects/"+projectID+"/integrations", token, "", "")
+	var st struct {
+		Integrations []IntegrationStatus `json:"integrations"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || len(st.Integrations) == 0 {
+		t.Fatalf("status = %d %+v", resp.StatusCode, st)
+	}
+	found := false
+	for _, p := range st.Integrations[0].Problems {
+		if strings.Contains(p, "channel ID") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("slack problems = %v, want the channel-ID problem", st.Integrations[0].Problems)
 	}
 }

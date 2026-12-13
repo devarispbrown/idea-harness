@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"regexp"
 	"strings"
 	"time"
 
@@ -2957,16 +2958,30 @@ func (s *Server) ingestImageDoc(r *http.Request, pr *projectRuntime, ini domain.
 	return doc, nil
 }
 
-// firstHeading returns the text of the first Markdown ATX heading in content,
-// or "" when there is none.
+var atxHeading = regexp.MustCompile(`^#{1,6}[ \t]+(.*\S)`)
+
+// firstHeading returns the text of the first Markdown ATX heading in content
+// ("# Title" through "###### Title", with the space the syntax requires), or ""
+// when there is none. A "#hashtag", a shell "#!/bin/sh" line and anything in a
+// fenced code block is not a heading.
 func firstHeading(content string) string {
+	fence := ""
 	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "#") {
+		line = strings.TrimRight(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
 			continue
 		}
-		if h := strings.TrimSpace(strings.TrimLeft(line, "#")); h != "" {
-			return h
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:3]
+			continue
+		}
+		if m := atxHeading.FindStringSubmatch(trimmed); m != nil {
+			// A closing run of #s ("# Title #") is not part of the title.
+			return strings.TrimSpace(strings.TrimRight(m[1], "# \t"))
 		}
 	}
 	return ""

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -237,6 +238,8 @@ func RunWith(addr, stateRoot string, log *slog.Logger, onReady func(), override 
 type Server struct {
 	rt  *Runtime
 	mux *http.ServeMux
+	// emailTesting holds the ids of projects with an email test in flight.
+	emailTesting sync.Map
 }
 
 // NewServer builds the API server.

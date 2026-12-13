@@ -4693,7 +4693,7 @@ paths:
         open a Socket Mode connection. `linear`: validates the API key, the team key, every
         `state_mapping` name, the project (when set) and whether the inbound label exists; writes
         nothing. `email`: **sends one test message** to `to` through the configured SMTP server.
-        `telegram`: `400` (nothing to test). A check that reached the service and failed answers `200` with `ok: false` and the
+        `telegram`: `400` (nothing to test). Only one email test runs per project at a time (`409` for a second); the SMTP conversation is cut off after 30 seconds. A check that reached the service and failed answers `200` with `ok: false` and the
         (redacted) error, so `idea integrations test` can show it.
       responses:
         default: { $ref: "#/components/responses/RoutingError" }
@@ -4707,6 +4707,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/ConfigInvalid" }
@@ -6698,14 +6699,26 @@ components:
           type: array
           description: |
             Only on a `409` whose message names `idea` commands in backticks: the ways out, each as
-            the CLI command the message names and the HTTP call that does the same (path
-            parameters left as templates). Absent when the message names none.
+            the CLI command the message names and, when there is an exact one, the HTTP call that
+            does the same. `api` is absent for a command the daemon cannot turn into one call
+            exactly (an unknown command, or a flag or argument that changes what the call does):
+            the CLI text is then all there is. Absent entirely when the message names no command.
           items:
             type: object
             properties:
-              cli: { type: string, examples: ["idea verify"] }
-              api: { type: string, examples: ["POST /api/v1/projects/{projectId}/initiatives/{id}/verify"] }
-            required: [cli, api]
+              cli: { type: string, examples: ["idea review CHG-3 rerun"] }
+              api:
+                type: object
+                description: |
+                  The call, to be followed literally. `{projectId}` is the project the request was
+                  made against; `{initiativeId}` is the initiative the command works on. An id the
+                  command names (`CHG-3`) is already in `path`.
+                properties:
+                  method: { type: string, enum: [GET, POST] }
+                  path: { type: string, examples: ["/api/v1/projects/{projectId}/change-sets/CHG-3/review"] }
+                  body: { type: object, description: "The JSON body; absent when the call takes none.", examples: [{ verdict: rerun }] }
+                required: [method, path]
+            required: [cli]
       required: [error]
       examples:
         - { error: 'no change set matching "CHG-99"' }

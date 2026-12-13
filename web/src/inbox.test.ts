@@ -119,10 +119,18 @@ describe("inbox", () => {
 });
 
 describe("itemHint", () => {
-  it("explains a hard stop for a check that could not run, and only that", () => {
-    const stuck = item({ kind: "parked_task", reason: "hard_stop", title: "T1 is parked: hard_stop", detail: "T1: host_exec: no sandbox image" });
-    expect(itemHint(stuck)).toContain("check.image");
-    expect(itemHint(item({ kind: "parked_task", reason: "hard_stop", detail: "secret_sweep: key in src/a.go" }))).toBe("");
+  const stuck = (over: Partial<InboxItem> = {}) =>
+    item({ kind: "parked_task", reason: "hard_stop", title: "T1 is parked: hard_stop", detail: "T1: host_exec on CHG-1: build — FAIL (no sandbox image)", ...over });
+
+  it("explains a hard stop for a check that could not run", () => {
+    expect(itemHint(stuck())).toContain("check.image");
+  });
+
+  it("stays silent for anything else, and when the daemon already says how to fix it", () => {
+    expect(itemHint(stuck({ detail: "T1: secret_sweep on CHG-1: key in src/a.go" }))).toBe("");
+    expect(itemHint(stuck({ reason: "fix_rounds_exhausted" }))).toBe("");
+    expect(itemHint(stuck({ detail: "T1: host_exec on CHG-1: no image. Fix: set check.image" }))).toBe("");
+    expect(itemHint(stuck({ detail: "T1 mentioned host_exec in passing, check.image too" }))).toBe("");
     expect(itemHint(item())).toBe("");
   });
 });

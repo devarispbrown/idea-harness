@@ -265,9 +265,49 @@ var (
 	envNameRe        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// Validate is validate for callers outside the package (`idea channel`), so
-// what it writes is what Load would accept.
-func (c IntegrationsConfig) Validate() error { return c.validate() }
+// Validate is what a NEW write (`idea channel`, PUT .../integrations/{name}) must
+// satisfy: everything Load checks, plus the shape of a Slack channel and of the
+// email addresses. Those two are not checked at Load, so a file written before
+// they were checked still loads (and can be repaired); ChannelProblem and
+// AddressProblem report them instead.
+func (c IntegrationsConfig) Validate() error {
+	if err := c.validate(); err != nil {
+		return err
+	}
+	if c.Slack != nil {
+		if p := c.Slack.ChannelProblem(); p != "" {
+			return fmt.Errorf("config: integrations.slack.channel %s", p)
+		}
+	}
+	if c.Email != nil {
+		if p := c.Email.AddressProblem(); p != "" {
+			return fmt.Errorf("config: integrations.email.%s", p)
+		}
+	}
+	return nil
+}
+
+// ChannelProblem is "" for a channel ID (C…, G… or D…) and otherwise why not.
+func (s SlackConfig) ChannelProblem() string {
+	if slackChannelIDRe.MatchString(strings.TrimSpace(s.Channel)) {
+		return ""
+	}
+	return "must be a channel ID (C…, G… or D…; in Slack: channel details, then copy the channel ID), not a #name"
+}
+
+// AddressProblem is "" when to and from are plain email addresses, and otherwise
+// names the field that is not.
+func (e EmailConfig) AddressProblem() string {
+	for _, f := range []struct{ name, addr string }{{"to", e.To}, {"from", e.From}} {
+		if f.addr == "" {
+			continue
+		}
+		if a, err := mail.ParseAddress(f.addr); err != nil || a.Address != f.addr {
+			return f.name + " must be a plain email address like you@example.com"
+		}
+	}
+	return ""
+}
 
 // validate checks what the JSON Schema cannot express: cross-field rules and
 // the shape of Slack IDs. The schema already rejects unknown keys and bad
@@ -276,9 +316,6 @@ func (c IntegrationsConfig) validate() error {
 	if s := c.Slack; s != nil {
 		if strings.TrimSpace(s.Channel) == "" {
 			return fmt.Errorf("config: integrations.slack.channel is required")
-		}
-		if !slackChannelIDRe.MatchString(strings.TrimSpace(s.Channel)) {
-			return fmt.Errorf("config: integrations.slack.channel must be a channel ID (C…, G… or D…; in Slack: channel details, then copy the channel ID), not a #name")
 		}
 		for _, u := range s.AllowedUsers {
 			if !slackUserIDRe.MatchString(u) {
@@ -309,14 +346,6 @@ func (c IntegrationsConfig) validate() error {
 		}
 	}
 	if e := c.Email; e != nil {
-		for _, f := range []struct{ name, addr string }{{"to", e.To}, {"from", e.From}} {
-			if f.addr == "" {
-				continue
-			}
-			if a, err := mail.ParseAddress(f.addr); err != nil || a.Address != f.addr {
-				return fmt.Errorf("config: integrations.email.%s must be a plain email address like you@example.com", f.name)
-			}
-		}
 		if err := checkEnvName("integrations.email.smtp_password_env", e.SMTPPasswordEnv); err != nil {
 			return err
 		}

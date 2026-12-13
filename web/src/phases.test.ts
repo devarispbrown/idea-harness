@@ -227,7 +227,7 @@ describe("nextAction", () => {
   });
 
   it("running while framing is not 'Building'; running with a plan is", () => {
-    expect(nextAction(src("running")).action).not.toMatch(/^Building/);
+    expect(nextAction(src("running")).action).toBe("Working on framing the idea — watch it live.");
     const building: PhaseSource = {
       ...src("running"),
       artifacts: ["idea_brief", "research_brief", "prd", "technical_design", "design_spec", "verification_plan", "execution_plan"].map((kind) => ({ kind, version: 1 })),
