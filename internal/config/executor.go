@@ -68,8 +68,8 @@ type OpenHandsConfig struct {
 	// default (100).
 	MaxIterations int `json:"max_iterations,omitempty" yaml:"max_iterations,omitempty"`
 	// TimeoutSeconds bounds one run, measured from dispatch. When it
-	// expires the run is interrupted on the server. Zero uses the default
-	// (840 s, under the engine's own 15-minute ceiling, as for acp).
+	// expires the run is interrupted on the server. Zero uses one minute
+	// under the engine's attempt limit (840 s by default), as for acp.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
 	// UIURL is an OpenHands web UI that shows this server's conversations,
 	// e.g. https://openhands.example.com. Optional: when set, a run on the
@@ -205,9 +205,10 @@ type ACPConfig struct {
 	// keeps the provider's own name.
 	KeyEnv string `json:"key_env,omitempty" yaml:"key_env,omitempty"`
 	// TimeoutSeconds bounds one prompt turn. When it expires the client sends
-	// session/cancel, waits briefly, then kills the container. Zero uses the
-	// default (840 s: just under the engine's own 15-minute ceiling, so the
-	// agent gets a clean cancel rather than the engine's hard stop).
+	// session/cancel, waits briefly, then kills the container. Zero uses one
+	// minute under the engine's attempt limit (executor.timeout_minutes; 840 s
+	// by default), so the agent gets a clean cancel rather than the engine's
+	// hard stop.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
 }
 
@@ -271,6 +272,19 @@ func ValidateExecutor(e ExecutorConfig) error { return validateExecutorExtras(e)
 // command) are Problems, not load errors: a config that names acp before the
 // image is chosen must still open.
 func validateExecutorExtras(e ExecutorConfig) error {
+	if e.TimeoutMinutes < 0 || e.TimeoutMinutes > MaxAttemptTimeoutMinutes {
+		return fmt.Errorf("config: harness.executor.timeout_minutes must be between 0 and %d", MaxAttemptTimeoutMinutes)
+	}
+	if m := e.TimeoutMinutes; m > 0 {
+		// The agent's own bound must end first, or the engine's hard stop
+		// cuts off its clean cancel.
+		if s := e.ACP.TimeoutSeconds; s >= m*60 {
+			return fmt.Errorf("config: harness.executor.acp.timeout_seconds (%d) must be under executor.timeout_minutes (%d min)", s, m)
+		}
+		if s := e.OpenHands.TimeoutSeconds; s >= m*60 {
+			return fmt.Errorf("config: harness.executor.openhands.timeout_seconds (%d) must be under executor.timeout_minutes (%d min)", s, m)
+		}
+	}
 	if e.ACP.TimeoutSeconds < 0 {
 		return fmt.Errorf("config: harness.executor.acp.timeout_seconds must be >= 0")
 	}

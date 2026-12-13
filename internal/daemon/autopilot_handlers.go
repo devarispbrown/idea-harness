@@ -63,7 +63,7 @@ func releaseErr(err error) error {
 		errors.Is(err, workflow.ErrNotResumable), errors.Is(err, workflow.ErrInitiativeBusy),
 		errors.Is(err, git.ErrReleaseNotMerged), errors.Is(err, git.ErrGHNotFound), errors.Is(err, git.ErrNoRemote),
 		errors.Is(err, workflow.ErrNoInitiativeBranch), errors.Is(err, workflow.ErrAlreadyMerged),
-		errors.Is(err, workflow.ErrNothingToReview), errors.Is(err, workflow.ErrRunNotFinished):
+		errors.Is(err, workflow.ErrNothingToReview), errors.Is(err, workflow.ErrNothingToMerge), errors.Is(err, workflow.ErrRunNotFinished):
 		return preconditionf("%s", err.Error())
 	}
 	return err

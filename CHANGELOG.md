@@ -11,6 +11,22 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **Local models get time to work: `executor.timeout_minutes`.** One agent attempt was capped at a
+  fixed 15 minutes and one model call at 5, so a real autopilot run on a 35B Ollama model failed
+  when its second coding round ran past 15 minutes (it had already spent 13 minutes on the PRD).
+  An attempt now defaults to 60 minutes when the coding model is local (its provider's base URL is
+  loopback: `ollama`, LM Studio, anything on `localhost`) and stays 15 for a hosted one;
+  `executor.timeout_minutes` (0–240) sets it for any model. A call to a local model may take 30
+  minutes. The timeout message names the setting. The `acp` and `openhands` agents' own
+  `timeout_seconds` now default to one minute under that limit (840 s as before for a hosted
+  model) and must be under `executor.timeout_minutes` when both are set. The CLI waits up to an
+  hour on one step (it only stops waiting; the step goes on).
+- **`scripts/autopilot-real.sh`: one real autopilot run with the models you choose.** `--model`
+  sets every role, `--agent-model` the coding agent, `--role <role>=<provider/model>` one role;
+  `--list` prints the installed Ollama models (or another provider's), and with no `--model` on a
+  terminal the script offers them to pick from. It runs on Ollama with no key and no spend, checks
+  the model is installed before starting, and reports `new`, `next`, the release and the
+  project's tests. See [docs/agents.md](docs/agents.md).
 - **`idea doctor` warns about two Docker problems.** When Docker's disk has under 5 GB free or is 95%
   or more used, doctor warns that check and agent containers cannot start and suggests
   `docker builder prune` or `docker image prune` (it never runs them). When the project's check image
@@ -238,6 +254,19 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`idea status` blamed the PRD for an autopilot park.** A task parked after its fix rounds
+  (`fix_rounds_exhausted`), a cap stop (`cap_hit`) and a hard stop (`hard_stop`) all read
+  "Adversarial review did not converge; the PRD is paused … `idea approve` accepts the PRD", while
+  the inbox said a task was parked. Each now names what stopped and points at `idea inbox`.
+- **`idea release approve` said "✓ merged into your branch" when nothing had been built.** A run
+  that failed before any change set applied leaves a release branch with no commits of its own,
+  which git treats as already merged. Approve now refuses with 409, "nothing was built on the
+  release branch, so there is nothing to merge", and says where to look.
+- **`idea setup model ls ollama` no longer offers embedding models.** An embedding-only model such
+  as `nomic-embed-text` was listed as a chat and coding choice, and picking it failed on the first
+  call. The list now leaves out a model whose Ollama capabilities lack `completion` (the web UI's
+  "Load latest models" uses the same list). An Ollama too old to report capabilities keeps every
+  model.
 - **Security: email notifications could carry headers an initiative's author chose.** The subject
   carries the initiative's title, and a CR or LF in it ended the `Subject:` line, so a title such as
   `Habit\r\nBcc: someone@example.com` added a real `Bcc:` (or `Reply-To:`, `Content-Type:`) to the

@@ -85,8 +85,9 @@ func OpenHandsOptionsFrom(ec config.ExecutorConfig, model string) OpenHandsOptio
 
 const (
 	openHandsName = "openhands"
-	// defaultOHTimeout matches acp's: under the engine's 15-minute ceiling,
-	// so the run is interrupted cleanly on the server rather than abandoned.
+	// defaultOHTimeout matches acp's: under the engine's default 15-minute
+	// attempt limit, so the run is interrupted cleanly on the server rather
+	// than abandoned. The engine passes AgentTurnTimeout when unset.
 	defaultOHTimeout       = 840 * time.Second
 	defaultOHMaxIterations = 100
 	// ohCancelSyncTimeout bounds bringing a stopped run's files back.

@@ -30,6 +30,10 @@ var (
 	ErrAlreadyMerged = errors.New("workflow: the release is already merged into the branch it started from, so there is nothing to open a pull request for")
 	// ErrNothingToReview: the branch has no commits the start branch lacks.
 	ErrNothingToReview = errors.New("workflow: the release branch has no commits that the branch it started from lacks, so there is nothing to open a pull request for")
+	// ErrNothingToMerge: nothing was built on the release branch (no change
+	// set applied, no task done), so a branch with no commits of its own is
+	// not "already merged" -- there was never anything to merge.
+	ErrNothingToMerge = errors.New("workflow: nothing was built on the release branch, so there is nothing to merge (`idea status` says why: a failed run retries with `idea run --retry`, a parked task with `idea resolve`)")
 	// ErrRunNotFinished: discarding a release whose run has not ended.
 	ErrRunNotFinished = errors.New("workflow: the run has not finished; a release can be discarded once it is complete or failed")
 )
@@ -396,6 +400,11 @@ func (e *Engine) ApproveRelease(ctx context.Context, initiativeID string, pr boo
 			return nil, err
 		}
 		return &ReleaseApproval{PRURL: url}, nil
+	}
+	if built, err := e.anythingBuilt(ctx, initiativeID); err != nil {
+		return nil, err
+	} else if !built {
+		return nil, ErrNothingToMerge
 	}
 	if merged && !e.hasReleaseWorktree(initiativeID) {
 		return &ReleaseApproval{ReleaseMerge: ReleaseMerge{Merged: true}}, nil

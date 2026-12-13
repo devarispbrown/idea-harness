@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 )
 
 // GeminiProvider calls the Google generative-language API natively (§41).
@@ -28,7 +27,7 @@ func NewGemini(apiKey, baseURL string) *GeminiProvider {
 	return &GeminiProvider{
 		apiKey:  apiKey,
 		baseURL: baseURL,
-		client:  &http.Client{Timeout: 5 * time.Minute},
+		client:  &http.Client{Timeout: callTimeout(baseURL)},
 		caps: Capabilities{
 			StructuredOutput:  true,
 			Tools:             true,

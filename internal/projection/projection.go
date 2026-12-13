@@ -736,6 +736,21 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 			return Guidance{Action: "Re-record verification evidence",
 				Why:      "A requirement was failed after this initiative completed, so it is no longer complete. Re-judge it with `idea verify <REQ> --pass|--waive` (bare `idea verify` only re-runs the gate and records nothing), then `idea run`.",
 				Affected: []string{"Verify"}}
+		case domain.JudgmentFixRoundsExhausted:
+			// Real run 22: a parked task fell through to the PRD message below,
+			// so status said "the PRD is paused … `idea approve`" while the
+			// inbox said TASK-1 was parked.
+			return Guidance{Action: "Look at the parked task",
+				Why:      "Autopilot parked a task it could not finish: its rounds ran out, a round failed the same way as the one before, or a check it needs cannot run. `idea inbox` shows the task and why; `idea show changes` lists what the agent wrote; `idea resolve parked:<TASK-n>` gives it one more round.",
+				Affected: []string{"Build"}}
+		case domain.JudgmentCapHit:
+			return Guidance{Action: "Raise the autopilot cap",
+				Why:      "Autopilot stopped at one of its caps, autopilot.max_rounds_per_release or max_release_minutes (`idea release show` reports rounds and minutes against them). Raise it in harness.yaml; the run resumes when the daemon reloads the config.",
+				Affected: []string{"Build"}}
+		case domain.JudgmentHardStop:
+			return Guidance{Action: "Fix what stopped autopilot",
+				Why:      "Autopilot stopped on something it never retries by itself: a credential in a change, a path outside the project, a command run on the host, or a file whose content does not match its recorded digest. `idea inbox` shows the reason and what to fix.",
+				Affected: []string{"Build"}}
 		case domain.JudgmentBudget:
 			return Guidance{Action: "Raise the spending cap",
 				Why:      "This initiative reached its spending cap and stopped before the next model or agent call. `idea budget` shows the meter; `idea budget <initiative> --set <usd>` raises the cap and returns the initiative to where it stopped.",

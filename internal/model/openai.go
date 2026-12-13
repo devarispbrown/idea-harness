@@ -37,7 +37,7 @@ func NewOpenAICompat(name, apiKey, baseURL string) *OpenAIProvider {
 		name:    name,
 		apiKey:  apiKey,
 		baseURL: baseURL,
-		client:  &http.Client{Timeout: 5 * time.Minute},
+		client:  &http.Client{Timeout: callTimeout(baseURL)},
 		caps: Capabilities{
 			StructuredOutput:  true,
 			Tools:             true,
@@ -216,6 +216,22 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req Request) (Response, e
 		Usage:       Usage{InputTokens: in, OutputTokens: out, CostUSD: cost},
 		ActualModel: actual,
 	}, nil
+}
+
+// Bounds on one model call. A hosted API answers well inside five minutes; a
+// model served on this machine (Ollama, LM Studio, a loopback proxy) can take
+// far longer for one long structured answer -- a 35B Ollama model spent 13
+// minutes writing and reviewing a PRD in a real run.
+const (
+	hostedCallTimeout = 5 * time.Minute
+	localCallTimeout  = 30 * time.Minute
+)
+
+func callTimeout(baseURL string) time.Duration {
+	if isLocalEndpoint(baseURL) {
+		return localCallTimeout
+	}
+	return hostedCallTimeout
 }
 
 // isLocalEndpoint reports whether baseURL is on this machine.

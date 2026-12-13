@@ -138,6 +138,16 @@ Two providers need more than a base URL:
   neither step.
 
   A small local model can be slow and weak at tool use. Larger tasks take longer than the smoke.
+  Local models get longer limits by default: one agent attempt may run 60 minutes instead of 15
+  (`executor.timeout_minutes` sets it, up to 240), and one model call 30 minutes instead of 5.
+  "Local" means the provider's base URL is loopback: the `ollama` preset, or any provider pointed
+  at `localhost`. In a real run a 35B Ollama model spent 13 minutes writing and reviewing the PRD
+  and over 15 minutes on one coding round, which failed the run under the old fixed limit.
+  The pinned Hermes image has no Go (or other project) toolchain, so the agent cannot run the
+  project's tests itself; it writes code by inspection and learns what failed only from the
+  harness's checks between rounds. In real run 22 a 35B Ollama model's two rounds failed the same
+  acceptance tests and the task parked. A stronger model, or an agent image with the toolchain
+  (`--executor acp` with your own image), does better on test-driven tasks.
 
 **Model ids go stale.** On 2026-09-17 Google returned 404 for `gemini-2.5-flash` and
 `gemini-2.5-pro` ("no longer available to new users"), while its model listing still showed them.
@@ -300,8 +310,8 @@ While the turn runs:
 - **Output** — the agent's messages, tool-call titles, permission answers, file writes and stderr —
   feeds the same live view and change-set `agent_output` as the other agents. Thought chunks are
   not kept. Known secret values (the key, MCP `value_env` values) are redacted.
-- **Timeout and cancel.** After `executor.acp.timeout_seconds` (default 840 s, under the engine's
-  15-minute ceiling), or when the run is stopped, the harness sends `session/cancel`, waits 10 s for
+- **Timeout and cancel.** After `executor.acp.timeout_seconds` (default one minute under
+  the engine's attempt limit, `executor.timeout_minutes`: 840 s, or 59 minutes for a local model), or when the run is stopped, the harness sends `session/cancel`, waits 10 s for
   the agent to answer `cancelled`, then kills the container.
 
 **The model.** ACP has no standard way to choose a model, so `executor.model` does two things: it
@@ -514,7 +524,8 @@ conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs
 - **Retries.** Network errors, timeouts, 408/429 and 5xx are retried with exponential backoff
   (up to 5 tries per call; a watcher keeps retrying until the run's timeout). 401/403 and 404 are
   answers, not outages, and are never retried.
-- **Timeout.** `timeout_seconds` (default 840 s, under the engine's own 15-minute ceiling) is
+- **Timeout.** `timeout_seconds` (default one minute under the engine's attempt
+  limit, `executor.timeout_minutes`: 840 s, or 59 minutes for a local model) is
   measured from dispatch; past it the run is interrupted on the server and failed.
 - **The engine lock.** `idea run` holds the engine's lock while it waits on its own run, as it
   does for every kind. Reconciliation and the watchers never take it: they write only their own
@@ -571,6 +582,27 @@ the isolated container and asserts that it produces a real file diff. It is **op
 rather than CI defaults — so it runs manually (workflow_dispatch), not on every push. Setting
 `ACP_IMAGE` and `ACP_COMMAND` (a YAML flow sequence such as `[claude-code-acp]`, optionally
 `ACP_KEY_ENV`) instead runs the same task through an ACP agent.
+
+**A whole autopilot run, any model:** [`scripts/autopilot-real.sh`](../scripts/autopilot-real.sh)
+runs one release end to end on a small Go project in a throwaway state directory (`idea new
+--autopilot`, then `next`, `status`, `inbox`, `run`, `release approve`, and the project's own tests).
+Every model is chosen per run: `--model <provider/model>` for every role, `--agent-model` for the
+coding agent, and `--role <role>=<provider/model>` (repeatable) for one role, such as a hosted
+`adversarial_reviewer` over a local default. `--list [provider]` prints a provider's live models
+(Ollama by default: what is installed), and with no `--model` on a terminal it offers the installed
+Ollama models to pick from. A local Ollama run costs nothing and needs no key:
+
+```bash
+scripts/autopilot-real.sh --list                                # installed Ollama models
+scripts/autopilot-real.sh --model ollama/qwen3.8:latest         # all local, Hermes agent
+scripts/autopilot-real.sh --model ollama/qwen3.8:latest \
+  --role adversarial_reviewer=anthropic/claude-sonnet-5 --cap 1   # local, one hosted reviewer
+```
+
+The agent is Hermes unless `--executor acp --acp-image … --acp-command …` names an ACP agent.
+`--cap` (default $2) bounds hosted spend; `--minutes` defaults to 90 for an Ollama agent and 30
+otherwise. `auto_merge` is off unless `--auto-merge`, so the run stops at the release and the
+script approves it. It is not part of `make ci`.
 
 ## Watching and stopping a run
 

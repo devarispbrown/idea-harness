@@ -14,9 +14,11 @@ const (
 	// operationPollInterval is how often the --until-human loop asks whether the
 	// step it started has finished.
 	operationPollInterval = 500 * time.Millisecond
-	// operationTimeout bounds one automatable step. A model-backed advance can
-	// legitimately take minutes; hanging forever is what this prevents.
-	operationTimeout = 15 * time.Minute
+	// operationTimeout bounds how long the CLI waits on one automatable step
+	// (the step itself goes on; this only stops waiting). A hosted model's
+	// step takes minutes; a local model's (Ollama on a laptop) took 13 minutes
+	// to write and review one PRD in a real run, so the wait allows an hour.
+	operationTimeout = 60 * time.Minute
 
 	// maxAutomaticSteps stops a loop that keeps being handed the same action
 	// without the initiative moving.
@@ -233,9 +235,10 @@ func waitForOperation(c *client, projectID, iniID, opID string, stdout io.Writer
 		}
 		// A model call that hangs is indistinguishable from one that is merely
 		// slow, and both looked like `working…` forever. The provider client
-		// allows 5 minutes per attempt and the engine retries three times, so a
-		// black-holing endpoint produces ~15 minutes of total silence before
-		// anything is written anywhere the user looks.
+		// allows 5 minutes per attempt (30 for a local model) and the engine
+		// retries three times, so a black-holing endpoint produces ~15 minutes
+		// (~90 locally) of total silence before anything is written anywhere
+		// the user looks -- hence these progress notes.
 		if now := time.Now(); now.After(nextNote) {
 			label := "still working…"
 			if op.Stage != "" {
