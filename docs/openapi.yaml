@@ -1352,6 +1352,8 @@ paths:
         (a bot) presents `{"token","brief"}` to create a draft initiative in the token's project. The
         pipeline does not start — the draft waits for a human to open it and Start it. Every refusal
         is the same 401, so the route reveals nothing about which tokens or projects exist.
+        While the project's `harness.yaml` does not load it answers 422 with the config error and creates nothing,
+        like `POST /initiatives`; the caller can retry once the file is fixed.
       security: []
       requestBody:
         required: true
@@ -1385,6 +1387,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "422": { $ref: "#/components/responses/ConfigInvalid" }
         "500": { $ref: "#/components/responses/InternalError" }
 
   /api/v1/projects/{projectId}/capture-tokens:

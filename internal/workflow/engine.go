@@ -737,6 +737,13 @@ func (e *Engine) resolveModelSpec(roleName string) string {
 	return resolveModelSpecFor(snap.cfg, snap.registry, roleName)
 }
 
+// ReviewerIsLocal reports whether the adversarial reviewer's model is served on
+// this machine, which needs a longer bound than a hosted one.
+func (e *Engine) ReviewerIsLocal() bool {
+	snap := e.snapshotConfig()
+	return snap.cfg.ModelIsLocal(resolveModelSpecFor(snap.cfg, snap.registry, RoleAdversarialReviewer))
+}
+
 func resolveModelSpecFor(cfg config.HarnessConfig, registry *model.Registry, roleName string) string {
 	if m := cfg.Models[roleName]; m != "" {
 		return m

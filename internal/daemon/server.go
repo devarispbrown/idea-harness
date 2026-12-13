@@ -331,7 +331,9 @@ func (s *Server) Handler() http.Handler {
 // is broken: every write that does work on the config -- an initiative step, a
 // change-set review or apply, an answer, a finding disposition, a steer, an
 // automation run. Settings that write harness.yaml (one may be the fix),
-// comments, push bookkeeping and capture tokens stay open.
+// comments, push bookkeeping and capture tokens stay open. Capture itself
+// (POST /capture, which names its project by token, not by path) is refused in
+// createDraft, like an initiative created by hand.
 func configWriteBlocked(tail string) bool {
 	for _, p := range []string{"initiatives", "change-sets/", "decisions/", "questions/", "findings/", "runs/", "assertions/"} {
 		if strings.HasPrefix(tail, p) {
@@ -339,6 +341,15 @@ func configWriteBlocked(tail string) bool {
 		}
 	}
 	return strings.HasPrefix(tail, "automations/") && strings.HasSuffix(tail, "/run")
+}
+
+// brokenConfigError is the 422 body for new work refused while harness.yaml
+// does not load.
+func brokenConfigError(pr *projectRuntime, cerr error) error {
+	msg := strings.ReplaceAll(cerr.Error(), pr.rootPath+string(filepath.Separator), "")
+	return &config.ParseError{File: ".idea-harness/harness.yaml",
+		Msg: "it no longer loads, so no new work starts until it is fixed (`idea config validate` names the problem; " +
+			"the daemon is still using the previous config): " + msg}
 }
 
 // configGuard refuses initiative work while the project's harness.yaml does
@@ -364,10 +375,7 @@ func (s *Server) configGuard(next http.Handler) http.Handler {
 			return
 		}
 		if cerr := s.rt.configBroken(pr); cerr != nil {
-			msg := strings.ReplaceAll(cerr.Error(), pr.rootPath+string(filepath.Separator), "")
-			s.writeErr(w, http.StatusUnprocessableEntity, &config.ParseError{File: ".idea-harness/harness.yaml",
-				Msg: "it no longer loads, so no new work starts until it is fixed (`idea config validate` names the problem; " +
-					"the daemon is still using the previous config): " + msg})
+			s.writeErr(w, http.StatusUnprocessableEntity, brokenConfigError(pr, cerr))
 			return
 		}
 		next.ServeHTTP(w, r)

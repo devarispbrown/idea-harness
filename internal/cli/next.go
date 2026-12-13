@@ -343,11 +343,27 @@ func reportNextAction(c *client, projectID, iniID string, step nextStep, note st
 	if err := renderNextAction(step, stdout); err != nil {
 		return err
 	}
+	if err := reviewGateError(step); err != nil {
+		return err
+	}
 	// Outcome drift is something to know while taking the next step --
 	// most of all once the initiative is `done` and its metrics are the
 	// only thing still moving. Never a step of its own.
 	printOutcomeNote(c, projectID, iniID, "", stdout)
 	return nil
+}
+
+// reviewGateError is the exit status for a run that stopped at a change set
+// waiting for a person's review: exit 5 (gate_unmet), as docs/cli.md promises
+// for a run that ended on something a person decides. It exited 0, so a script
+// read a run that stopped for review as finished. nil for any other step.
+func reviewGateError(step nextStep) error {
+	id, ok := strings.CutPrefix(step.Action, "review ")
+	if !ok {
+		return nil
+	}
+	return &cliError{kind: kindGateUnmet, err: fmt.Errorf("stopped at a change set that waits for your review: %s", id),
+		hint: "`idea approve " + id + "` approves it (or `idea approve " + id + " --accept-findings`); `idea inbox` lists everything that needs you"}
 }
 
 // renderNextAction prints the guidance for a step nothing will take on its own.

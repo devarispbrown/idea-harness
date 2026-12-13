@@ -79,7 +79,7 @@ func TestApprovalContextOutlivesTheClientButNotTheDaemon(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
-	ctx, cancel := rt.detachedContext()
+	ctx, cancel := rt.detachedContext(false)
 	defer cancel()
 	select {
 	case <-ctx.Done():

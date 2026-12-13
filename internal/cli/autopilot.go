@@ -331,7 +331,10 @@ func attachAutopilot(c *client, projectID, iniID string, stdout, stderr io.Write
 			return nerr
 		}
 		fmt.Fprintln(stdout, muted(termSafe(st.Why)))
-		return renderNextAction(step, stdout)
+		if err := renderNextAction(step, stdout); err != nil {
+			return err
+		}
+		return reviewGateError(step)
 	}
 	if err != nil {
 		return err

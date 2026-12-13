@@ -172,6 +172,10 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 type apTaskState struct {
 	Code   string
 	Rounds int
+	// Open: the newest round began and has no result yet. A round that is
+	// begun again while still open was interrupted (the daemon stopped
+	// mid-attempt) and is not counted twice.
+	Open   bool
 	Parked bool
 	// Satisfied: autopilot closed the task as satisfied with nothing to change.
 	Satisfied  bool
@@ -219,10 +223,19 @@ func apFold(entries []apEntry) apState {
 	for _, en := range entries {
 		switch en.Type {
 		case apEvRound:
-			task(en.Rec).Rounds++
+			t := task(en.Rec)
+			if t.Open {
+				// The earlier attempt never got a result: it was cut off, not
+				// spent, so it must not use up one of the task's rounds.
+				t.Rounds--
+				st.TotalRounds--
+			}
+			t.Open = true
+			t.Rounds++
 			st.TotalRounds++
 		case apEvResult:
 			t := task(en.Rec)
+			t.Open = false
 			if en.Rec.Outcome == apOutcomeApplied {
 				t.Last = nil
 			} else {
@@ -231,6 +244,7 @@ func apFold(entries []apEntry) apState {
 		case apEvSatisfied:
 			if en.Rec.TaskID != "" {
 				t := task(en.Rec)
+				t.Open = false
 				t.Satisfied, t.Last = true, nil
 			}
 		case apEvPark:
@@ -239,6 +253,7 @@ func apFold(entries []apEntry) apState {
 				continue
 			}
 			t := task(en.Rec)
+			t.Open = false
 			t.Parked, t.ParkReason, t.ParkWhy = true, en.Rec.Reason, en.Rec.Why
 		case apEvUnpark:
 			if en.Rec.TaskID == "" {
@@ -247,6 +262,7 @@ func apFold(entries []apEntry) apState {
 			}
 			t := task(en.Rec)
 			t.Parked, t.Satisfied, t.Rounds, t.Last, t.Limit = false, false, 0, nil, en.Rec.Round
+			t.Open = false
 		case apEvReplan:
 			st.Replans++
 		case apEvPaused:
