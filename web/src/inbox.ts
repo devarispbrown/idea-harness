@@ -62,3 +62,14 @@ export function inboxCountText(n: number): string {
 export function itemActions(item: InboxItem): NonNullable<InboxItem["actions"]> {
   return item.actions ?? [];
 }
+
+// itemHint is a one-line fix for an item whose only action ("Give it one more
+// round") cannot help on its own. A hard stop for a check that could not run
+// (no sandbox image, Docker unavailable) is a setup problem, not the code's:
+// another round fails the same way until the setup is fixed.
+export function itemHint(item: InboxItem): string {
+  if (item.kind !== "parked_task") return "";
+  const text = `${item.title}\n${item.detail ?? ""}\n${item.reason ?? ""}`;
+  if (!/host_exec|no sandbox image|sandbox unavailable|check\.image/i.test(text)) return "";
+  return "This is a setup problem, not the code: the checks cannot run. Pin check.image in harness.yaml to a toolchain image (for example golang:1.25 or node:22) and make sure Docker is running, then give it one more round.";
+}

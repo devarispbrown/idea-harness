@@ -374,7 +374,16 @@ export function nextAction(src: PhaseSource): { action: string; command?: string
     case "failed":
       return { action: "Re-run the failed step.", command: "idea run --retry" };
     case "running":
-      return { action: "Building — watch it live.", command: "idea watch" };
+      // "Building" is only true once there is a plan; a run during framing,
+      // the PRD or design is that phase's work (UX pass P3-5).
+      {
+        const phase = currentPhase(src);
+        const started = src.changeSets.length > 0 || src.tasks.some((t) => t.status !== "pending");
+        if (phase === "build" || phase === "verify" || (phase === "plan" && started)) {
+          return { action: "Building — watch it live.", command: "idea watch" };
+        }
+        return { action: `Working on ${PHASE_LABELS[phase].toLowerCase()} — watch it live.`, command: "idea watch" };
+      }
     case "needs_human_judgment":
       switch (src.judgmentReason) {
         case "plan_gate":

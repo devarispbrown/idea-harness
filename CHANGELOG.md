@@ -349,6 +349,18 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   was journaled before the attempt began, so after a restart the interrupted attempt counted
   against `max_rounds_per_task` and the release cap. A round begun again with no result in between
   is counted once.
+- **Web UI leftovers from the UX pass.** The shell budget meter refreshes the moment a cap is
+  saved on Build instead of showing the old cap until its next poll. A refused Approve (a 400/409)
+  shows its reason in the commit bar instead of an unhandled rejection, and a disabled Approve no
+  longer looks like the green primary action. The Revise PRD line no longer says unanswered
+  questions "use the recommendation" (only a decision has one), and says why Approve is held. The
+  Now/Next strip says "Working on the PRD" rather than "Building" before a plan exists. The
+  sidebar's "Needs you elsewhere" count is the Inbox's own. **Add verify task** says which task it
+  added. A hard-stopped task whose checks could not run (no `check.image`, Docker down) now says
+  to set `check.image` rather than only offering another round. A pasted document with a `#`
+  heading takes it as its title instead of "untitled". The Explore grounding copy no longer
+  claims images are redacted (they are not; see the security model). `docs/ui.md` documents the
+  Git, Review rigor and Secret exemptions cards.
 - **`idea status` blamed the PRD for an autopilot park.** A task parked after its fix rounds
   (`fix_rounds_exhausted`), a cap stop (`cap_hit`) and a hard stop (`hard_stop`) all read
   "Adversarial review did not converge; the PRD is paused … `idea approve` accepts the PRD", while

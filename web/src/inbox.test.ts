@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InboxItem } from "./autopilotApi";
 import { inboxActionError, inboxActionPath, needsAnswer, withAnswer } from "./autopilotApi";
-import { INBOX_EMPTY, inboxCountText, itemActions, kindLabel, sortInbox } from "./inbox";
+import { INBOX_EMPTY, inboxCountText, itemActions, itemHint, kindLabel, sortInbox } from "./inbox";
 
 const item = (over: Partial<InboxItem> = {}): InboxItem => ({
   id: "decision:DEC-1",
@@ -115,5 +115,14 @@ describe("inbox", () => {
   it("accepts an action path with or without the /api/v1 prefix", () => {
     expect(inboxActionPath("/api/v1/projects/p/initiatives/i/autopilot/resume")).toBe("/projects/p/initiatives/i/autopilot/resume");
     expect(inboxActionPath("/projects/p/initiatives/i/autopilot/resume")).toBe("/projects/p/initiatives/i/autopilot/resume");
+  });
+});
+
+describe("itemHint", () => {
+  it("explains a hard stop for a check that could not run, and only that", () => {
+    const stuck = item({ kind: "parked_task", reason: "hard_stop", title: "T1 is parked: hard_stop", detail: "T1: host_exec: no sandbox image" });
+    expect(itemHint(stuck)).toContain("check.image");
+    expect(itemHint(item({ kind: "parked_task", reason: "hard_stop", detail: "secret_sweep: key in src/a.go" }))).toBe("");
+    expect(itemHint(item())).toBe("");
   });
 });

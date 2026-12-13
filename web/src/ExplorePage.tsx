@@ -127,9 +127,9 @@ export default function ExplorePage({
       <div className="doc-eyebrow" style={{ marginTop: 22 }}>Grounding</div>
       <p className="grounding-desc">
         Your own material, injected into design, planning, and PRD revisions. Text and documents
-        are credential-swept and redacted on ingest, and never fed to a model or served back
-        unredacted. Images are described by a vision model instead — the description, not the
-        pixels, is what reaches the design agents.
+        are credential-swept and redacted on ingest. Images are not: they are stored and served as
+        uploaded and sent unredacted to a vision model, whose description (not the pixels) is what
+        reaches the design agents. Do not upload a screenshot that shows a secret.
       </p>
       <section className="grounding-card">
         {docs.map((d) => {

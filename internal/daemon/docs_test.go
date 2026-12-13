@@ -117,6 +117,14 @@ func TestAddDocJSONPasteDefaultsTitle(t *testing.T) {
 	var doc domain.ContextDoc
 	json.NewDecoder(resp.Body).Decode(&doc)
 	resp.Body.Close()
+	if doc.Title != "PRD" {
+		t.Fatalf("title = %q, want the first heading %q", doc.Title, "PRD")
+	}
+
+	resp = doReq(t, http.MethodPost, ts.URL+"/api/v1/projects/"+projectID+"/initiatives/"+iniID+"/docs", token, "", `{"content":"just text, no heading","kind":"prd"}`)
+	doc = domain.ContextDoc{}
+	json.NewDecoder(resp.Body).Decode(&doc)
+	resp.Body.Close()
 	if doc.Title != "untitled" {
 		t.Fatalf("title = %q, want %q", doc.Title, "untitled")
 	}

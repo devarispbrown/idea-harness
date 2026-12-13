@@ -40,7 +40,20 @@ export function openItemsNote(status: string, nextVersion: number, judgmentReaso
   }
   return status === "needs_human_judgment" && judgmentReason === "prd_review"
     ? `then the PRD revises to v${nextVersion} and Design unlocks`
-    : "Optional: unanswered items use the recommendation";
+    : "Optional: a decision you leave open uses its recommendation; questions have none";
+}
+
+// reviseExplanation is the commit-bar line next to "Revise PRD". Only a
+// decision carries a recommendation (a question has none), so the count of
+// items that "use the recommendation" is the decisions that have one -- the
+// old "N unresolved will use the recommendation" counted questions and
+// findings too and contradicted the "questions carry no recommendation" note.
+export function reviseExplanation(withRecommendation: number, openCount: number): string {
+  if (openCount === 0) return "All resolved — regenerate the PRD.";
+  if (withRecommendation === 0) return `${openCount} open; none has a recommendation, so the revision uses what you have answered.`;
+  const rest = openCount - withRecommendation;
+  return `${withRecommendation} unanswered decision${withRecommendation === 1 ? "" : "s"} will use ${withRecommendation === 1 ? "its" : "their"} recommendation` +
+    (rest > 0 ? `; ${rest} other${rest === 1 ? "" : "s"} ha${rest === 1 ? "s" : "ve"} none.` : ".");
 }
 
 // planTaskActions says which task controls Plan offers. Once the plan is

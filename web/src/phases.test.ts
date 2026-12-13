@@ -226,6 +226,17 @@ describe("nextAction", () => {
     verifiedRequirements: 0,
   });
 
+  it("running while framing is not 'Building'; running with a plan is", () => {
+    expect(nextAction(src("running")).action).not.toMatch(/^Building/);
+    const building: PhaseSource = {
+      ...src("running"),
+      artifacts: ["idea_brief", "research_brief", "prd", "technical_design", "design_spec", "verification_plan", "execution_plan"].map((kind) => ({ kind, version: 1 })),
+      tasks: [{ status: "in_progress" }],
+      changeSets: [{ status: "review_required" }],
+    };
+    expect(nextAction(building).action).toMatch(/^Building/);
+  });
+
   it("failed → retry, not start-over", () => {
     const n = nextAction(src("failed"));
     expect(n.command).toBe("idea run --retry");

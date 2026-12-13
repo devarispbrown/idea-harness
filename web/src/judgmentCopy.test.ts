@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { openItemsNote, planTaskActions, planTaskEditable, showsRevisePrd } from "./judgmentCopy";
+import { reviseExplanation, openItemsNote, planTaskActions, planTaskEditable, showsRevisePrd } from "./judgmentCopy";
 
 describe("showsRevisePrd", () => {
   it("shows only for prd_review", () => {
@@ -104,5 +104,14 @@ describe("planTaskEditable", () => {
   // plan still showed live Edit/Delete controls.
   it("is not editable once the initiative is complete", () => {
     expect(planTaskEditable("complete")).toBe(false);
+  });
+});
+
+describe("reviseExplanation", () => {
+  it("never says a question or finding uses a recommendation", () => {
+    expect(reviseExplanation(2, 2)).toBe("2 unanswered decisions will use their recommendation.");
+    expect(reviseExplanation(1, 3)).toContain("2 others have none");
+    expect(reviseExplanation(0, 2)).toContain("none has a recommendation");
+    expect(reviseExplanation(0, 0)).toContain("All resolved");
   });
 });

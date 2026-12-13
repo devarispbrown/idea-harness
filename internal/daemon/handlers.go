@@ -2957,6 +2957,21 @@ func (s *Server) ingestImageDoc(r *http.Request, pr *projectRuntime, ini domain.
 	return doc, nil
 }
 
+// firstHeading returns the text of the first Markdown ATX heading in content,
+// or "" when there is none.
+func firstHeading(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "#") {
+			continue
+		}
+		if h := strings.TrimSpace(strings.TrimLeft(line, "#")); h != "" {
+			return h
+		}
+	}
+	return ""
+}
+
 // ingestDoc applies the shared ingest pipeline (cap check + ingestTextDoc) for
 // the /docs handler. It returns an ingestError for user rejections and a plain
 // error for internal failures.
@@ -2989,6 +3004,11 @@ func (pr *projectRuntime) ingestTextDoc(ctx context.Context, iniID, content, kin
 	kind = truncateRunes(pr.redactor.RedactString(strings.TrimSpace(kind)), 64)
 	if kind == "" {
 		kind = "other"
+	}
+	if strings.TrimSpace(title) == "" {
+		// A paste carries no filename; its own first heading is the title
+		// (it was "untitled" despite a "# heading").
+		title = firstHeading(content)
 	}
 	title = truncateRunes(pr.redactor.RedactString(strings.TrimSpace(title)), 200)
 	if title == "" {

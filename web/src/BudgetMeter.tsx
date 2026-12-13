@@ -13,6 +13,10 @@ import {
   type BudgetStatus,
 } from "./budget";
 
+// BUDGET_CHANGED is fired on window when a cap is saved, so every meter on
+// the page reloads at once.
+const BUDGET_CHANGED = "idea:budget-changed";
+
 // BudgetMeter is the spending-cap meter (GET .../initiatives/{id}/budget).
 //
 // variant "shell" is the compact strip the app shell shows on every phase,
@@ -50,8 +54,18 @@ export default function BudgetMeter({
   useEffect(() => {
     load();
     const id = setInterval(load, variant === "shell" ? 10000 : 5000);
-    return () => clearInterval(id);
-  }, [load, variant]);
+    // A cap saved on Build refreshes the shell meter now rather than at its
+    // next 10s poll (it showed the old cap, even "stopped", until then).
+    const onChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ initiativeId?: string }>).detail;
+      if (!detail?.initiativeId || detail.initiativeId === initiativeId) load();
+    };
+    window.addEventListener(BUDGET_CHANGED, onChanged);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener(BUDGET_CHANGED, onChanged);
+    };
+  }, [load, variant, initiativeId]);
 
   if (variant === "shell") {
     if (!showInShell(budget) || !budget) return null;
@@ -81,6 +95,7 @@ export default function BudgetMeter({
     try {
       const res = await put<{ budget: BudgetStatus; resumed: boolean }>(resource(projectId, initiativeId, "budget"), body);
       setBudget(res.budget);
+      window.dispatchEvent(new CustomEvent(BUDGET_CHANGED, { detail: { initiativeId } }));
       setCapText("");
       setSaved(
         res.resumed
