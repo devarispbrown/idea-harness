@@ -105,6 +105,21 @@ func TestBuildGuidanceGateStops(t *testing.T) {
 	}
 }
 
+// An autopilot park is about a task or a cap, never the PRD: real run 22's
+// parked TASK-1 read "the PRD is paused … `idea approve` accepts the PRD".
+func TestBuildGuidanceAutopilotParks(t *testing.T) {
+	for reason, action := range map[domain.JudgmentReason]string{
+		domain.JudgmentFixRoundsExhausted: "Look at the parked task",
+		domain.JudgmentCapHit:             "Raise the autopilot cap",
+		domain.JudgmentHardStop:           "Fix what stopped autopilot",
+	} {
+		g := BuildGuidance(domain.Initiative{Status: domain.InitiativeNeedsHumanJudgment, JudgmentReason: reason}, Understanding{}, nil, false)
+		if g.Action != action || strings.Contains(g.Why, "PRD") || !strings.Contains(g.Why, "idea inbox") {
+			t.Errorf("%s: guidance = %+v; want %q, pointing at the inbox and not the PRD", reason, g, action)
+		}
+	}
+}
+
 // A park's status carries its reason ("needs_human_judgment:plan_gate"). The
 // title used to fall back to "Phase completed: <raw>", which the UI then put
 // behind its own "Phase completed" badge.

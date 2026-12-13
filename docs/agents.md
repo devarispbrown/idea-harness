@@ -143,6 +143,11 @@ Two providers need more than a base URL:
   "Local" means the provider's base URL is loopback: the `ollama` preset, or any provider pointed
   at `localhost`. In a real run a 35B Ollama model spent 13 minutes writing and reviewing the PRD
   and over 15 minutes on one coding round, which failed the run under the old fixed limit.
+  The pinned Hermes image has no Go (or other project) toolchain, so the agent cannot run the
+  project's tests itself; it writes code by inspection and learns what failed only from the
+  harness's checks between rounds. In real run 22 a 35B Ollama model's two rounds failed the same
+  acceptance tests and the task parked. A stronger model, or an agent image with the toolchain
+  (`--executor acp` with your own image), does better on test-driven tasks.
 
 **Model ids go stale.** On 2026-09-17 Google returned 404 for `gemini-2.5-flash` and
 `gemini-2.5-pro` ("no longer available to new users"), while its model listing still showed them.

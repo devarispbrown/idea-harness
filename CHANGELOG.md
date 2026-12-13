@@ -252,6 +252,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **`idea status` blamed the PRD for an autopilot park.** A task parked after its fix rounds
+  (`fix_rounds_exhausted`), a cap stop (`cap_hit`) and a hard stop (`hard_stop`) all read
+  "Adversarial review did not converge; the PRD is paused … `idea approve` accepts the PRD", while
+  the inbox said a task was parked. Each now names what stopped and points at `idea inbox`.
 - **`idea release approve` said "✓ merged into your branch" when nothing had been built.** A run
   that failed before any change set applied leaves a release branch with no commits of its own,
   which git treats as already merged. Approve now refuses with 409, "nothing was built on the

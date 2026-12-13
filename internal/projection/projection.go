@@ -736,6 +736,21 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 			return Guidance{Action: "Re-record verification evidence",
 				Why:      "A requirement was failed after this initiative completed, so it is no longer complete. Re-judge it with `idea verify <REQ> --pass|--waive` (bare `idea verify` only re-runs the gate and records nothing), then `idea run`.",
 				Affected: []string{"Verify"}}
+		case domain.JudgmentFixRoundsExhausted:
+			// Real run 22: a parked task fell through to the PRD message below,
+			// so status said "the PRD is paused … `idea approve`" while the
+			// inbox said TASK-1 was parked.
+			return Guidance{Action: "Look at the parked task",
+				Why:      "Autopilot parked a task whose fix rounds failed the same way each time. `idea inbox` shows the task and what failed; `idea show changes` lists what the agent wrote; `idea resolve parked:<TASK-n>` gives it one more round.",
+				Affected: []string{"Build"}}
+		case domain.JudgmentCapHit:
+			return Guidance{Action: "Raise the autopilot cap",
+				Why:      "Autopilot stopped at one of its caps (autopilot.max_rounds_per_release or max_release_minutes). `idea inbox` says which; raise it in harness.yaml, then `idea resolve` the item and the run carries on.",
+				Affected: []string{"Build"}}
+		case domain.JudgmentHardStop:
+			return Guidance{Action: "Fix what stopped autopilot",
+				Why:      "Autopilot stopped on something it never retries by itself: a credential in a change, a path outside the project, a host command, or a broken check environment. `idea inbox` shows the reason and what to fix.",
+				Affected: []string{"Build"}}
 		case domain.JudgmentBudget:
 			return Guidance{Action: "Raise the spending cap",
 				Why:      "This initiative reached its spending cap and stopped before the next model or agent call. `idea budget` shows the meter; `idea budget <initiative> --set <usd>` raises the cap and returns the initiative to where it stopped.",
