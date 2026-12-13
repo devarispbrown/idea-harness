@@ -41,6 +41,27 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **Docs:** `review.max_cost_usd` reset rules no longer contradict (a config reload keeps the
   running total; only a daemon restart zeroes it), and an unset `default_model` is documented as the
   runtime behaves (first configured provider, alphabetically; demo only with no providers).
+- **CLI gaps from the UX audit.**
+  - `idea show change CHG-n` names the task (code and title) and lists the files; `--diff` prints
+    the unified diff before you approve. `--export` on a change set is refused instead of ignored.
+  - `idea show tasks` shows each task's newest change set, not its first.
+  - `idea show prd` and `idea status` list the current requirement codes; verifying a removed
+    requirement says it was removed by a PRD revision and names the current codes. The engine's
+    `workflow:` prefix no longer shows in error messages.
+  - `idea daemon stop` on a stopped daemon is a success (exit 0). `idea approve PRD` on an already
+    approved PRD exits 4 like `approve PLAN` (an applied or applying change set stays a success:
+    autopilot may have applied it) and names the initiative it approved.
+  - `idea help <command>` shows that command's help; `help` output links the docs by URL;
+    `idea setup model bogus` hints `idea setup model --help`.
+  - `idea doctor` blames "in use" only for an address in use; permission and other listen errors
+    say what they are. `idea init` help no longer claims autopilot outside a git repository.
+  - `idea new --doc <missing>` and `idea init <missing dir>` exit 2 (bad input).
+  - After `idea reject CHG-n`, status says a person rejected it (with their note) instead of
+    blaming a check or the review. `idea show plan` before planning points at `idea run`.
+  - `idea watch --json` with autopilot off prints a short "autopilot is off" object, not an empty
+    autopilot report. `idea inbox` lists in the web UI's order (approvals first). A review/apply
+    step that needs a full change-set id shows its CHG-n. The open-questions note no longer says
+    "quick rigor". `idea verify REQ-n` without a verdict says it recorded nothing.
 
 ### Added
 

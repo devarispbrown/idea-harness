@@ -364,7 +364,14 @@ func cmdSetup(a cmdArgs, stdout, stderr io.Writer) error {
 	default:
 		return usageErrorf("usage: idea setup <model|key|env|executor> …")
 	}
-	return runQuiet(append(prefix, a.positional...), stdout, stderr)
+	err := runQuiet(append(prefix, a.positional...), stdout, stderr)
+	// The delegated command's parse hint names its own (deprecated) spelling,
+	// `idea model --help`; point at the one the user typed.
+	var ce *cliError
+	if errors.As(err, &ce) && ce.kind == kindUsage && strings.HasPrefix(ce.hint, "`idea ") && strings.HasSuffix(ce.hint, " --help` shows its arguments and flags") {
+		ce.hint = "`idea setup " + a.sub + " --help` shows its arguments and flags"
+	}
+	return err
 }
 
 func isChangeRef(s string) bool { return strings.HasPrefix(strings.ToUpper(s), "CHG-") }
@@ -477,7 +484,10 @@ func cmdShow(a cmdArgs, stdout, stderr io.Writer) error {
 		kind = "prd" // `idea export` with no kind was the PRD
 	}
 	if kind == "" {
-		return usageErrorf("usage: idea show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]")
+		return usageErrorf("usage: idea show <prd|plan|tasks|explain|change|diff> [--export] [--diff] [<initiative>]")
+	}
+	if a.has("--diff") && kind != "change" && kind != "changes" {
+		return usageErrorf("--diff goes with a change set: `idea show change CHG-n --diff`")
 	}
 	rendered := func(what string) error {
 		if a.has("--json") {
@@ -509,6 +519,9 @@ func cmdShow(a cmdArgs, stdout, stderr io.Writer) error {
 	case "diff":
 		return cmdDiff(cmdArgs{positional: rest, flags: a.flags}, stdout, stderr)
 	case "change", "changes":
+		if export {
+			return usageErrorf("--export does not apply to change sets; `idea show change CHG-n --diff` prints the code diff")
+		}
 		if len(rest) > 0 && isChangeRef(rest[0]) {
 			return cmdChange(cmdArgs{positional: rest[:1], flags: a.flags}, stdout, stderr)
 		}

@@ -245,17 +245,92 @@ func cmdChange(a cmdArgs, stdout, stderr io.Writer) error {
 		return dumpJSON(stdout, cs)
 	}
 	fmt.Fprintln(stdout, heading("Change Set "+code(cs.HumanID)))
-	fmt.Fprintf(stdout, "  %s %s\n", muted("status:"), cs.Status)
+	fmt.Fprintf(stdout, "  %s %s\n", muted("status:"), changeSetReviewStatusLabel(cs))
 	if cs.TaskID != "" {
-		fmt.Fprintf(stdout, "  %s %s\n", muted("task:"), cs.TaskID)
-	}
-	if cs.PatchDigest != "" {
-		fmt.Fprintf(stdout, "  %s %s\n", muted("patch:"), cs.PatchDigest)
+		fmt.Fprintf(stdout, "  %s %s\n", muted("task:"), changeSetTaskLabel(c, projectID, cs))
 	}
 	if cs.GitCommitSHA != "" {
 		fmt.Fprintf(stdout, "  %s %s\n", muted("commit:"), cs.GitCommitSHA)
 	}
+	// The diff is what a person approves, so it is fetched for the plain view
+	// too (the file list), and printed whole with --diff. A failure here is a
+	// note, not an error: the record above is still true.
+	var diff cliChangeDiff
+	if err := c.do("GET", changeSetResource(projectID, cs.ID, "diff"), nil, &diff); err != nil {
+		fmt.Fprintf(stdout, "  %s unavailable (%v)\n", muted("diff:"), err)
+		return nil
+	}
+	fmt.Fprintf(stdout, "  %s %d file(s)\n", muted("files:"), diff.TotalFiles)
+	for _, f := range diff.Files {
+		fmt.Fprintf(stdout, "    %-8s %s\n", f.ChangeType, f.Path)
+	}
+	if diff.Truncated {
+		fmt.Fprintf(stdout, "    %s\n", muted(fmt.Sprintf("… the first %d of %d files", len(diff.Files), diff.TotalFiles)))
+	}
+	if flags.has("--diff") {
+		fmt.Fprintln(stdout)
+		fmt.Fprint(stdout, diff.Patch)
+		if diff.Patch != "" && !strings.HasSuffix(diff.Patch, "\n") {
+			fmt.Fprintln(stdout)
+		}
+	} else if diff.TotalFiles > 0 {
+		fmt.Fprintf(stdout, "\n%s\n", muted("`idea show change "+cs.HumanID+" --diff` prints the diff."))
+	}
 	return nil
+}
+
+// cliChangeDiff mirrors the change-set diff endpoint's response.
+type cliChangeDiff struct {
+	Patch string `json:"patch"`
+	Files []struct {
+		Path       string `json:"path"`
+		ChangeType string `json:"change_type"`
+	} `json:"files"`
+	TotalFiles int  `json:"total_files"`
+	Truncated  bool `json:"truncated"`
+}
+
+// changeSetTaskLabel names a change set's task by code and title rather than
+// the raw id; it falls back to the id when the task list cannot be read.
+func changeSetTaskLabel(c *client, projectID string, cs cliChangeSet) string {
+	if cs.InitiativeID != "" {
+		if tasks, err := fetchTasks(c, projectID, cs.InitiativeID); err == nil {
+			for _, t := range tasks {
+				if t.ID == cs.TaskID {
+					return t.Code + " " + t.Title
+				}
+			}
+		}
+	}
+	return cs.TaskID
+}
+
+// newestChangeSetByTask maps each task id to its newest change set: the latest
+// created_at, and for a tie the highest CHG number. The API lists oldest
+// first, so taking the first seen showed a long-superseded change set beside a
+// task whose newest one was awaiting approval.
+func newestChangeSetByTask(changes []cliChangeSet) map[string]cliChangeSet {
+	out := map[string]cliChangeSet{}
+	for _, cs := range changes {
+		if cs.TaskID == "" {
+			continue
+		}
+		if cur, seen := out[cs.TaskID]; !seen || changeSetNewer(cs, cur) {
+			out[cs.TaskID] = cs
+		}
+	}
+	return out
+}
+
+// changeSetNewer reports whether a was created after b (ties: higher CHG-n).
+func changeSetNewer(a, b cliChangeSet) bool {
+	if a.CreatedAt != b.CreatedAt {
+		return a.CreatedAt > b.CreatedAt
+	}
+	var an, bn int
+	fmt.Sscanf(strings.ToUpper(a.HumanID), "CHG-%d", &an)
+	fmt.Sscanf(strings.ToUpper(b.HumanID), "CHG-%d", &bn)
+	return an > bn
 }
 
 // cmdApply applies an approved change set by id.
@@ -1038,6 +1113,12 @@ func runVerify(a cmdArgs, stdout, stderr io.Writer, failOnUnmet bool) error {
 		fmt.Fprintln(stdout)
 	}
 	renderScorecard(stdout, out.Quality)
+	if req != "" && !pass && !fail && !waive {
+		// A requirement with no verdict is a request to look, not to record:
+		// it ran the whole gate and recorded nothing for the requirement.
+		// Without this line it read like a sign-off on the one named.
+		fmt.Fprintln(stdout, muted("note: no verdict given, so this ran the gate and recorded nothing for "+req+"; to record one: idea verify "+req+" --pass|--fail|--waive --note \"<how you checked>\""))
+	}
 
 	// The gate has to be able to fail.
 	//

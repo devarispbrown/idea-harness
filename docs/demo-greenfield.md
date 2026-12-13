@@ -78,7 +78,7 @@ A recipe sharing app for home cooks  ● approved
   spend: $0.0000 · time: 0s
   outcomes: 1 metric(s) · 1 no data
   → Proceed to design & execution plan
-    The reviewed PRD is ready. Advance to architecture, product design, verification, and an execution plan. Note: 2 question(s) still open and were not required to proceed (quick rigor does not block on them) -- resolve them if they affect this work.
+    The reviewed PRD is ready. Advance to architecture, product design, verification, and an execution plan. Note: 2 question(s) still open; they do not block proceeding -- resolve them if they affect this work.
   gaps: 2 medium · 4 low — idea gaps
 ```
 

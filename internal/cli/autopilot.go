@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -639,7 +640,14 @@ func cmdWatchCommand(a cmdArgs, stdout, stderr io.Writer) error {
 		return watchInitiative(c, projectID, iniID, stdout)
 	}
 	if st.State == "off" {
-		b, _ := json.Marshal(st)
+		// --json streams autopilot status. With autopilot off there is none,
+		// and the full autopilot object (an empty report, a branch of "")
+		// read as a run that had been inspected. Say what is true instead.
+		b, _ := json.Marshal(map[string]any{
+			"enabled": false,
+			"state":   "off",
+			"why":     "autopilot is off for this project, so there is no autopilot run to stream; `idea status --json` reports a manual run",
+		})
 		fmt.Fprintln(stdout, string(b))
 		return nil
 	}
@@ -660,7 +668,34 @@ func inboxFor(c *client, projectID, iniID string) ([]cliInboxItem, error) {
 	if err := c.do("GET", path, nil, &out); err != nil {
 		return nil, err
 	}
+	sortInboxItems(out.Items)
 	return out.Items, nil
+}
+
+// inboxKindOrder is the web UI's order (web/src/inbox.ts KIND_ORDER): what
+// blocks the most work leads, and a gate's approval holds the whole run.
+// `idea inbox` used to list in the server's order, approval last.
+var inboxKindOrder = []string{"approval", "release", "parked_task", "change_set", "finding", "decision", "question", "manual_criterion"}
+
+// sortInboxItems orders by kind, then oldest first, keeping the server's order
+// for ties; unknown kinds sort last. It never drops an item.
+func sortInboxItems(items []cliInboxItem) {
+	rank := func(kind string) int {
+		for i, k := range inboxKindOrder {
+			if k == kind {
+				return i
+			}
+		}
+		return len(inboxKindOrder)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if ri, rj := rank(items[i].Kind), rank(items[j].Kind); ri != rj {
+			return ri < rj
+		}
+		ti, _ := time.Parse(time.RFC3339Nano, items[i].CreatedAt)
+		tj, _ := time.Parse(time.RFC3339Nano, items[j].CreatedAt)
+		return ti.Before(tj)
+	})
 }
 
 // cmdInbox is `idea inbox [<initiative>] [--json]`.

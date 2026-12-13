@@ -169,8 +169,8 @@ func cmdStatus(a cmdArgs, stdout, stderr io.Writer) error {
 		// Understanding + next move for context.
 		var u cliUnderstanding
 		if err := c.do("GET", initiativeResource(projectID, ini.ID, "understanding"), nil, &u); err == nil {
-			fmt.Fprintf(stdout, "  %s %d · %s %d · %s %d\n",
-				muted("requirements:"), len(u.Requirements),
+			fmt.Fprintf(stdout, "  %s %d%s · %s %d · %s %d\n",
+				muted("requirements:"), len(u.Requirements), muted(liveCodesNote(u.Requirements)),
 				muted("decisions:"), len(u.Decisions),
 				muted("questions:"), len(u.Questions))
 		}
@@ -195,6 +195,26 @@ func cmdStatus(a cmdArgs, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout)
 	}
 	return failedInitiativeExit(inis)
+}
+
+// liveCodesNote renders " (REQ-1, REQ-2, …)" for the live requirements: a PRD
+// revision renumbers the codes, and `idea verify REQ-1` against a stale one
+// failed with no way to see which codes were current. Empty with none; capped
+// so a big PRD does not flood the status line.
+func liveCodesNote(reqs []cliRequirement) string {
+	const max = 8
+	var codes []string
+	for i, r := range reqs {
+		if i == max {
+			codes = append(codes, "…")
+			break
+		}
+		codes = append(codes, r.Code)
+	}
+	if len(codes) == 0 {
+		return ""
+	}
+	return " (" + strings.Join(codes, ", ") + ")"
 }
 
 // cliCosts mirrors GET .../costs (C3, wave 3 contract).

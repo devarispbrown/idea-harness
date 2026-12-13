@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/charmbracelet/glamour"
 
@@ -60,16 +61,35 @@ func cmdPRD(a cmdArgs, stdout, stderr io.Writer) error {
 		return err
 	}
 
+	// The PRD's own text names requirements by title, not by code, and the
+	// codes are what `idea verify`, `idea trace` and the rest take -- and a
+	// revision renumbers them. List the live ones under the document.
+	footer := ""
+	if kind == "prd" {
+		var u cliUnderstanding
+		if err := c.do("GET", initiativeResource(projectID, iniID, "understanding"), nil, &u); err == nil && len(u.Requirements) > 0 {
+			var b strings.Builder
+			b.WriteString("\nRequirement codes (current):\n")
+			for _, r := range u.Requirements {
+				fmt.Fprintf(&b, "  %s  %s\n", r.Code, strings.SplitN(strings.TrimSpace(r.Statement), "\n", 2)[0])
+			}
+			footer = b.String()
+		}
+	}
+
 	if !colorEnabled {
 		fmt.Fprintln(stdout, body.Body)
+		fmt.Fprint(stdout, footer)
 		return nil
 	}
 	rendered, err := glamour.Render(body.Body, "auto")
 	if err != nil {
 		// Fall back to plain markdown if glamour fails.
 		fmt.Fprintln(stdout, body.Body)
+		fmt.Fprint(stdout, footer)
 		return nil
 	}
 	fmt.Fprintln(stdout, rendered)
+	fmt.Fprint(stdout, footer)
 	return nil
 }

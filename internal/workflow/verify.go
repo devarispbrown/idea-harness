@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -125,6 +126,25 @@ func (e *Engine) verifySkipNotes(ctx context.Context, r domain.Requirement) map[
 	return out
 }
 
+// liveRequirementCodes lists the initiative's current (not removed, not
+// superseded) requirement codes, comma separated, for error messages that
+// would otherwise leave a person guessing which codes exist after a PRD
+// revision renumbered them. Empty when the list cannot be read.
+func (e *Engine) liveRequirementCodes(ctx context.Context, initiativeID string) string {
+	reqs, err := e.db.ListRequirements(ctx, initiativeID)
+	if err != nil {
+		return ""
+	}
+	var codes []string
+	for _, r := range reqs {
+		if r.Status == domain.RequirementRemoved || r.SupersededBy != "" {
+			continue
+		}
+		codes = append(codes, r.Code)
+	}
+	return strings.Join(codes, ", ")
+}
+
 // Coverage is a per-requirement verification-coverage summary (§70).
 type Coverage struct {
 	Code        string `json:"code"`
@@ -202,7 +222,14 @@ func (e *Engine) RecordHumanEvidence(ctx context.Context, initiativeID, requirem
 	switch r.Status {
 	case domain.RequirementApproved, domain.RequirementVerified, domain.RequirementFailed, domain.RequirementWaived:
 	default:
-		return fmt.Errorf("workflow: requirement %q in state %q cannot take a human judgment", requirementRef, r.Status)
+		msg := fmt.Sprintf("requirement %q is %s and cannot take a human judgment", requirementRef, r.Status)
+		if r.Status == domain.RequirementRemoved {
+			msg = fmt.Sprintf("requirement %q was removed by a PRD revision (codes are renumbered when the PRD changes)", requirementRef)
+		}
+		if live := e.liveRequirementCodes(ctx, initiativeID); live != "" {
+			msg += "; current requirements: " + live
+		}
+		return errors.New(msg)
 	}
 	// store.RecordHumanEvidence, not a separate ClearVerificationEvidence +
 	// N*CreateVerificationEvidence + MarkRequirementFailed/Waived (review
