@@ -1065,7 +1065,8 @@ paths:
         again). `409` when the initiative has no release branch (it was discarded, or never ran
         under autopilot), while a driver is still working on it, and for `pr: true` when the
         branch is already merged or has no commits the start branch lacks (the message says
-        which).
+        which). Without `pr`, `409` also when nothing was built on the release branch (no change
+        set applied and no task done): there is nothing to merge.
       requestBody:
         required: false
         content:

@@ -114,8 +114,8 @@ func TestBuildGuidanceAutopilotParks(t *testing.T) {
 		domain.JudgmentHardStop:           "Fix what stopped autopilot",
 	} {
 		g := BuildGuidance(domain.Initiative{Status: domain.InitiativeNeedsHumanJudgment, JudgmentReason: reason}, Understanding{}, nil, false)
-		if g.Action != action || strings.Contains(g.Why, "PRD") || !strings.Contains(g.Why, "idea inbox") {
-			t.Errorf("%s: guidance = %+v; want %q, pointing at the inbox and not the PRD", reason, g, action)
+		if g.Action != action || strings.Contains(g.Why, "PRD") || strings.Contains(g.Why, "converge") {
+			t.Errorf("%s: guidance = %+v; want %q, and not the PRD", reason, g, action)
 		}
 	}
 }

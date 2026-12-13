@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 )
 
 // AnthropicProvider calls the Anthropic messages API natively (§41).
@@ -27,7 +26,7 @@ func NewAnthropic(apiKey, baseURL string) *AnthropicProvider {
 	return &AnthropicProvider{
 		apiKey:  apiKey,
 		baseURL: baseURL,
-		client:  &http.Client{Timeout: 5 * time.Minute},
+		client:  &http.Client{Timeout: callTimeout(baseURL)},
 		caps: Capabilities{
 			StructuredOutput:  true,
 			Tools:             true,

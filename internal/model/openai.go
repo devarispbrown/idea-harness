@@ -219,9 +219,9 @@ func (p *OpenAIProvider) Complete(ctx context.Context, req Request) (Response, e
 }
 
 // Bounds on one model call. A hosted API answers well inside five minutes; a
-// local model (Ollama, LM Studio) on a laptop can take far longer for one
-// long structured answer -- a 35B model wrote a PRD section in over ten
-// minutes in a real run -- and costs nothing while it works.
+// model served on this machine (Ollama, LM Studio, a loopback proxy) can take
+// far longer for one long structured answer -- a 35B Ollama model spent 13
+// minutes writing and reviewing a PRD in a real run.
 const (
 	hostedCallTimeout = 5 * time.Minute
 	localCallTimeout  = 30 * time.Minute

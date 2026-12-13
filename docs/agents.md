@@ -310,8 +310,8 @@ While the turn runs:
 - **Output** — the agent's messages, tool-call titles, permission answers, file writes and stderr —
   feeds the same live view and change-set `agent_output` as the other agents. Thought chunks are
   not kept. Known secret values (the key, MCP `value_env` values) are redacted.
-- **Timeout and cancel.** After `executor.acp.timeout_seconds` (default 840 s, under the engine's
-  attempt limit, `executor.timeout_minutes`: 15 minutes, 60 for a local model), or when the run is stopped, the harness sends `session/cancel`, waits 10 s for
+- **Timeout and cancel.** After `executor.acp.timeout_seconds` (default one minute under
+  the engine's attempt limit, `executor.timeout_minutes`: 840 s, or 59 minutes for a local model), or when the run is stopped, the harness sends `session/cancel`, waits 10 s for
   the agent to answer `cancelled`, then kills the container.
 
 **The model.** ACP has no standard way to choose a model, so `executor.model` does two things: it
@@ -524,7 +524,8 @@ conversation id, last event, error), as do `GET …/initiatives/{id}/remote-runs
 - **Retries.** Network errors, timeouts, 408/429 and 5xx are retried with exponential backoff
   (up to 5 tries per call; a watcher keeps retrying until the run's timeout). 401/403 and 404 are
   answers, not outages, and are never retried.
-- **Timeout.** `timeout_seconds` (default 840 s, under the engine's own attempt limit, `executor.timeout_minutes`) is
+- **Timeout.** `timeout_seconds` (default one minute under the engine's attempt
+  limit, `executor.timeout_minutes`: 840 s, or 59 minutes for a local model) is
   measured from dispatch; past it the run is interrupted on the server and failed.
 - **The engine lock.** `idea run` holds the engine's lock while it waits on its own run, as it
   does for every kind. Reconciliation and the watchers never take it: they write only their own

@@ -741,15 +741,15 @@ func BuildGuidance(ini domain.Initiative, understanding Understanding, recentCha
 			// so status said "the PRD is paused … `idea approve`" while the
 			// inbox said TASK-1 was parked.
 			return Guidance{Action: "Look at the parked task",
-				Why:      "Autopilot parked a task whose fix rounds failed the same way each time. `idea inbox` shows the task and what failed; `idea show changes` lists what the agent wrote; `idea resolve parked:<TASK-n>` gives it one more round.",
+				Why:      "Autopilot parked a task it could not finish: its rounds ran out, a round failed the same way as the one before, or a check it needs cannot run. `idea inbox` shows the task and why; `idea show changes` lists what the agent wrote; `idea resolve parked:<TASK-n>` gives it one more round.",
 				Affected: []string{"Build"}}
 		case domain.JudgmentCapHit:
 			return Guidance{Action: "Raise the autopilot cap",
-				Why:      "Autopilot stopped at one of its caps (autopilot.max_rounds_per_release or max_release_minutes). `idea inbox` says which; raise it in harness.yaml, then `idea resolve` the item and the run carries on.",
+				Why:      "Autopilot stopped at one of its caps, autopilot.max_rounds_per_release or max_release_minutes (`idea release show` reports rounds and minutes against them). Raise it in harness.yaml; the run resumes when the daemon reloads the config.",
 				Affected: []string{"Build"}}
 		case domain.JudgmentHardStop:
 			return Guidance{Action: "Fix what stopped autopilot",
-				Why:      "Autopilot stopped on something it never retries by itself: a credential in a change, a path outside the project, a host command, or a broken check environment. `idea inbox` shows the reason and what to fix.",
+				Why:      "Autopilot stopped on something it never retries by itself: a credential in a change, a path outside the project, a command run on the host, or a file whose content does not match its recorded digest. `idea inbox` shows the reason and what to fix.",
 				Affected: []string{"Build"}}
 		case domain.JudgmentBudget:
 			return Guidance{Action: "Raise the spending cap",

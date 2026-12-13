@@ -33,7 +33,7 @@ var (
 	// ErrNothingToMerge: nothing was built on the release branch (no change
 	// set applied, no task done), so a branch with no commits of its own is
 	// not "already merged" -- there was never anything to merge.
-	ErrNothingToMerge = errors.New("workflow: nothing was built on the release branch, so there is nothing to merge; `idea run --retry` runs the initiative again")
+	ErrNothingToMerge = errors.New("workflow: nothing was built on the release branch, so there is nothing to merge (`idea status` says why: a failed run retries with `idea run --retry`, a parked task with `idea resolve`)")
 	// ErrRunNotFinished: discarding a release whose run has not ended.
 	ErrRunNotFinished = errors.New("workflow: the run has not finished; a release can be discarded once it is complete or failed")
 )

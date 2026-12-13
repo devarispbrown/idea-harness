@@ -130,10 +130,27 @@ const (
 func (h HarnessConfig) ModelIsLocal(spec string) bool {
 	name, _ := ParseModelSpec(spec)
 	if name == "" {
+		// A bare model runs on the default model's provider, as the agent
+		// provider resolution does.
+		name, _ = ParseModelSpec(h.DefaultModel)
+	}
+	if name == "" {
 		return false
 	}
 	_, base, _ := ResolveProvider(name, h.Providers[name])
 	return base != "" && isLoopbackURL(base)
+}
+
+// AgentTurnTimeout is the default bound an acp or openhands run gets when its
+// own timeout_seconds is unset: one minute under AttemptTimeout, so the agent
+// is cancelled cleanly (session/cancel, or an interrupt on the server) before
+// the engine's hard stop. With the 15-minute default it is 840 s, as before.
+func (h HarnessConfig) AgentTurnTimeout(codingModel string) time.Duration {
+	attempt := h.AttemptTimeout(codingModel)
+	if d := attempt - time.Minute; d >= attempt/2 {
+		return d
+	}
+	return attempt / 2 // a 1-minute limit still leaves the agent time to stop
 }
 
 // AttemptTimeout is how long one agent attempt running codingModel may take

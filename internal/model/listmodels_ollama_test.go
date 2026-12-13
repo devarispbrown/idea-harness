@@ -55,6 +55,9 @@ func TestLocalModelCallsGetALongerTimeout(t *testing.T) {
 	if got := NewOpenAICompat("lmstudio", "", "http://127.0.0.1:1234/v1").client.Timeout; got != localCallTimeout {
 		t.Errorf("loopback call timeout = %s, want %s", got, localCallTimeout)
 	}
+	if got := NewAnthropic("k", "http://127.0.0.1:4000/v1").client.Timeout; got != localCallTimeout {
+		t.Errorf("loopback anthropic-type call timeout = %s, want %s", got, localCallTimeout)
+	}
 	if got := NewOpenAI("k", "").client.Timeout; got != hostedCallTimeout {
 		t.Errorf("hosted call timeout = %s, want %s", got, hostedCallTimeout)
 	}

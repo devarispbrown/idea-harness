@@ -72,7 +72,11 @@ func (e *Engine) openHandsExecutor(model string, provider executor.AgentProvider
 	if err := config.ValidateOpenHandsURL(ec.OpenHands.URL); err != nil {
 		return nil, err
 	}
-	ex := executor.NewOpenHandsExecutor(executor.OpenHandsOptionsFrom(ec, model), provider, e.db, e.RemoteSupervisor())
+	opts := executor.OpenHandsOptionsFrom(ec, model)
+	if ec.OpenHands.TimeoutSeconds == 0 {
+		opts.Timeout = snap.cfg.AgentTurnTimeout(model)
+	}
+	ex := executor.NewOpenHandsExecutor(opts, provider, e.db, e.RemoteSupervisor())
 	ex.SetKeyLookup(e.lookupKey)
 	ex.SetRedactor(e.redactRemote)
 	return ex, nil

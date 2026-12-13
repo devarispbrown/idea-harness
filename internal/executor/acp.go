@@ -103,9 +103,10 @@ const (
 	// acpWorkDir is where the work root is mounted in the container, and the
 	// cwd every session is created with.
 	acpWorkDir = "/work"
-	// defaultACPTimeout is just under waitForCompletion's 15-minute ceiling,
-	// so an over-long turn ends with a clean session/cancel rather than the
-	// engine's hard stop.
+	// defaultACPTimeout is just under the engine's default 15-minute attempt
+	// limit, so an over-long turn ends with a clean session/cancel rather than
+	// the engine's hard stop. The engine passes AgentTurnTimeout instead when
+	// executor.acp.timeout_seconds is unset (longer for a local model).
 	defaultACPTimeout = 840 * time.Second
 	// acpCancelGrace is how long a cancelled agent gets to answer its prompt
 	// with stopReason "cancelled" before the container is killed.

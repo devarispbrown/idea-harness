@@ -235,9 +235,10 @@ func waitForOperation(c *client, projectID, iniID, opID string, stdout io.Writer
 		}
 		// A model call that hangs is indistinguishable from one that is merely
 		// slow, and both looked like `working…` forever. The provider client
-		// allows 5 minutes per attempt and the engine retries three times, so a
-		// black-holing endpoint produces ~15 minutes of total silence before
-		// anything is written anywhere the user looks.
+		// allows 5 minutes per attempt (30 for a local model) and the engine
+		// retries three times, so a black-holing endpoint produces ~15 minutes
+		// (~90 locally) of total silence before anything is written anywhere
+		// the user looks -- hence these progress notes.
 		if now := time.Now(); now.After(nextNote) {
 			label := "still working…"
 			if op.Stage != "" {

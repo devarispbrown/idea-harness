@@ -84,7 +84,13 @@ if [ -z "$IDEA" ]; then
 fi
 
 [ -n "$OUT" ] || OUT="$ROOT/.smoke/autopilot-real-$$"
-rm -rf "$OUT"; mkdir -p "$OUT/state" "$OUT/project"
+# Never delete a directory this script did not make: --out must be new or
+# empty, or an earlier run's results (it holds state/ and project/).
+if [ -d "$OUT" ] && [ -n "$(ls -A "$OUT" 2>/dev/null)" ]; then
+  [ -d "$OUT/state" ] && [ -d "$OUT/project" ] || die "--out $OUT exists and is not an earlier run's results; pick a new directory"
+  rm -rf "$OUT"
+fi
+mkdir -p "$OUT/state" "$OUT/project"
 OUT="$(cd "$OUT" && pwd)"
 export IDEA_HARNESS_STATE="$OUT/state"
 export IDEA_HARNESS_ADDR="127.0.0.1:$((23000 + ($$ % 2000)))"
@@ -92,7 +98,7 @@ export IDEA_HARNESS_ADDR="127.0.0.1:$((23000 + ($$ % 2000)))"
 start_daemon() { "$IDEA" daemon >>"$OUT/state/daemon.log" 2>&1 & echo $!; }
 wait_up() { for _ in $(seq 1 100); do "$IDEA" daemon status 2>/dev/null | grep -q running && return 0; sleep 0.2; done; return 1; }
 DPID=$(start_daemon)
-trap 'kill "$DPID" 2>/dev/null || true' EXIT
+trap '"$IDEA" daemon stop >/dev/null 2>&1 || kill "$DPID" 2>/dev/null || true' EXIT
 wait_up || die "daemon did not start (log: $OUT/state/daemon.log)"
 
 cd "$OUT/project"
@@ -128,7 +134,7 @@ fi
 for m in "$MODEL" "$AGENT_MODEL" "${ROLES[@]+"${ROLES[@]#*=}"}"; do
   case "$m" in
     ollama/*)
-      "$IDEA" setup model ls ollama 2>/dev/null | grep -qx "  $m" \
+      "$IDEA" setup model ls ollama 2>/dev/null | grep -qxF "  $m" \
         || die "$m is not installed in Ollama (ollama pull ${m#ollama/}), or Ollama is not running"
       ;;
   esac
@@ -258,8 +264,15 @@ YAML
 "$IDEA" doctor > "$OUT/doctor.txt" 2>&1
 cp .idea-harness/harness.yaml "$OUT/harness.yaml"
 
-kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null
-for _ in $(seq 1 10); do DPID=$(start_daemon); sleep 1; wait_up && break; done
+# Restart so the daemon reads the finished harness.yaml. Wait for the old one to
+# be gone first: it answers status during its graceful shutdown, and a new one
+# started then fails to bind, leaving the next command to auto-start a daemon
+# this script would not stop.
+"$IDEA" daemon stop >/dev/null 2>&1 || kill "$DPID" 2>/dev/null
+for _ in $(seq 1 150); do "$IDEA" daemon status >/dev/null 2>&1 || break; sleep 0.2; done
+"$IDEA" daemon status >/dev/null 2>&1 && die "the daemon did not stop"
+DPID=$(start_daemon)
+wait_up || die "daemon did not restart (log: $OUT/state/daemon.log)"
 
 echo "models: default $MODEL · agent $AGENT_MODEL ($EXECUTOR)${ROLES[*]+ · roles ${ROLES[*]}} · cap \$$CAP · $MINUTES min"
 start=$(date +%s)

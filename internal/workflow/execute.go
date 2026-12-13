@@ -174,6 +174,9 @@ func (e *Engine) executorFor(kind config.ExecutorKind, image string) (executor.E
 		}
 		if kind == config.ExecutorACP {
 			opts := executor.ACPOptionsFrom(e.cfg.Executor, model)
+			if e.cfg.Executor.ACP.TimeoutSeconds == 0 {
+				opts.Timeout = e.cfg.AgentTurnTimeout(model)
+			}
 			opts.Image = image
 			ax := executor.NewACPExecutor(opts, provider)
 			ax.SetKeyLookup(e.lookupKey)

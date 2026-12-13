@@ -17,8 +17,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   An attempt now defaults to 60 minutes when the coding model is local (its provider's base URL is
   loopback: `ollama`, LM Studio, anything on `localhost`) and stays 15 for a hosted one;
   `executor.timeout_minutes` (0–240) sets it for any model. A call to a local model may take 30
-  minutes. The timeout message names the setting. The CLI waits up to an hour on one step (it
-  only stops waiting; the step goes on).
+  minutes. The timeout message names the setting. The `acp` and `openhands` agents' own
+  `timeout_seconds` now default to one minute under that limit (840 s as before for a hosted
+  model) and must be under `executor.timeout_minutes` when both are set. The CLI waits up to an
+  hour on one step (it only stops waiting; the step goes on).
 - **`scripts/autopilot-real.sh`: one real autopilot run with the models you choose.** `--model`
   sets every role, `--agent-model` the coding agent, `--role <role>=<provider/model>` one role;
   `--list` prints the installed Ollama models (or another provider's), and with no `--model` on a
@@ -259,7 +261,7 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **`idea release approve` said "✓ merged into your branch" when nothing had been built.** A run
   that failed before any change set applied leaves a release branch with no commits of its own,
   which git treats as already merged. Approve now refuses with 409, "nothing was built on the
-  release branch, so there is nothing to merge", and names `idea run --retry`.
+  release branch, so there is nothing to merge", and says where to look.
 - **`idea setup model ls ollama` no longer offers embedding models.** An embedding-only model such
   as `nomic-embed-text` was listed as a chat and coding choice, and picking it failed on the first
   call. The list now leaves out a model whose Ollama capabilities lack `completion` (the web UI's
