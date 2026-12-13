@@ -1,9 +1,11 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"unicode"
@@ -48,21 +50,144 @@ const maxErrBody = 2048
 // -> Providers would have saved in one line.
 func httpError(provider, model string, resp *http.Response) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrBody))
-	msg := scrubForLog(string(body))
-	if resp.StatusCode == http.StatusNotFound {
-		detail := ""
-		if msg != "" {
-			detail = ": " + msg
-		}
-		return fmt.Errorf("%s: model %q not found (status 404)%s -- "+
+	raw := scrubForLog(string(body))
+	pe := classifyProviderError(provider, model, resp.StatusCode, raw)
+	// The full (scrubbed) provider text is kept for the log only; the error
+	// shown to a person is the short, classified message.
+	if raw != "" {
+		slog.Warn("provider error response", "provider", provider, "model", model, "status", resp.StatusCode, "body", raw)
+	}
+	return pe
+}
+
+// ErrorKind classifies a provider failure so callers (and the doctor probe) can
+// tell "your key is wrong" from "your account is out of credit".
+type ErrorKind string
+
+// Provider failure classes.
+const (
+	ErrKindOther    ErrorKind = "other"
+	ErrKindBilling  ErrorKind = "billing"
+	ErrKindAuth     ErrorKind = "auth"
+	ErrKindRate     ErrorKind = "rate_limit"
+	ErrKindNotFound ErrorKind = "model_not_found"
+)
+
+// ProviderError is a non-200 provider response reduced to a short message and a
+// fix hint. Error() is what a person sees; Raw is the scrubbed provider text,
+// for logs.
+type ProviderError struct {
+	Provider string
+	Model    string
+	Status   int
+	Kind     ErrorKind
+	Message  string // the provider's own message, parsed out of its JSON body
+	Raw      string // scrubbed, bounded raw body; log-only
+}
+
+// Error renders the short, classified message with a fix hint.
+func (e *ProviderError) Error() string {
+	name := providerDisplayName(e.Provider)
+	switch e.Kind {
+	case ErrKindBilling:
+		return fmt.Sprintf("%s says the account is out of credit or over its quota (status %d): add credit or raise the limit with the provider, or switch with `idea setup model set <provider/model>`", name, e.Status)
+	case ErrKindAuth:
+		return fmt.Sprintf("%s rejected the API key (status %d)%s: check or replace the key (`idea setup`, or the key's environment variable), or switch with `idea setup model set <provider/model>`", name, e.Status, e.detail())
+	case ErrKindRate:
+		return fmt.Sprintf("%s is rate-limiting requests (status %d): wait a minute and retry, or switch with `idea setup model set <provider/model>`", name, e.Status)
+	case ErrKindNotFound:
+		return fmt.Sprintf("%s: model %q not found (status 404)%s -- "+
 			"this model id is unknown, retired, or unavailable on your account; "+
 			"change it with `idea setup model set %s/<model>` (or Settings → Providers in the web UI)",
-			provider, model, detail, provider)
+			e.Provider, e.Model, e.detail(), e.Provider)
 	}
-	if msg == "" {
-		return fmt.Errorf("%s: status %d (no response body)", provider, resp.StatusCode)
+	if e.Message == "" {
+		return fmt.Sprintf("%s: status %d (no response body)", e.Provider, e.Status)
 	}
-	return fmt.Errorf("%s: status %d: %s", provider, resp.StatusCode, msg)
+	return fmt.Sprintf("%s: status %d: %s", e.Provider, e.Status, e.Message)
+}
+
+func (e *ProviderError) detail() string {
+	if e.Message == "" {
+		return ""
+	}
+	return ": " + e.Message
+}
+
+func providerDisplayName(p string) string {
+	switch p {
+	case "anthropic":
+		return "Anthropic"
+	case "openai":
+		return "OpenAI"
+	case "gemini":
+		return "Gemini"
+	}
+	return p
+}
+
+// maxParsedMessage bounds the provider's own message in a shown error.
+const maxParsedMessage = 300
+
+// classifyProviderError parses the provider body (Anthropic, OpenAI-compatible
+// and Gemini shapes) and classifies the failure.
+func classifyProviderError(provider, model string, status int, raw string) *ProviderError {
+	pe := &ProviderError{Provider: provider, Model: model, Status: status, Raw: raw, Kind: ErrKindOther}
+	pe.Message, _ = extractProviderMessage(raw)
+	if pe.Message == "" {
+		pe.Message = raw
+	}
+	if len(pe.Message) > maxParsedMessage {
+		pe.Message = pe.Message[:maxParsedMessage] + "…"
+	}
+	lower := strings.ToLower(raw)
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(lower, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case status == http.StatusPaymentRequired,
+		has("credit balance", "insufficient_quota", "insufficient credit", "billing_hard_limit", "exceeded your current quota", "payment required"):
+		pe.Kind = ErrKindBilling
+	case status == http.StatusUnauthorized, status == http.StatusForbidden,
+		has("api key not valid", "api_key_invalid", "invalid x-api-key", "invalid_api_key", "incorrect api key"):
+		pe.Kind = ErrKindAuth
+	case status == http.StatusNotFound:
+		pe.Kind = ErrKindNotFound
+	case status == http.StatusTooManyRequests:
+		pe.Kind = ErrKindRate
+	}
+	return pe
+}
+
+// extractProviderMessage pulls the human message out of the error body shapes:
+// {"error":{"message":..}} (OpenAI, Gemini, Anthropic), {"error":".."}, and
+// {"message":".."}. ok is false when the body is not such JSON.
+func extractProviderMessage(raw string) (string, bool) {
+	var v struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+	}
+	if json.Unmarshal([]byte(raw), &v) != nil {
+		return "", false
+	}
+	if len(v.Error) > 0 {
+		var obj struct {
+			Message string `json:"message"`
+		}
+		if json.Unmarshal(v.Error, &obj) == nil && obj.Message != "" {
+			return obj.Message, true
+		}
+		var str string
+		if json.Unmarshal(v.Error, &str) == nil && str != "" {
+			return str, true
+		}
+	}
+	return v.Message, v.Message != ""
 }
 
 // scrubForLog collapses whitespace and removes anything shaped like a bearer
