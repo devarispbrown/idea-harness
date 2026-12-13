@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // ModelLister is implemented by providers that can list their available models.
@@ -33,7 +35,7 @@ func (p *OpenAIProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("list models: status %d", resp.StatusCode)
+		return nil, httpError(p.name, "", resp)
 	}
 	var parsed struct {
 		Data []struct {
@@ -66,7 +68,7 @@ func (p *AnthropicProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("list models: status %d", resp.StatusCode)
+		return nil, httpError("anthropic", "", resp)
 	}
 	var parsed struct {
 		Data []struct {
@@ -98,7 +100,7 @@ func (p *GeminiProvider) ListModels(ctx context.Context) ([]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("list models: status %d", resp.StatusCode)
+		return nil, httpError("gemini", "", resp)
 	}
 	var parsed struct {
 		Models []struct {
@@ -158,14 +160,49 @@ func (p *OllamaProvider) ListModels(ctx context.Context) ([]string, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, err
 	}
-	out := make([]string, 0, len(parsed.Models))
+	names := make([]string, 0, len(parsed.Models))
 	for _, m := range parsed.Models {
-		if m.Name != "" && !p.embeddingOnly(ctx, m.Name) {
-			out = append(out, m.Name)
+		if m.Name != "" {
+			names = append(names, m.Name)
 		}
+	}
+	// One /api/show per model, a few at a time: done one after another a large
+	// library spent the caller's whole deadline on capability lookups.
+	embedding := make([]bool, len(names))
+	sem := make(chan struct{}, ollamaShowConcurrency)
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			embedding[i] = p.embeddingOnly(ctx, name)
+		}()
+	}
+	wg.Wait()
+	out := make([]string, 0, len(names))
+	for i, name := range names {
+		if !embedding[i] {
+			out = append(out, name)
+		}
+	}
+	if ctx.Err() != nil {
+		// The deadline cut the filtering short, so embedding-only models may
+		// still be in the list. Hand it back, but flagged: callers must not
+		// cache it as if it were the real list.
+		return out, ErrPartialList
 	}
 	return out, nil
 }
+
+// ollamaShowConcurrency bounds the parallel /api/show lookups.
+const ollamaShowConcurrency = 4
+
+// ErrPartialList is returned alongside a usable but unfiltered model list when
+// the caller's deadline ended before every model's capabilities were looked up.
+// The list is fine to show; it is not fine to remember.
+var ErrPartialList = errors.New("model list is partial: capability filtering did not finish")
 
 // embeddingOnly reports whether Ollama says the model cannot generate text
 // (an embedding model such as nomic-embed-text), so it is not offered as a
@@ -211,8 +248,12 @@ func (r *Registry) ListModels(ctx context.Context, name string) ([]string, error
 		return nil, fmt.Errorf("model: unknown provider %q", name)
 	}
 	if lister, ok := p.(ModelLister); ok {
-		if models, err := lister.ListModels(ctx); err == nil && len(models) > 0 {
+		models, err := lister.ListModels(ctx)
+		if err == nil && len(models) > 0 {
 			return models, nil
+		}
+		if errors.Is(err, ErrPartialList) && len(models) > 0 {
+			return models, err
 		}
 	}
 	if models, ok := DefaultModels[name]; ok {
