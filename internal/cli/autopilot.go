@@ -640,14 +640,14 @@ func cmdWatchCommand(a cmdArgs, stdout, stderr io.Writer) error {
 		return watchInitiative(c, projectID, iniID, stdout)
 	}
 	if st.State == "off" {
-		// --json streams autopilot status. With autopilot off there is none,
-		// and the full autopilot object (an empty report, a branch of "")
-		// read as a run that had been inspected. Say what is true instead.
-		b, _ := json.Marshal(map[string]any{
-			"enabled": false,
-			"state":   "off",
-			"why":     "autopilot is off for this project, so there is no autopilot run to stream; `idea status --json` reports a manual run",
-		})
+		// The daemon also answers "off" for an initiative autopilot already
+		// ran (journal, branch, tasks, report present), so the object stays
+		// whole. Only when there is nothing to report is the why made clear
+		// that no autopilot run exists to stream.
+		if !st.Driven && st.Branch == "" && len(st.Tasks) == 0 {
+			st.Why = "autopilot is off for this project, so there is no autopilot run to stream; `idea status --json` reports a manual run"
+		}
+		b, _ := json.Marshal(st)
 		fmt.Fprintln(stdout, string(b))
 		return nil
 	}

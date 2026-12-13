@@ -3,6 +3,8 @@ package cli
 import (
 	"errors"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -239,5 +241,99 @@ func TestShowPlanBeforePlanningDoesNotSayRunNew(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "idea new") || !strings.Contains(err.Error(), "idea run") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+// TestWatchJSONAutopilotOffKeepsTheObject: the daemon answers "off" also for an
+// initiative autopilot already ran; that object must survive.
+func TestWatchJSONAutopilotOffKeepsTheObject(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	f.json("GET "+apStatusPath, map[string]any{
+		"enabled": false, "state": "off", "why": "daemon says off",
+		"branch": "idea/x", "driven": true, "tasks": []map[string]any{{"code": "TASK-1"}},
+	})
+	out, _, err := run(t, "watch", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"branch":"idea/x"`) || !strings.Contains(out, "daemon says off") {
+		t.Errorf("an initiative autopilot ran lost its object or why: %s", out)
+	}
+}
+
+func TestWatchJSONAutopilotOffWithNothingToReportSaysSo(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.seedInitiative()
+	f.json("GET "+apStatusPath, map[string]any{"enabled": false, "state": "off", "why": "off"})
+	out, _, err := run(t, "watch", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "no autopilot run to stream") {
+		t.Errorf("why not clarified: %s", out)
+	}
+}
+
+func TestShowChangeDiffFailureIsAnError(t *testing.T) {
+	f := newFakeDaemon(t)
+	f.json("GET /api/v1/projects/{projectId}/change-sets/{id}", cliChangeSet{ID: "cs-1", HumanID: "CHG-1", Status: "review_required"})
+	f.fail("GET /api/v1/projects/{projectId}/change-sets/{id}/diff", 500, "boom")
+	if _, _, err := run(t, "show", "change", "CHG-1", "--diff"); err == nil {
+		t.Error("--diff with an unreadable diff exited 0")
+	}
+	if _, _, err := run(t, "show", "change", "CHG-1"); err != nil {
+		t.Errorf("plain show change failed on an unreadable diff: %v", err)
+	}
+	if _, _, err := run(t, "show", "changes", "--diff"); err == nil {
+		t.Error("--diff on the change-set list was accepted")
+	}
+	if _, _, err := run(t, "show", "change", "CHG-1", "--diff", "--json"); err == nil {
+		t.Error("--diff with --json was accepted")
+	}
+}
+
+// TestChangeSetNewerParsesTimestamps: ".5Z" sorts before "Z" as a string.
+func TestChangeSetNewerParsesTimestamps(t *testing.T) {
+	a := cliChangeSet{HumanID: "CHG-1", CreatedAt: "2026-01-01T10:00:00Z"}
+	b := cliChangeSet{HumanID: "CHG-2", CreatedAt: "2026-01-01T10:00:00.5Z"}
+	if !changeSetNewer(b, a) || changeSetNewer(a, b) {
+		t.Error("fractional-second timestamp not ordered after the whole second")
+	}
+}
+
+func TestDaemonStopWithStalePidfileSucceeds(t *testing.T) {
+	t.Setenv("IDEA_HARNESS_STATE", t.TempDir())
+	t.Setenv("IDEA_HARNESS_ADDR", "127.0.0.1:1")
+	// A live pid (this process) with nothing answering: it must not be signalled.
+	if err := os.WriteFile(pidPath(), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := run(t, "daemon", "stop"); err != nil {
+		t.Fatalf("stale pidfile: %v", err)
+	}
+	if _, err := os.Stat(pidPath()); err == nil {
+		t.Error("stale pidfile not removed")
+	}
+}
+
+func TestClassifyStripsOnlyALeadingPrefix(t *testing.T) {
+	if got := classify(errors.New("advance: workflow: x")).Message; got != "advance: workflow: x" {
+		t.Errorf("mid-string text altered: %q", got)
+	}
+}
+
+func TestHelpTopicRefusesFormat(t *testing.T) {
+	if _, _, err := run(t, "help", "status", "--format=md"); err == nil {
+		t.Error("--format accepted with a help topic")
+	}
+}
+
+func TestDocsURLUsesTagOnlyForReleases(t *testing.T) {
+	if got := docsURL("cli.md"); !strings.HasSuffix(got, "/docs/cli.md") {
+		t.Errorf("docsURL = %q", got)
+	}
+	if !releaseTagRE.MatchString("v1.2.3") || releaseTagRE.MatchString("v0.0.0-20240101-abc") || releaseTagRE.MatchString("dev") {
+		t.Error("release tag matcher wrong")
 	}
 }

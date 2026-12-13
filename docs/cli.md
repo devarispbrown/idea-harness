@@ -184,6 +184,20 @@ The **`--json`** column is the contract:
   a message pointing at `idea show tasks --json` rather than ignoring the flag.
 - **`—`** — a documentation row describing a subcommand, listed under its parent.
 
+**`idea watch --json`** prints the autopilot status object (`enabled`, `driven`, `state`, `why`,
+`branch`, `tasks`, `report`, …) once per change. With autopilot off the same object is printed once
+and the command exits; its `state` is `off`. When there is no autopilot run to report (not driven, no
+branch, no tasks) `why` says so; for an initiative autopilot already ran, the journal, branch, tasks
+and report are kept as the daemon sent them.
+
+**`idea show change CHG-n`** prints the change set's status, the task it implements, the files it
+changes and (when applied) its commit. `--diff` adds the unified diff; it exits non-zero if the diff
+cannot be read, and prints truncation and redaction notes on stderr after the patch. The diff is a
+redacted review view (secrets masked, large change sets cut at a file limit), not something to feed
+to `git apply`. `--diff` works only on one change set and not with `--json`; `--json` returns the
+change-set record without a patch. (The plain output no longer prints the raw task id or the patch
+digest.)
+
 **`idea status` exits non-zero (`9`, `run_failed`) when it prints a failed initiative.** The reason travels with it,
 on both paths — rendered for a human, and as `failure_reason` in `--json` — so a script can run it
 as a health check and say why. An initiative merely waiting on your judgment is **not** a failure

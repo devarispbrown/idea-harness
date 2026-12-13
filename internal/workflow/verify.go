@@ -224,7 +224,7 @@ func (e *Engine) RecordHumanEvidence(ctx context.Context, initiativeID, requirem
 	default:
 		msg := fmt.Sprintf("requirement %q is %s and cannot take a human judgment", requirementRef, r.Status)
 		if r.Status == domain.RequirementRemoved {
-			msg = fmt.Sprintf("requirement %q was removed by a PRD revision (codes are renumbered when the PRD changes)", requirementRef)
+			msg = fmt.Sprintf("requirement %q is no longer current (removed by a PRD revision or a retry)", requirementRef)
 		}
 		if live := e.liveRequirementCodes(ctx, initiativeID); live != "" {
 			msg += "; current requirements: " + live

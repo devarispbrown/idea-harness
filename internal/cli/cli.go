@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -439,6 +440,9 @@ func cmdHelp(a cmdArgs, stdout, stderr io.Writer) error {
 	// `idea help status` is a command's own help, the same as `idea status
 	// --help`; it used to print the whole list and ignore the topic.
 	if topic := a.arg(0); topic != "" {
+		if flags.value("--format") != "" {
+			return usageErrorf("--format applies to the whole command list; `idea help <command>` takes no format")
+		}
 		for _, c := range commands() {
 			if c.run == nil {
 				continue
@@ -692,7 +696,19 @@ func stopDaemon() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// A pidfile outlives a daemon that was killed, and its pid may since belong
+	// to an unrelated process. Signal only when something answers on the
+	// daemon's address; otherwise the file is stale: remove it and say the
+	// daemon is not running.
+	if !healthy() && !daemonAnswersHealth() {
+		_ = os.Remove(pidPath())
+		return 0, errorf(kindDaemonUnavailable, "no daemon answering on %s (removed a stale pidfile for pid %d); it is already stopped", daemonAddr(), pid)
+	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			_ = os.Remove(pidPath())
+			return 0, errorf(kindDaemonUnavailable, "the daemon (pid %d) is already gone; removed its stale pidfile", pid)
+		}
 		return 0, err
 	}
 	// Wait for it to go. The daemon now cancels running operations on SIGTERM
@@ -1655,8 +1671,20 @@ func (c command) writeHelp(name string, stdout io.Writer) error {
 	} else if len(c.subs) == 0 {
 		fmt.Fprintln(stdout, "\n"+muted("No flags."))
 	}
-	fmt.Fprintln(stdout, "\n"+muted("Full reference: ")+code("https://github.com/devarispbrown/idea-harness/blob/main/docs/cli.md"))
+	fmt.Fprintln(stdout, "\n"+muted("Full reference: ")+code(docsURL("cli.md")))
 	return nil
+}
+
+var releaseTagRE = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// docsURL links a docs/ page at the ref this binary was built from: its
+// release tag when it has one, else main (a dev or pseudo-version build).
+func docsURL(page string) string {
+	ref := "main"
+	if v := buildinfo.Get().Version; releaseTagRE.MatchString(v) {
+		ref = v
+	}
+	return "https://github.com/devarispbrown/idea-harness/blob/" + ref + "/docs/" + page
 }
 
 // renderFlagList renders a spec as the flags a user types, with a placeholder

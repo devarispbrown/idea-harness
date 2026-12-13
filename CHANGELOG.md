@@ -44,9 +44,11 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **CLI gaps from the UX audit.**
   - `idea show change CHG-n` names the task (code and title) and lists the files; `--diff` prints
     the unified diff before you approve. `--export` on a change set is refused instead of ignored.
+    Plain `show change` output changed: the status is the review label ("needs your approval"),
+    the task is named by code and title, and the raw task id and patch digest lines are gone.
   - `idea show tasks` shows each task's newest change set, not its first.
   - `idea show prd` and `idea status` list the current requirement codes; verifying a removed
-    requirement says it was removed by a PRD revision and names the current codes. The engine's
+    requirement says it is no longer current (removed by a PRD revision or a retry) and names the current codes. The engine's
     `workflow:` prefix no longer shows in error messages.
   - `idea daemon stop` on a stopped daemon is a success (exit 0). `idea approve PRD` on an already
     approved PRD exits 4 like `approve PLAN` (an applied or applying change set stays a success:
@@ -58,8 +60,8 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   - `idea new --doc <missing>` and `idea init <missing dir>` exit 2 (bad input).
   - After `idea reject CHG-n`, status says a person rejected it (with their note) instead of
     blaming a check or the review. `idea show plan` before planning points at `idea run`.
-  - `idea watch --json` with autopilot off prints a short "autopilot is off" object, not an empty
-    autopilot report. `idea inbox` lists in the web UI's order (approvals first). A review/apply
+  - `idea watch --json` with autopilot off keeps the status object and, when there is no autopilot
+    run to report, says so in `why`. `idea inbox` lists in the web UI's order (approvals first). A review/apply
     step that needs a full change-set id shows its CHG-n. The open-questions note no longer says
     "quick rigor". `idea verify REQ-n` without a verdict says it recorded nothing.
 

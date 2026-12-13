@@ -64,6 +64,12 @@ func cmdPRD(a cmdArgs, stdout, stderr io.Writer) error {
 	// The PRD's own text names requirements by title, not by code, and the
 	// codes are what `idea verify`, `idea trace` and the rest take -- and a
 	// revision renumbers them. List the live ones under the document.
+	// On a terminal it follows the document; piped (`idea show prd > prd.md`)
+	// it goes to stderr so the file stays the PRD alone.
+	var footerOut io.Writer = stderr
+	if colorEnabled {
+		footerOut = stdout
+	}
 	footer := ""
 	if kind == "prd" {
 		var u cliUnderstanding
@@ -79,17 +85,17 @@ func cmdPRD(a cmdArgs, stdout, stderr io.Writer) error {
 
 	if !colorEnabled {
 		fmt.Fprintln(stdout, body.Body)
-		fmt.Fprint(stdout, footer)
+		fmt.Fprint(footerOut, footer)
 		return nil
 	}
 	rendered, err := glamour.Render(body.Body, "auto")
 	if err != nil {
 		// Fall back to plain markdown if glamour fails.
 		fmt.Fprintln(stdout, body.Body)
-		fmt.Fprint(stdout, footer)
+		fmt.Fprint(footerOut, footer)
 		return nil
 	}
 	fmt.Fprintln(stdout, rendered)
-	fmt.Fprint(stdout, footer)
+	fmt.Fprint(footerOut, footer)
 	return nil
 }

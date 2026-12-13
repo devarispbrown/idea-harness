@@ -146,7 +146,7 @@ type errorReport struct {
 func classify(err error) errorReport {
 	// "workflow: " is the engine's package prefix on its errors: useful in a
 	// log, noise in front of a person, and it was leaking through the daemon.
-	r := errorReport{Message: strings.ReplaceAll(err.Error(), "workflow: ", "")}
+	r := errorReport{Message: strings.TrimPrefix(err.Error(), "workflow: ")}
 
 	var he *httpError
 	if errors.As(err, &he) {

@@ -908,12 +908,7 @@ func mcpShowChangeSet(a mcpArgs) (mcp.Result, error) {
 	if err := c.do("GET", changeSetResource(projectID, a.ChangeSet, ""), nil, &cs); err != nil {
 		return mcp.Result{}, err
 	}
-	var diff struct {
-		Patch      string           `json:"patch"`
-		Files      []map[string]any `json:"files"`
-		TotalFiles int              `json:"total_files"`
-		Truncated  bool             `json:"truncated"`
-	}
+	var diff cliChangeDiff
 	if err := c.do("GET", changeSetResource(projectID, a.ChangeSet, "diff"), nil, &diff); err != nil {
 		return mcp.Result{}, err
 	}

@@ -257,12 +257,18 @@ func cmdChange(a cmdArgs, stdout, stderr io.Writer) error {
 	// note, not an error: the record above is still true.
 	var diff cliChangeDiff
 	if err := c.do("GET", changeSetResource(projectID, cs.ID, "diff"), nil, &diff); err != nil {
+		if flags.has("--diff") {
+			// Asked for the diff, so not getting it is a failure.
+			return fmt.Errorf("cannot read the diff of %s: %w", cs.HumanID, err)
+		}
 		fmt.Fprintf(stdout, "  %s unavailable (%v)\n", muted("diff:"), err)
 		return nil
 	}
 	fmt.Fprintf(stdout, "  %s %d file(s)\n", muted("files:"), diff.TotalFiles)
 	for _, f := range diff.Files {
-		fmt.Fprintf(stdout, "    %-8s %s\n", f.ChangeType, f.Path)
+		ct, _ := f["change_type"].(string)
+		p, _ := f["path"].(string)
+		fmt.Fprintf(stdout, "    %-8s %s\n", ct, p)
 	}
 	if diff.Truncated {
 		fmt.Fprintf(stdout, "    %s\n", muted(fmt.Sprintf("… the first %d of %d files", len(diff.Files), diff.TotalFiles)))
@@ -273,6 +279,11 @@ func cmdChange(a cmdArgs, stdout, stderr io.Writer) error {
 		if diff.Patch != "" && !strings.HasSuffix(diff.Patch, "\n") {
 			fmt.Fprintln(stdout)
 		}
+		// Notes after the patch, on stderr, so stdout stays the patch alone.
+		if diff.Truncated {
+			fmt.Fprintf(stderr, "note: the diff covers the first %d of %d files\n", len(diff.Files), diff.TotalFiles)
+		}
+		fmt.Fprintln(stderr, "note: this is a redacted review view (secrets masked); it is not for `git apply`")
 	} else if diff.TotalFiles > 0 {
 		fmt.Fprintf(stdout, "\n%s\n", muted("`idea show change "+cs.HumanID+" --diff` prints the diff."))
 	}
@@ -281,13 +292,10 @@ func cmdChange(a cmdArgs, stdout, stderr io.Writer) error {
 
 // cliChangeDiff mirrors the change-set diff endpoint's response.
 type cliChangeDiff struct {
-	Patch string `json:"patch"`
-	Files []struct {
-		Path       string `json:"path"`
-		ChangeType string `json:"change_type"`
-	} `json:"files"`
-	TotalFiles int  `json:"total_files"`
-	Truncated  bool `json:"truncated"`
+	Patch      string           `json:"patch"`
+	Files      []map[string]any `json:"files"`
+	TotalFiles int              `json:"total_files"`
+	Truncated  bool             `json:"truncated"`
 }
 
 // changeSetTaskLabel names a change set's task by code and title rather than
@@ -324,8 +332,11 @@ func newestChangeSetByTask(changes []cliChangeSet) map[string]cliChangeSet {
 
 // changeSetNewer reports whether a was created after b (ties: higher CHG-n).
 func changeSetNewer(a, b cliChangeSet) bool {
-	if a.CreatedAt != b.CreatedAt {
-		return a.CreatedAt > b.CreatedAt
+	// Parsed, not compared as strings: ".5Z" sorts before "Z" as text.
+	ta, errA := time.Parse(time.RFC3339Nano, a.CreatedAt)
+	tb, errB := time.Parse(time.RFC3339Nano, b.CreatedAt)
+	if errA == nil && errB == nil && !ta.Equal(tb) {
+		return ta.After(tb)
 	}
 	var an, bn int
 	fmt.Sscanf(strings.ToUpper(a.HumanID), "CHG-%d", &an)

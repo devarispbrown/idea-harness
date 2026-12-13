@@ -410,7 +410,10 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		if ev, found, eerr := pr.db.LatestEvent(r.Context(), "change_set", cs.ID, "change_set.status_changed"); eerr == nil && found &&
 			ev.Actor == store.HumanActor && strings.HasSuffix(ev.Operation, "->"+string(domain.ChangeSetRejected)) {
 			g.Why = fmt.Sprintf("%s was rejected by a person.", cs.HumanID)
-			if note := strings.TrimSpace(cs.ReviewNote); note != "" {
+			// The note belongs to a review verdict (from review_required or
+			// checks_running). Rejecting a conflicted apply carries none, so
+			// whatever review_note is on the row is not this rejection's.
+			if note := strings.TrimSpace(cs.ReviewNote); note != "" && !strings.HasPrefix(ev.Operation, string(domain.ChangeSetConflicted)+"->") {
 				g.Why += fmt.Sprintf(" Their note: %q.", note)
 			}
 			g.Why += " Run the task again to build a new change set."

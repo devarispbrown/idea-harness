@@ -486,8 +486,14 @@ func cmdShow(a cmdArgs, stdout, stderr io.Writer) error {
 	if kind == "" {
 		return usageErrorf("usage: idea show <prd|plan|tasks|explain|change|diff> [--export] [--diff] [<initiative>]")
 	}
-	if a.has("--diff") && kind != "change" && kind != "changes" {
-		return usageErrorf("--diff goes with a change set: `idea show change CHG-n --diff`")
+	// --diff prints one change set's patch as text: not on a list, not on
+	// another artifact, and not with --json (the JSON is the record; fetch the
+	// diff text through `idea show change CHG-n --diff`).
+	if a.has("--diff") && !((kind == "change" || kind == "changes") && len(rest) > 0 && isChangeRef(rest[0])) {
+		return usageErrorf("--diff goes with one change set: `idea show change CHG-n --diff`")
+	}
+	if a.has("--diff") && a.has("--json") {
+		return usageErrorf("--diff prints the patch as text and cannot be combined with --json")
 	}
 	rendered := func(what string) error {
 		if a.has("--json") {
