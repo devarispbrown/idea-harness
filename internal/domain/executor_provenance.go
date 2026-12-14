@@ -35,12 +35,18 @@ type ExecutorProvenance struct {
 
 // ACPPermission is one permission request an ACP agent made and its answer.
 type ACPPermission struct {
-	ToolCallID string    `json:"tool_call_id,omitempty"`
-	Title      string    `json:"title,omitempty"`
-	ToolKind   string    `json:"tool_kind,omitempty"`
-	OptionID   string    `json:"option_id,omitempty"`
-	Decision   string    `json:"decision"` // allow_once|allow_always|reject_once|reject_always|cancelled
-	At         time.Time `json:"at"`
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	Title      string `json:"title,omitempty"`
+	ToolKind   string `json:"tool_kind,omitempty"`
+	OptionID   string `json:"option_id,omitempty"`
+	Decision   string `json:"decision"` // allow_once|allow_always|reject_once|reject_always|cancelled
+	// DenyCode is "command_blocked" when the command guard refused the tool
+	// call (Decision is then the reject option, or cancelled). Rule and Command
+	// say which rule and what the agent tried; Command is redacted and bounded.
+	DenyCode DenyCode  `json:"deny_code,omitempty"`
+	Rule     string    `json:"rule,omitempty"`
+	Command  string    `json:"command,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // RemoteRun is the durable record of one agent run delegated to a remote

@@ -42,7 +42,9 @@ import (
 //     the sandbox boundary, exactly as hermes's --yolo and omp's
 //     --auto-approve are; every request and its answer is kept and recorded on
 //     the run manifest so nothing approved on the operator's behalf is
-//     invisible.
+//     invisible. The exception is the command guard (acpguard.go): a request
+//     for a clearly destructive shell command is answered with the reject
+//     option instead, and an fs write into .git is refused.
 //   - terminal/* is NOT advertised (clientCapabilities.terminal is false): the
 //     agent runs its own commands inside its own container, and a client-side
 //     terminal would run them on the host.
@@ -80,6 +82,8 @@ type ACPOptions struct {
 	KeyEnv     string
 	Timeout    time.Duration
 	MCPServers []config.MCPServerConfig
+	// DisableGuard turns off the command guard (executor.acp.disable_command_guard).
+	DisableGuard bool
 }
 
 // ACPOptionsFrom builds ACPOptions from harness.yaml's executor block.
@@ -90,6 +94,8 @@ func ACPOptionsFrom(ec config.ExecutorConfig, model string) ACPOptions {
 		Command:    ec.ACP.Command,
 		KeyEnv:     ec.ACP.KeyEnv,
 		MCPServers: ec.MCPServers,
+
+		DisableGuard: ec.ACP.DisableCommandGuard,
 	}
 	if ec.ACP.TimeoutSeconds > 0 {
 		o.Timeout = time.Duration(ec.ACP.TimeoutSeconds) * time.Second
@@ -179,21 +185,40 @@ type acpAttempt struct {
 	interrupted bool
 	steerClosed bool
 	interruptCh chan struct{}
+
+	// Command guard (acpguard.go; guarded by mu). refusals are the reasons
+	// queued to reach the agent as its next prompt turn; calls remembers each
+	// tool call's input from session/update so a permission request that
+	// omits it can still be judged; asked and noted are tool call ids that
+	// went through session/request_permission, and that were reported as run
+	// without asking.
+	guardOn      bool
+	refusals     []string
+	refusalCount int
+	calls        map[string]acpCallInfo
+	asked        map[string]bool
+	noted        map[string]bool
+}
+
+// acpCallInfo is what session/update said a tool call is.
+type acpCallInfo struct {
+	title, kind string
+	rawInput    json.RawMessage
 }
 
 // takeNotes returns and clears the pending steering notes. When there are
 // none the session is about to end, and steering closes in the same
 // critical section, so a note cannot slip in between "none pending" and the
 // end of the session.
-func (a *acpAttempt) takeNotes() []string {
+func (a *acpAttempt) takeNotes() (notes, refusals []string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	n := a.notes
-	a.notes = nil
-	if len(n) == 0 {
+	notes, refusals = a.notes, a.refusals
+	a.notes, a.refusals = nil, nil
+	if len(notes) == 0 && len(refusals) == 0 {
 		a.steerClosed = true
 	}
-	return n
+	return notes, refusals
 }
 
 // takeInterrupt reports and clears a pending interrupt request.
@@ -332,7 +357,7 @@ func (e *ACPExecutor) Start(ctx context.Context, req Request) (Attempt, error) {
 	}
 	a := &acpAttempt{status: "running", phase: "Planning", action: "starting the agent",
 		done: make(chan struct{}), agentHome: home, grant: grant, interruptCh: make(chan struct{}, 1),
-		events: newACPEvents(req.Events)}
+		events: newACPEvents(req.Events), calls: map[string]acpCallInfo{}, asked: map[string]bool{}, noted: map[string]bool{}, guardOn: !e.opts.DisableGuard}
 	a.out.max = acpOutputLines
 	// Everything the agent was handed that is secret, for OutputTail to
 	// redact: an agent can echo its environment or its MCP configuration.
@@ -489,15 +514,24 @@ func (e *ACPExecutor) session(ctx context.Context, conn *acpConn, a *acpAttempt,
 			a.closeSteering()
 			return stop, "the agent stopped: " + stop
 		}
-		notes := a.takeNotes()
-		if len(notes) == 0 {
+		notes, refusals := a.takeNotes()
+		if len(notes) == 0 && len(refusals) == 0 {
 			if stop == "cancelled" {
 				return stop, "the agent stopped: " + stop
 			}
 			return "end_turn", ""
 		}
-		text = steeringPrompt(notes)
-		a.out.addLine("idea-harness: sent a steering note as the next prompt turn")
+		switch {
+		case len(refusals) == 0:
+			text = steeringPrompt(notes)
+			a.out.addLine("idea-harness: sent a steering note as the next prompt turn")
+		case len(notes) == 0:
+			text = refusalPrompt(refusals)
+			a.out.addLine("idea-harness: told the agent why the command guard refused its tool call(s), as the next prompt turn")
+		default:
+			text = refusalPrompt(refusals) + "\n\n" + steeringPrompt(notes)
+			a.out.addLine("idea-harness: sent the command guard's refusal and a steering note as the next prompt turn")
+		}
 	}
 }
 
@@ -583,6 +617,19 @@ func (e *ACPExecutor) handle(a *acpAttempt, workRoot, method string, params json
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, &rpcError{Code: rpcInvalidParams, Message: err.Error()}
 		}
+		a.mu.Lock()
+		a.asked[p.ToolCall.ToolCallID] = true
+		known := a.calls[p.ToolCall.ToolCallID]
+		a.mu.Unlock()
+		raw, kind, title := p.ToolCall.RawInput, firstNonEmpty(p.ToolCall.Kind, known.kind), firstNonEmpty(p.ToolCall.Title, known.title)
+		if len(raw) == 0 {
+			raw = known.rawInput
+		}
+		if v, command := e.guardToolCall(kind, title, raw); v.Blocked {
+			rec, outcome := refuseOption(p)
+			a.recordBlock(rec, v, command, true)
+			return map[string]any{"outcome": outcome}, nil
+		}
 		rec, outcome := choosePermission(p)
 		a.mu.Lock()
 		a.permissions = append(a.permissions, rec)
@@ -621,6 +668,11 @@ func (e *ACPExecutor) handle(a *acpAttempt, workRoot, method string, params json
 		if err != nil {
 			a.out.addLine("refused write outside the work root: " + p.Path)
 			return nil, &rpcError{Code: rpcInvalidParams, Message: err.Error()}
+		}
+		if v, _ := e.guardWrite(p.Path); v.Blocked {
+			rec := domain.ACPPermission{Title: "Write " + acpContainerRel(p.Path), ToolKind: "edit", Decision: "refused", At: time.Now().UTC()}
+			a.recordBlock(rec, v, "write "+p.Path, false)
+			return nil, &rpcError{Code: rpcInvalidParams, Message: v.Reason}
 		}
 		if err := os.MkdirAll(filepath.Dir(host), 0o755); err != nil {
 			return nil, &rpcError{Code: rpcInternalError, Message: err.Error()}
@@ -747,12 +799,14 @@ func (a *acpAttempt) onNotification(method string, params json.RawMessage) {
 			Title         string          `json:"title"`
 			Kind          string          `json:"kind"`
 			Status        string          `json:"status"`
+			RawInput      json.RawMessage `json:"rawInput"`
 		} `json:"update"`
 	}
 	if json.Unmarshal(params, &n) != nil {
 		return
 	}
 	u := n.Update
+	a.noteToolCall(u.SessionUpdate, u.ToolCallID, u.Title, u.Kind, u.Status, u.RawInput)
 	switch u.SessionUpdate {
 	case "agent_message_chunk":
 		var c struct {
@@ -1218,9 +1272,10 @@ type acpMCPCapabilities struct {
 type acpPermissionRequest struct {
 	SessionID string `json:"sessionId"`
 	ToolCall  struct {
-		ToolCallID string `json:"toolCallId"`
-		Title      string `json:"title"`
-		Kind       string `json:"kind"`
+		ToolCallID string          `json:"toolCallId"`
+		Title      string          `json:"title"`
+		Kind       string          `json:"kind"`
+		RawInput   json.RawMessage `json:"rawInput"`
 	} `json:"toolCall"`
 	Options []struct {
 		OptionID string `json:"optionId"`

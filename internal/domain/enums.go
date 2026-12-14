@@ -615,10 +615,10 @@ func (s OperationStatus) Valid() bool {
 type DenyCode string
 
 const (
-	DenyCodeSecretSweep        DenyCode = "secret_sweep"
-	DenyCodePII                DenyCode = "pii"
-	DenyCodePathEscape         DenyCode = "path_escape"
-	DenyCodeHostExec           DenyCode = "host_exec"
+	DenyCodeSecretSweep DenyCode = "secret_sweep"
+	DenyCodePII         DenyCode = "pii"
+	DenyCodePathEscape  DenyCode = "path_escape"
+	DenyCodeHostExec    DenyCode = "host_exec"
 	// DenyCodeSandboxUnavailable marks a check that could not run because the
 	// container sandbox did not start (Docker not running, the image not
 	// pullable). It is an environment problem, not a security refusal:
@@ -635,13 +635,20 @@ const (
 	// finding to override: the way past it is splitting the task or raising
 	// the configured limit, not a human disposition.
 	DenyCodeBlastRadius DenyCode = "blast_radius"
+	// DenyCodeCommandBlocked marks a shell command a coding agent asked to run
+	// that the pre-execution command guard refused (rm -rf outside the
+	// workspace, a force push to a protected branch, curl|sh, ...). The
+	// command never ran and the agent was told why, so it carries no finding
+	// and parks nothing: it is recorded on the run's permission log and as a
+	// run event for the human to read.
+	DenyCodeCommandBlocked DenyCode = "command_blocked"
 )
 
 func (d DenyCode) Valid() bool {
 	switch d {
 	case DenyCodeSecretSweep, DenyCodePII, DenyCodePathEscape, DenyCodeHostExec, DenyCodeSandboxUnavailable,
 		DenyCodeBlobDigestMismatch, DenyCodeTrustDeny, DenyCodeReviewOpenBlocking,
-		DenyCodeBlastRadius:
+		DenyCodeBlastRadius, DenyCodeCommandBlocked:
 		return true
 	}
 	return false

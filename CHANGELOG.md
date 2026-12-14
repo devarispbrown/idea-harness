@@ -103,6 +103,22 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Added
 
+- **A pre-execution command guard for `kind: acp` agents.** Autopilot runs agents unattended and the
+  container only bounds where a command can reach, so a clearly destructive command the agent asks
+  permission to run is now refused instead of auto-approved: `rm -rf` of `/`, `~` or anything outside
+  `/work`, a force push or branch deletion on a protected branch, `git reset --hard` against a
+  repository outside the workspace, `filter-branch`/`filter-repo`, `DROP DATABASE`, `mkfs`/`dd` to a
+  device, recursive `chmod`/`chown` outside the workspace, `curl ... | sh`, fork bombs, and writes to
+  `.git` and its hooks. The command is read as a shell would split it (quotes, `$'..'`, brace
+  expansion, `sudo`/`env` wrappers, `sh -c`, substitutions, heredocs), not matched as raw text, so
+  `r""m -rf /` is refused and `rm -rf ./build` is not. A refusal answers the permission request with
+  the agent's reject option, tells the agent why as its next prompt turn, and is recorded with the new
+  deny code `command_blocked` (a `permission` run event with status `blocked`, and
+  `executor.permissions` entries carrying the rule and the redacted command). It is not a finding and
+  parks nothing. A command the guard would have refused that an auto-approving agent ran without
+  asking is recorded as `not_asked`: visible, but it already ran. `omp`, `hermes` and `openhands`
+  have no interception point and get no guard; `docs/security-model.md` and `docs/agents.md` say so
+  and list the rules and known limits. `executor.acp.disable_command_guard: true` turns it off.
 - **A Go toolchain for the coding agent, opt-in.** The pinned Hermes image has no Go, so a local-model
   run wrote code it could not test. `scripts/autopilot-real.sh --agent-toolchain go` builds a local
   image `FROM` the pinned one with Go added (`idea-local/hermes-go:<ver>`) and uses it as

@@ -102,7 +102,8 @@ var harnessSchema = `{
           "properties": {
             "command":         { "type": "array", "items": { "type": "string" } },
             "key_env":         { "type": "string" },
-            "timeout_seconds": { "type": "integer", "minimum": 0 }
+            "timeout_seconds": { "type": "integer", "minimum": 0 },
+            "disable_command_guard": { "type": "boolean" }
           },
           "additionalProperties": false
         },

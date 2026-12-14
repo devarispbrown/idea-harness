@@ -210,12 +210,20 @@ type ACPConfig struct {
 	// by default), so the agent gets a clean cancel rather than the engine's
 	// hard stop.
 	TimeoutSeconds int `json:"timeout_seconds,omitempty" yaml:"timeout_seconds,omitempty"`
+	// DisableCommandGuard turns off the pre-execution command guard for this
+	// agent. The guard is on by default: it refuses clearly destructive shell
+	// commands (rm -rf outside the workspace, a force push to a protected
+	// branch, curl | sh, ...) that the agent asks permission to run, and
+	// writes to .git. It is heuristic, so a project that hits a false positive
+	// it cannot work around can opt out here; the container sandbox is
+	// unaffected.
+	DisableCommandGuard bool `json:"disable_command_guard,omitempty" yaml:"disable_command_guard,omitempty"`
 }
 
 // IsZero lets yaml.v3's omitempty drop an unset acp: block, so a project that
 // never chose acp does not gain an empty `acp: {}` on its next write.
 func (a ACPConfig) IsZero() bool {
-	return len(a.Command) == 0 && a.KeyEnv == "" && a.TimeoutSeconds == 0
+	return len(a.Command) == 0 && a.KeyEnv == "" && a.TimeoutSeconds == 0 && !a.DisableCommandGuard
 }
 
 // MCPServerConfig is one MCP server handed to an ACP agent in session/new, in
