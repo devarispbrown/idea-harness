@@ -116,6 +116,11 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, 
 type nextStep struct {
 	Action        string `json:"action"`
 	FailureReason string `json:"failure_reason"`
+	// ChangeSetLabel is the CHG-n of a "review <ref>"/"apply <ref>" step whose
+	// ref is a full id. The daemon prescribes the full id when two initiatives
+	// share a CHG number (so the command resolves), and a 32-character hash is
+	// not something to show a person without the number they know it by.
+	ChangeSetLabel string `json:"-"`
 }
 
 // nextAction asks the daemon what the initiative needs next.
@@ -124,7 +129,24 @@ func nextAction(c *client, projectID, iniID string) (nextStep, error) {
 	if err := c.do("GET", initiativeResource(projectID, iniID, "next"), nil, &out); err != nil {
 		return nextStep{}, err
 	}
+	for _, p := range []string{"review ", "apply "} {
+		if ref, ok := strings.CutPrefix(out.Action, p); ok && !isChangeRef(ref) {
+			var cs cliChangeSet
+			if err := c.do("GET", changeSetResource(projectID, ref, ""), nil, &cs); err == nil {
+				out.ChangeSetLabel = cs.HumanID
+			}
+		}
+	}
 	return out, nil
+}
+
+// changeSetShown is how a next-step names a change set: its CHG-n, with the
+// full id after it only when that is what the command needs.
+func changeSetShown(step nextStep, ref string) string {
+	if step.ChangeSetLabel != "" {
+		return code(step.ChangeSetLabel) + " " + muted("("+ref+")")
+	}
+	return code(ref)
 }
 
 // runAutomaticStep performs one automatable step and, for the asynchronous ones,
@@ -335,7 +357,7 @@ func renderNextAction(step nextStep, stdout io.Writer) error {
 	switch {
 	case strings.HasPrefix(action, "review "):
 		id := strings.TrimPrefix(action, "review ")
-		fmt.Fprintln(stdout, bold("Next:")+" review "+code(id))
+		fmt.Fprintln(stdout, bold("Next:")+" review "+changeSetShown(step, id))
 		// Two lines, like the judgment arms. `idea review <id> approve` runs the
 		// adversarial reviewer and approves only if it passes -- and on a real
 		// model it often does not, after which the deny gate refuses outright.
@@ -349,7 +371,7 @@ func renderNextAction(step nextStep, stdout io.Writer) error {
 		line("idea approve "+id+" --accept-findings", "accept it, findings and all")
 	case strings.HasPrefix(action, "apply "):
 		id := strings.TrimPrefix(action, "apply ")
-		fmt.Fprintln(stdout, bold("Next:")+" apply "+code(id)+" — "+muted("idea approve "+id+" --apply"))
+		fmt.Fprintln(stdout, bold("Next:")+" apply "+changeSetShown(step, id)+" — "+muted("idea approve "+id+" --apply"))
 	case strings.HasPrefix(action, "resolve"):
 		// Prefix, not equality. The token gained an argument naming *why* the
 		// initiative is parked, and an exact-match arm would have gone dead and

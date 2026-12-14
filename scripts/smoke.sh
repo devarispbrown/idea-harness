@@ -120,8 +120,10 @@ tasks_present() {
 chg1_in_changes() { "$ROOT/bin/idea" changes 2>/dev/null | grep -q "CHG-1"; }
 hello_txt_present() { test -f "$PROJ/hello.txt"; }
 chg1_committed() { git -C "$PROJ" log --oneline 2>/dev/null | grep -q "(CHG-1)"; }
-chg1_reverted() { "$ROOT/bin/idea" change CHG-1 2>/dev/null | grep -q reverted; }
-chg1_applied() { "$ROOT/bin/idea" change CHG-1 2>/dev/null | grep -q applied; }
+# Capture before matching: under pipefail, `grep -q` exiting at the first match
+# SIGPIPEs a longer `idea change` output (it now lists files) and reads as a miss.
+chg1_reverted() { local out; out=$("$ROOT/bin/idea" change CHG-1 2>/dev/null) || return 1; printf '%s' "$out" | grep -q reverted; }
+chg1_applied() { local out; out=$("$ROOT/bin/idea" change CHG-1 2>/dev/null) || return 1; printf '%s' "$out" | grep -q applied; }
 
 # wait for health
 wait_for "daemon to report running" 5 daemon_running

@@ -26,11 +26,28 @@ func cmdApprove(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The daemon treats a repeat approval as a harmless no-op (so the web UI
+	// and scripted retries converge), which made `idea approve PRD` print
+	// "✓ PRD approved" and exit 0 for a PRD already approved, while `approve
+	// PLAN` in the same state exits 4. Say it, and exit 4, as docs/cli.md does.
+	var cur struct {
+		Status string `json:"status"`
+		Title  string `json:"title"`
+	}
+	if err := c.do("GET", strings.TrimSuffix(initiativeResource(projectID, iniID, ""), "/"), nil, &cur); err == nil && cur.Status == "approved" {
+		return errorf(kindConflict, "the PRD is already approved; `idea run --until-done` carries on from here")
+	}
 	var out map[string]string
 	if err := c.do("POST", initiativeResource(projectID, iniID, "approve"), nil, &out); err != nil {
 		return err
 	}
-	fmt.Fprintln(stdout, ok("✓ PRD approved")+" "+code(iniID))
+	// Name the initiative: a bare `idea approve` acts on the newest one, and
+	// with several open that was a guess nobody was told about.
+	label := iniID
+	if cur.Title != "" {
+		label = fmt.Sprintf("%q (%s)", cur.Title, iniID[:min(12, len(iniID))])
+	}
+	fmt.Fprintln(stdout, ok("✓ PRD approved")+" "+code(label))
 	printNextAfterJudgment(c, projectID, iniID, stdout)
 	return nil
 }

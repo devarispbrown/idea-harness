@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
@@ -235,6 +236,45 @@ func TestCompletionSkipsRemovedRequirements(t *testing.T) {
 	}
 	if ini.Status != domain.InitiativeComplete {
 		t.Fatalf("expected complete (removed skipped), got %q", ini.Status)
+	}
+}
+
+// TestHumanEvidenceOnRemovedRequirementNamesTheLiveCodes: a PRD revision
+// removes REQ-1 and the next draft is REQ-2; `idea verify REQ-1 --pass` said
+// only `in state "removed"`, with the engine's package prefix, and no way to
+// learn which codes are current.
+func TestHumanEvidenceOnRemovedRequirementNamesTheLiveCodes(t *testing.T) {
+	eng, db, iniID := newVerifyFixture(t)
+	ctx := context.Background()
+	mk := func() *domain.Requirement {
+		r := &domain.Requirement{
+			InitiativeID: iniID, Statement: "Be fast", Priority: domain.PriorityMust, Status: domain.RequirementApproved,
+			AcceptanceCriteria: []domain.AcceptanceCriterion{{Metric: "latency", Target: "<200ms", Condition: "x"}},
+		}
+		if err := db.CreateRequirement(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	old := mk()
+	if err := db.SupersedeRequirements(ctx, iniID, "revision"); err != nil {
+		t.Fatal(err)
+	}
+	live := mk()
+
+	err := eng.RecordHumanEvidence(ctx, iniID, old.Code, domain.VerificationPass, "", "tester")
+	if err == nil {
+		t.Fatal("judging a removed requirement succeeded")
+	}
+	msg := err.Error()
+	if strings.HasPrefix(msg, "workflow:") {
+		t.Errorf("message carries the package prefix: %q", msg)
+	}
+	if !strings.Contains(msg, "removed") || !strings.Contains(msg, "current requirements: "+live.Code) {
+		t.Errorf("message does not name the removed requirement and the live codes: %q", msg)
+	}
+	if strings.Contains(msg, "current requirements: "+old.Code) {
+		t.Errorf("the removed code is listed as current: %q", msg)
 	}
 }
 

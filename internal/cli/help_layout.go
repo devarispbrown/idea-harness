@@ -87,7 +87,7 @@ type quickstartStep struct {
 }
 
 var quickstart = []quickstartStep{
-	{cmd: "idea init", note: "create a project, with autopilot on"},
+	{cmd: "idea init", note: "create a project (autopilot on in a git repo)"},
 	{cmd: `idea new "<your idea>" --autopilot`, note: "idea in, committed and verified code out"},
 	{cmd: "idea watch", note: "follow it live (it needs you only at a hard stop)"},
 	{cmd: "idea inbox", note: "what is waiting for you, each with its command"},

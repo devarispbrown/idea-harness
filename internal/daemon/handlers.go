@@ -405,6 +405,20 @@ func (s *Server) handleGuidance(w http.ResponseWriter, r *http.Request) {
 		if cs.Status != domain.ChangeSetRejected || g.Action != "Resolve "+cs.HumanID {
 			continue
 		}
+		// A person's own rejection is not "a check or the review found a
+		// problem": say who did it, and carry the note they gave.
+		if ev, found, eerr := pr.db.LatestEvent(r.Context(), "change_set", cs.ID, "change_set.status_changed"); eerr == nil && found &&
+			ev.Actor == store.HumanActor && strings.HasSuffix(ev.Operation, "->"+string(domain.ChangeSetRejected)) {
+			g.Why = fmt.Sprintf("%s was rejected by a person.", cs.HumanID)
+			// The note belongs to a review verdict (from review_required or
+			// checks_running). Rejecting a conflicted apply carries none, so
+			// whatever review_note is on the row is not this rejection's.
+			if note := strings.TrimSpace(cs.ReviewNote); note != "" && !strings.HasPrefix(ev.Operation, string(domain.ChangeSetConflicted)+"->") {
+				g.Why += fmt.Sprintf(" Their note: %q.", note)
+			}
+			g.Why += " Run the task again to build a new change set."
+			break
+		}
 		findings, ferr := pr.db.ListFindingsByTarget(r.Context(), "change_set", cs.ID)
 		if ferr != nil {
 			break

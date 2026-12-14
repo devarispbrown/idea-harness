@@ -159,16 +159,12 @@ func cmdTasks(a cmdArgs, stdout, stderr io.Writer) error {
 	// slice's build outcome — CHG-n applied, rejected, awaiting review — rather
 	// than only its position in the plan. A task with several change sets shows
 	// the first one the API returned, matching the order `idea changes` uses.
+	// A task rebuilt after a rejection has several; show its NEWEST, not the
+	// long-superseded first one.
 	csByTask := map[string]cliChangeSet{}
 	var changes []cliChangeSet
 	if err := c.do("GET", initiativeResource(projectID, iniID, "change-sets"), nil, &changes); err == nil {
-		for _, cs := range changes {
-			if cs.TaskID != "" {
-				if _, seen := csByTask[cs.TaskID]; !seen {
-					csByTask[cs.TaskID] = cs
-				}
-			}
-		}
+		csByTask = newestChangeSetByTask(changes)
 	}
 	fmt.Fprintln(stdout, heading("Execution Plan Tasks"))
 	for _, t := range tasks {

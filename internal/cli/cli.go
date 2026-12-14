@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -106,7 +108,7 @@ type command struct {
 // that reads it back would be an initialization cycle.
 func baseCommands() []command {
 	return []command{
-		{names: []string{"init"}, usage: "init [<dir>]", summary: "initialize a project (defaults to the current directory)", flags: flagSpec{}, run: func(a cmdArgs, stdout, _ io.Writer) error { return cmdInit(a, stdout) }, inHelp: true},
+		{names: []string{"init"}, usage: "init [<dir>]", summary: "initialize a project (defaults to the current directory); autopilot is on only inside a git repository with a commit", flags: flagSpec{}, run: func(a cmdArgs, stdout, _ io.Writer) error { return cmdInit(a, stdout) }, inHelp: true},
 		{names: []string{"new"}, usage: `new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--autopilot] [--no-wait]`, summary: "create an initiative and start the workflow; brief from --file/stdin or --doc", flags: flagSpec{"--doc": flagRepeated, "--file": flagValue, "--from": flagValue, "--no-wait": flagBool, "--wait": flagBool, "--autopilot": flagBool}, run: cmdNew, inHelp: true},
 		{names: []string{"status"}, usage: "status [<initiative>] [--changed]", summary: "show initiative + current work; --changed shows What Changed since your last look", flags: flagSpec{"--json": flagBool, "--changed": flagBool}, maxPositional: 1, run: cmdStatusOrChanged, inHelp: true},
 		{names: []string{"changed"}, usage: "changed [<initiative>]", summary: "show What Changed since last look", flags: jsonFlag, maxPositional: 1, run: cmdChanged, inHelp: true},
@@ -144,7 +146,7 @@ func baseCommands() []command {
 		{names: []string{"advance"}, usage: "advance [--wait]", summary: "run Design → Execution Plan", flags: flagSpec{"--wait": flagBool}, maxPositional: 1, run: cmdAdvance, inHelp: true},
 		{names: []string{"approve"}, usage: "approve <PRD|PLAN|CHG-n> [--apply|--no-apply] [--accept-findings] [--note <text>] [<initiative>]", summary: "accept the PRD, the plan or a change set; --apply also writes a change set to your workspace (under autopilot the driver applies it)", flags: flagSpec{"--apply": flagBool, "--no-apply": flagBool, "--accept-findings": flagBool, "--note": flagValue, "--no-wait": flagBool, "--wait": flagBool}, maxPositional: 2, run: cmdApproveCmd, inHelp: true},
 		{names: []string{"reject"}, usage: "reject <PRD|PLAN|CHG-n> [--note <text>] [--changes] [<initiative>]", summary: "send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set)", flags: flagSpec{"--note": flagValue, "--changes": flagBool, "--no-wait": flagBool}, maxPositional: 2, run: cmdRejectCmd, inHelp: true},
-		{names: []string{"show"}, usage: "show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]", summary: "show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown", flags: flagSpec{"--export": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdShow, inHelp: true},
+		{names: []string{"show"}, usage: "show <prd|plan|tasks|explain|change|diff> [--export] [--diff] [<initiative>]", summary: "show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown; --diff prints a change set's code diff", flags: flagSpec{"--export": flagBool, "--diff": flagBool, "--json": flagBool}, maxPositional: 3, run: cmdShow, inHelp: true},
 		{names: []string{"setup"}, usage: "setup <model|key|env|executor> …", summary: "configure a model, an API key, a plan environment variable or a coding agent (rows below)", flags: flagSpec{}, subs: map[string]flagSpec{"model": {}, "key": {}, "env": {}, "executor": {}}, subsAreRequired: true, raw: true, run: cmdSetup, inHelp: true},
 		{usage: "setup model [list|ls|set|add] …", summary: "pick or add a model provider", inHelp: true},
 		{usage: "setup key set|list …", summary: "set or list provider API keys", inHelp: true},
@@ -281,7 +283,7 @@ func baseCommands() []command {
 		{names: []string{"mcp"}, usage: "mcp [--read-only|--allow-apply] [--dir <path>]", summary: "serve this project to MCP clients (Claude Code, Cursor, Codex)", flags: flagSpec{"--read-only": flagBool, "--allow-apply": flagBool, "--dir": flagValue}, run: cmdMCP, inHelp: true},
 		{names: []string{"eval"}, usage: "eval [--suite <name|file>] [--model <provider/model>] [--case <name>]", summary: "run the eval suite end to end and report per-case results and cost", flags: evalFlags, maxPositional: 0, run: cmdEval, inHelp: true},
 		{names: []string{"version", "--version", "-v"}, usage: "version", summary: "print the version, commit and build state", flags: flagSpec{}, run: cmdVersion, inHelp: true},
-		{names: []string{"help", "--help", "-h"}, usage: "help [--format=md]", summary: "show this command list (--format=md emits the docs/cli.md table)", flags: flagSpec{"--format": flagValue}, run: cmdHelp, inHelp: true},
+		{names: []string{"help", "--help", "-h"}, usage: "help [<command>] [--format=md]", summary: "show this command list, or one command's help (--format=md emits the docs/cli.md table)", flags: flagSpec{"--format": flagValue}, maxPositional: 1, run: cmdHelp, inHelp: true},
 	}
 }
 
@@ -435,6 +437,24 @@ func cmdDev(_ cmdArgs, stdout, stderr io.Writer) error {
 // caller's stdout, so a drift check can capture it.
 func cmdHelp(a cmdArgs, stdout, stderr io.Writer) error {
 	flags := a.flags
+	// `idea help status` is a command's own help, the same as `idea status
+	// --help`; it used to print the whole list and ignore the topic.
+	if topic := a.arg(0); topic != "" {
+		if flags.value("--format") != "" {
+			return usageErrorf("--format applies to the whole command list; `idea help <command>` takes no format")
+		}
+		for _, c := range commands() {
+			if c.run == nil {
+				continue
+			}
+			for _, name := range c.names {
+				if name == topic {
+					return c.writeHelp(topic, stdout)
+				}
+			}
+		}
+		return usageErrorf("no command %q to show help for (`idea help` lists them)", topic)
+	}
 	switch format := flags.value("--format"); format {
 	case "", "text":
 		usage(stderr)
@@ -563,6 +583,15 @@ func runDaemon(a cmdArgs, stdout, stderr io.Writer) error {
 		pid, err := stopDaemon()
 		if err == nil {
 			fmt.Fprintf(stdout, "daemon stopped (pid %d)\n", pid)
+			return nil
+		}
+		// Stopping a daemon that is not running leaves the state the caller
+		// asked for, so it is a success (`idea daemon stop && ...` and
+		// teardown scripts must not fail on it).
+		var ce *cliError
+		if errors.As(err, &ce) && ce.kind == kindDaemonUnavailable {
+			fmt.Fprintf(stdout, "daemon is not running (nothing to stop on %s)\n", daemonAddr())
+			return nil
 		}
 		return err
 	}
@@ -667,7 +696,19 @@ func stopDaemon() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// A pidfile outlives a daemon that was killed, and its pid may since belong
+	// to an unrelated process. Signal only when something answers on the
+	// daemon's address; otherwise the file is stale: remove it and say the
+	// daemon is not running.
+	if !healthy() && !daemonAnswersHealth() {
+		_ = os.Remove(pidPath())
+		return 0, errorf(kindDaemonUnavailable, "no daemon answering on %s (removed a stale pidfile for pid %d); it is already stopped", daemonAddr(), pid)
+	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			_ = os.Remove(pidPath())
+			return 0, errorf(kindDaemonUnavailable, "the daemon (pid %d) is already gone; removed its stale pidfile", pid)
+		}
 		return 0, err
 	}
 	// Wait for it to go. The daemon now cancels running operations on SIGTERM
@@ -682,6 +723,23 @@ func stopDaemon() (int, error) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return pid, fmt.Errorf("the daemon (pid %d) is still stopping after 35 s; check `idea watch --log`", pid)
+}
+
+// listenFailureCause says why a listen probe failed, in words that fit after
+// the address: "is in use by another process" only for EADDRINUSE, the
+// underlying error otherwise (permission denied, invalid address, ...).
+func listenFailureCause(err error) string {
+	switch {
+	case errors.Is(err, syscall.EADDRINUSE):
+		return "is in use by another process"
+	case errors.Is(err, syscall.EACCES), errors.Is(err, fs.ErrPermission):
+		return "cannot be listened on: permission denied"
+	}
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Err != nil {
+		return "cannot be listened on: " + oe.Err.Error()
+	}
+	return "cannot be listened on: " + err.Error()
 }
 
 // ---------- init / new ----------
@@ -703,6 +761,9 @@ func cmdInit(a cmdArgs, stdout io.Writer) error {
 			return err
 		}
 		info, err := os.Stat(abs)
+		if errors.Is(err, fs.ErrNotExist) {
+			return usageErrorf("cannot initialize %s: no such directory (create it first: mkdir -p %s)", dir, dir)
+		}
 		if err != nil {
 			return fmt.Errorf("cannot initialize %s: %w", dir, err)
 		}
@@ -813,6 +874,11 @@ func expandGlobs(paths []string) ([]string, error) {
 func readFileCapped(path string) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
+		// A path that is missing or unreadable is bad input (exit 2), not a
+		// failure of the tool.
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+			return nil, usageErrorf("cannot read %s: %v", path, errors.Unwrap(err))
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -1240,9 +1306,16 @@ func cmdDoctor(stdout io.Writer) error {
 		// another process, doctor said "install looks good" and the very next
 		// command failed with "bind: address already in use" (UX pass 2026-12).
 		if l, lerr := net.Listen("tcp", daemonAddr()); lerr != nil {
-			fmt.Fprintln(stdout, warn("✗ daemon")+" "+muted("not running, and it cannot start: "+daemonAddr()+" is in use by another process"))
-			fmt.Fprintln(stdout, muted("  Fix: stop that process, or set ")+bold("IDEA_HARNESS_ADDR")+muted(" to a free address (e.g. 127.0.0.1:8788)."))
-			daemonProblem = errorf(kindDaemonUnavailable, "the daemon cannot start: %s is in use by another process", daemonAddr())
+			// Only EADDRINUSE means another process holds the address; a
+			// permission or bad-address error is a different fix.
+			cause := listenFailureCause(lerr)
+			fmt.Fprintln(stdout, warn("✗ daemon")+" "+muted("not running, and it cannot start: "+daemonAddr()+" "+cause))
+			if errors.Is(lerr, syscall.EADDRINUSE) {
+				fmt.Fprintln(stdout, muted("  Fix: stop that process, or set ")+bold("IDEA_HARNESS_ADDR")+muted(" to a free address (e.g. 127.0.0.1:8788)."))
+			} else {
+				fmt.Fprintln(stdout, muted("  Fix: set ")+bold("IDEA_HARNESS_ADDR")+muted(" to an address this machine can listen on (e.g. 127.0.0.1:8788)."))
+			}
+			daemonProblem = errorf(kindDaemonUnavailable, "the daemon cannot start: %s %s", daemonAddr(), cause)
 		} else {
 			_ = l.Close()
 			fmt.Fprintln(stdout, muted("• daemon: not running (auto-starts on first command)"))
@@ -1598,8 +1671,20 @@ func (c command) writeHelp(name string, stdout io.Writer) error {
 	} else if len(c.subs) == 0 {
 		fmt.Fprintln(stdout, "\n"+muted("No flags."))
 	}
-	fmt.Fprintln(stdout, "\n"+muted("Full reference: ")+code("docs/cli.md"))
+	fmt.Fprintln(stdout, "\n"+muted("Full reference: ")+code(docsURL("cli.md")))
 	return nil
+}
+
+var releaseTagRE = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+
+// docsURL links a docs/ page at the ref this binary was built from: its
+// release tag when it has one, else main (a dev or pseudo-version build).
+func docsURL(page string) string {
+	ref := "main"
+	if v := buildinfo.Get().Version; releaseTagRE.MatchString(v) {
+		ref = v
+	}
+	return "https://github.com/devarispbrown/idea-harness/blob/" + ref + "/docs/" + page
 }
 
 // renderFlagList renders a spec as the flags a user types, with a placeholder

@@ -201,6 +201,14 @@ a high finding (a PRD with no objectives at all gets one medium finding instead)
 > **no decisions**, **no review findings**, and two open questions (`internal/model/fake.go`). So `idea inbox --kind decisions` prints "No decisions yet.", `idea inbox --kind reviews` is
 > empty, and `DEC-1` does not exist — any command naming one will fail to resolve it. Downstream,
 > the plan is a single task (`TASK-1`) and execute produces a single change set (`CHG-1`).
+> With `idea new --from <initiative>`, the first draft can carry the seeded requirement without
+> its objective, so the review raises one high finding ("REQ-n serves no objective"); the revision
+> loop fixes it, the finding shows as fixed in `idea inbox --kind reviews`, and the PRD still ends
+> at "reviewed PRD ready".
+>
+> Requirement codes are not reused: a PRD revision removes the old ones and numbers the new ones
+> after them (`REQ-1` removed, `REQ-2` live). `idea show prd` and `idea status` list the current
+> codes, and verifying a removed one names them in the error.
 
 Run `idea status` any time to see where the initiative is, and `idea inbox --kind decisions` / `idea inbox --kind reviews`
 to inspect the judgment items the reviewer raised. Its last line counts the Product Graph's gaps —
@@ -256,8 +264,9 @@ for learning the loop, but it is **not real code** — see the closing section f
 idea show change
 ```
 
-This lists change sets (e.g. `CHG-1`) with their status. `idea status --changed` shows "What Changed" since
-your last look.
+This lists change sets (e.g. `CHG-1`) with their status. `idea show change CHG-1` names the task
+it implements and the files it changes, and `idea show change CHG-1 --diff` prints the unified diff
+you are about to approve. `idea status --changed` shows "What Changed" since your last look.
 
 ```bash
 idea approve CHG-1

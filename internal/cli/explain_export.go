@@ -126,7 +126,7 @@ func resolveArtifact(c *client, projectID, iniID, kind string) (*cliArtifact, er
 		}
 	}
 	if target == nil {
-		return nil, errorf(kindNotFound, "no %q artifact yet; run `idea new` first", kind)
+		return nil, errorf(kindNotFound, "no %q artifact yet; the run has not produced it (`idea run` continues the initiative, `idea status` says where it is)", kind)
 	}
 	return target, nil
 }

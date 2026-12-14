@@ -19,13 +19,13 @@ What `idea help` lists by default.
 
 | Command | What it does | Flags | `--json` |
 | --- | --- | --- | --- |
-| `idea init [<dir>]` | initialize a project (defaults to the current directory) | none | takes no flags |
+| `idea init [<dir>]` | initialize a project (defaults to the current directory); autopilot is on only inside a git repository with a commit | none | takes no flags |
 | `idea new "<idea>" [--doc <path> …] [--file <path>\|-] [--from <initiative>] [--autopilot] [--no-wait]` | create an initiative and start the workflow; brief from --file/stdin or --doc | `--autopilot`, `--doc`, `--file`, `--from`, `--no-wait`, `--wait` | no |
 | `idea status [<initiative>] [--changed]` | show initiative + current work; --changed shows What Changed since your last look | `--changed`, `--json` | yes |
 | `idea resolve <id> [<answer>] [--accept-all] [--reopen] [--note <text>] [<initiative>]` | resolve what `idea inbox` lists: a decision (option# or text), question (answer), finding (disposition), assumption (accept\|dispute\|retract) or inbox id; --accept-all takes every open decision's recommendation, --reopen reopens a decision | `--accept-all`, `--json`, `--note`, `--reopen` | yes |
 | `idea approve <PRD\|PLAN\|CHG-n> [--apply\|--no-apply] [--accept-findings] [--note <text>] [<initiative>]` | accept the PRD, the plan or a change set; --apply also writes a change set to your workspace (under autopilot the driver applies it) | `--accept-findings`, `--apply`, `--no-apply`, `--no-wait`, `--note`, `--wait` | no |
 | `idea reject <PRD\|PLAN\|CHG-n> [--note <text>] [--changes] [<initiative>]` | send the PRD, the plan or a change set back (--note says what to change; --changes requests changes on a change set) | `--changes`, `--no-wait`, `--note` | no |
-| `idea show <prd\|plan\|tasks\|explain\|change\|diff> [--export] [<initiative>]` | show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown | `--export`, `--json` | yes |
+| `idea show <prd\|plan\|tasks\|explain\|change\|diff> [--export] [--diff] [<initiative>]` | show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown; --diff prints a change set's code diff | `--diff`, `--export`, `--json` | yes |
 | `idea setup <model\|key\|env\|executor> …` | configure a model, an API key, a plan environment variable or a coding agent (rows below) | `env`, `executor`, `key`, `model` | takes no flags |
 | `idea setup model [list\|ls\|set\|add] …` | pick or add a model provider | — | — |
 | `idea setup key set\|list …` | set or list provider API keys | — | — |
@@ -55,7 +55,7 @@ What `idea help` lists by default.
 | `idea channel show` | print the current channel configuration | — | — |
 | `idea mcp [--read-only\|--allow-apply] [--dir <path>]` | serve this project to MCP clients (Claude Code, Cursor, Codex) | `--allow-apply`, `--dir`, `--read-only` | no |
 | `idea version` | print the version, commit and build state | none | takes no flags |
-| `idea help [--format=md]` | show this command list (--format=md emits the docs/cli.md table) | `--format` | no |
+| `idea help [<command>] [--format=md]` | show this command list, or one command's help (--format=md emits the docs/cli.md table) | `--format` | no |
 
 ### Experimental commands
 
@@ -184,6 +184,20 @@ The **`--json`** column is the contract:
   a message pointing at `idea show tasks --json` rather than ignoring the flag.
 - **`—`** — a documentation row describing a subcommand, listed under its parent.
 
+**`idea watch --json`** prints the autopilot status object (`enabled`, `driven`, `state`, `why`,
+`branch`, `tasks`, `report`, …) once per change. With autopilot off the same object is printed once
+and the command exits; its `state` is `off`. When there is no autopilot run to report (not driven, no
+branch, no tasks) `why` says so; for an initiative autopilot already ran, the journal, branch, tasks
+and report are kept as the daemon sent them.
+
+**`idea show change CHG-n`** prints the change set's status, the task it implements, the files it
+changes and (when applied) its commit. `--diff` adds the unified diff; it exits non-zero if the diff
+cannot be read, and prints truncation and redaction notes on stderr after the patch. The diff is a
+redacted review view (secrets masked, large change sets cut at a file limit), not something to feed
+to `git apply`. `--diff` works only on one change set and not with `--json`; `--json` returns the
+change-set record without a patch. (The plain output no longer prints the raw task id or the patch
+digest.)
+
 **`idea status` exits non-zero (`9`, `run_failed`) when it prints a failed initiative.** The reason travels with it,
 on both paths — rendered for a human, and as `failure_reason` in `--json` — so a script can run it
 as a health check and say why. An initiative merely waiting on your judgment is **not** a failure
@@ -234,7 +248,7 @@ invocation on `2`.
 | 1 | `error` | any failure not classified below, including a daemon-side 500 (which carries a correlation id) and a client-side timeout |
 | 2 | `usage` | the command line was wrong: unknown command, subcommand or flag, a missing or extra argument, or a request the daemon rejected as malformed (HTTP 400, 405, 413) |
 | 3 | `not_found` | a reference named nothing: an initiative, change set, decision, question, artifact or project that does not exist (HTTP 404) |
-| 4 | `conflict` | the request is valid but the current state does not allow it — approving what is already approved, revising under an approved plan (HTTP 409) |
+| 4 | `conflict` | the request is valid but the current state does not allow it — approving a PRD or plan that is already approved, revising under an approved plan (HTTP 409). Approving a change set that is already applied or being applied is a success (exit 0): autopilot may have applied it first |
 | 5 | `gate_unmet` | a gate a script asked about is not met: `idea verify` with requirements still unverified, or `idea gaps --fail-on <severity>` with a gap at or above that severity, or `idea run` (and `idea new --autopilot`) that ended parked on something a person decides, or complete with its merge skipped |
 | 6 | `daemon_unavailable` | the daemon could not be reached, started, or is not initialized |
 | 7 | `unauthorized` | the daemon rejected this CLI's token or origin (HTTP 401, 403) |

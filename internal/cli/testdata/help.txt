@@ -2,7 +2,7 @@ idea-harness — a local-first AI product-development control plane
 
 Quickstart
 the whole loop on the demo provider — no key, about two minutes
-  idea init                          create a project, with autopilot on
+  idea init                          create a project (autopilot on in a git repo)
   idea new "<your idea>" --autopilot idea in, committed and verified code out
   idea watch                         follow it live (it needs you only at a hard stop)
   idea inbox                         what is waiting for you, each with its command
@@ -11,7 +11,7 @@ the whole loop on the demo provider — no key, about two minutes
 Commands
 
 Start
-  init [<dir>]                               initialize a project (defaults to the current directory)
+  init [<dir>]                               initialize a project (defaults to the current directory); autopilot is on only inside a git repository with a commit
   new "<idea>" [--doc <path> …] [--file <path>|-] [--from <initiative>] [--autopilot] [--no-wait]
                                              create an initiative and start the workflow; brief from --file/stdin or --doc
   status [<initiative>] [--changed]          show initiative + current work; --changed shows What Changed since your last look
@@ -41,8 +41,8 @@ Run the loop
   pr checks <change-set-id>                  show the latest CI status via `gh pr checks`
 
 Look at things
-  show <prd|plan|tasks|explain|change|diff> [--export] [<initiative>]
-                                             show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown
+  show <prd|plan|tasks|explain|change|diff> [--export] [--diff] [<initiative>]
+                                             show the PRD, plan, tasks, current understanding, change sets or the requirement diff; --export prints an artifact as markdown; --diff prints a change set's code diff
   trace <type> <id>                          show provenance + dependents
   gaps [<initiative>] [--kind k,...] [--fail-on <sev>] [--all] [--risk]
                                              list Product Graph gaps with the command that closes each (--fail-on: exit 5); --risk shows the risk profile
@@ -68,6 +68,6 @@ Steer, and everything else
                                              send a note to a running coding agent (--interrupt ends the turn first)
   cancel [<op-id>|<initiative>|current]      interrupt a running operation (with no id, what is running on the initiative)
   version                                    print the version, commit and build state
-  help [--format=md]                         show this command list (--format=md emits the docs/cli.md table)
+  help [<command>] [--format=md]             show this command list, or one command's help (--format=md emits the docs/cli.md table)
 
 State commands support --json. Old command names still work and say what replaced them.

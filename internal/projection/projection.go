@@ -883,7 +883,7 @@ func openJudgmentCaveat(openDecisions, openQuestions int) string {
 	if len(left) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" Note: %s still open and were not required to proceed (quick rigor does not block on them) -- resolve them if they affect this work.",
+	return fmt.Sprintf(" Note: %s still open; they do not block proceeding -- resolve them if they affect this work.",
 		strings.Join(left, " and "))
 }
 
