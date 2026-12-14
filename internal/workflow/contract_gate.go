@@ -35,7 +35,7 @@ func (e *ContractViolationError) Error() string {
 // Citation is only demanded when the project's own convergence rules demand
 // it: with require_citation=false, or the legacy loop, an uncited blocking
 // finding is legitimate and must not be rejected here.
-func contractCheck(rc roles.RoleContract, schemaName string, obj map[string]any, conv config.ConvergenceConfig, pathOK func(string) bool) roles.Result {
+func contractCheck(rc roles.RoleContract, schemaName string, obj map[string]any, conv config.ConvergenceConfig) roles.Result {
 	if len(rc.Outputs) == 0 || obj == nil {
 		return roles.Result{}
 	}
@@ -43,32 +43,51 @@ func contractCheck(rc roles.RoleContract, schemaName string, obj map[string]any,
 	return rc.Validate(schemaName, obj, roles.Options{
 		CiteBlocking: eff.CitationRequired() && !eff.Legacy(),
 		CriticalOnly: eff.GateSeverity == "critical",
-		PathOK:       pathOK,
 	})
 }
 
-type citablePathsKey struct{}
+type contractOutcomeKey struct{}
 
-// withCitablePaths tells runModel which files a `path` citation may name (the
-// change set's files). Without it any non-placeholder path is accepted.
-func withCitablePaths(ctx context.Context, paths map[string]bool) context.Context {
-	return context.WithValue(ctx, citablePathsKey{}, paths)
+// withContractOutcome asks runModel to report what the role-contract gate did
+// to the accepted output. The caller that parses the output into findings
+// passes the returned outcome to note(); nothing is kept anywhere else.
+func withContractOutcome(ctx context.Context) (context.Context, *contractOutcome) {
+	o := &contractOutcome{}
+	return context.WithValue(ctx, contractOutcomeKey{}, o), o
 }
 
-func citablePathCheck(ctx context.Context) func(string) bool {
-	paths, ok := ctx.Value(citablePathsKey{}).(map[string]bool)
-	if !ok {
-		return nil
-	}
-	return func(p string) bool { return paths[normalizeFindingPath(p, "")] }
+func contractOutcomeFrom(ctx context.Context) *contractOutcome {
+	o, _ := ctx.Value(contractOutcomeKey{}).(*contractOutcome)
+	return o
 }
 
-// contractOutcome is what the gate did to an accepted output, kept for the
-// caller that parses it into findings (see noteContractOutcome).
+// contractOutcome is what the gate did to an accepted output.
 type contractOutcome struct {
 	attempts   int            // model attempts made when the output was accepted
 	uncited    map[int]bool   // blocking findings still uncited
 	downgraded map[int]string // finding index -> severity it was raised at before the retry lowered it
+}
+
+// droppedOf lists the earlier uncited blocking findings that the output no
+// longer contains at any severity: a retry that omits a blocker instead of
+// citing it.
+func droppedOf(prior []roles.Uncited, obj map[string]any) []roles.Uncited {
+	var out []roles.Uncited
+	items, _ := obj["findings"].([]any)
+	for _, p := range prior {
+		found := false
+		for _, it := range items {
+			m, _ := it.(map[string]any)
+			if text, _ := m["finding"].(string); strings.TrimSpace(text) != "" && similarJudgment(text, p.Finding) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // downgradesOf finds findings in the accepted output that a retry lowered
@@ -97,16 +116,14 @@ func downgradesOf(prior []roles.Uncited, obj map[string]any) map[int]string {
 	return out
 }
 
-// noteContractOutcome adds a visible note to the findings the gate touched
-// for this model run: an uncited blocking finding that survived every retry
-// (it still blocks), or a blocking finding the reviewer lowered rather than
-// cite. The note is built from what runModel actually did.
-func (e *Engine) noteContractOutcome(runID string, findings []domain.Finding) {
-	v, ok := e.contractOutcomes.LoadAndDelete(runID)
-	if !ok {
+// note adds a visible note to the findings the gate touched: an uncited
+// blocking finding that survived every retry (it still blocks), or a blocking
+// finding the reviewer lowered rather than cite. Built from what runModel
+// actually did. Safe on a nil outcome.
+func (o *contractOutcome) note(findings []domain.Finding) {
+	if o == nil {
 		return
 	}
-	o := v.(contractOutcome)
 	for i := range findings {
 		f := &findings[i]
 		switch {

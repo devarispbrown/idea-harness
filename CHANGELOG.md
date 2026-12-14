@@ -144,14 +144,19 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   components, suggested answers) are not required. When attempts run out with nothing usable the
   step fails with `the <schema> output did not meet the <role> role contract after every attempt: …`,
   which is stored as the initiative's failure reason (`idea status`, the inbox).
-  A change-set reviewer's critical/high finding must also cite: a `path` that is one of the change
-  set's files, or a requirement/task/objective/metric code (or `idea`); placeholders such as `n/a`
-  do not count. The reviewer is asked again, and the correction never offers lowering the severity.
-  The gate cannot fail a review that main would have accepted: the newest output whose only problem
-  is uncited blocking findings is kept, and if later attempts do not produce a better one (retries
-  spent, bad or empty JSON, a transient or truncation error, a budget refusal) it is used, and the
-  finding blocks exactly as before with a note (`the reviewer did not cite … after N attempt(s)`).
-  If the reviewer instead lowers the finding's severity, the finding carries a note recording the
+  A change-set reviewer's critical/high finding must also cite: a `path` (any real-looking one;
+  whether it is in the diff is still the existing in-diff classification's call) or a
+  requirement/task/objective/metric code, in the `requirement` field or in the finding text. Blanks
+  and placeholders such as `n/a` do not count. The change-set review is now shown the task's code
+  and the codes and statements of the requirements it implements (at most 8, one line each) so a
+  "missing X" blocker has something to cite. The reviewer is asked again, and the correction never
+  offers lowering the severity. The gate does not fail a review main would have accepted, short of
+  the run's context being cancelled: the newest output whose only problem is uncited blocking
+  findings is kept, and if later attempts do not produce a better one (retries spent, bad or empty
+  JSON, a transient or truncation error, a budget refusal) it is used, and the finding blocks as
+  raised, with a note (`the reviewer did not cite … after N attempt(s)`). A retry that omits the
+  uncited finding altogether is not an improvement and is rejected the same way; one that lowers
+  its severity instead of citing keeps the lower severity and a note recording the
   downgrade. Valid output is untouched, citation is only asked for while
   `review.convergence.require_citation` is on and the loop is not `legacy`, and the demo provider
   satisfies every rule. The PRD and plan reviews are not gated: the convergence classifier already

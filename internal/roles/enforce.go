@@ -19,11 +19,16 @@ type OutputRule struct {
 	// field exists, and `[]` exists.
 	NonEmpty []string `yaml:"non_empty"`
 	// CiteBlocking, on a findings list, asks every critical or high finding
-	// to carry a citation: a `requirement` that is a REQ/TASK/OBJ/MET code or
-	// "idea", such a code in its text, or -- when CitePath is set -- a `path`.
+	// to carry a citation: a `requirement` naming a REQ/TASK/OBJ/MET code, such
+	// a code in its text, or -- when CitePath is set -- a `path`.
 	CiteBlocking bool `yaml:"cite_blocking"`
-	// CitePath accepts a file path as a citation (change-set review).
+	// CitePath accepts a file path as a citation (change-set review). Any
+	// non-placeholder path counts: whether it is in the diff is the
+	// classifier's call, not the gate's.
 	CitePath bool `yaml:"cite_path"`
+	// CiteIdea accepts "idea" as a citation. Set it only where the reviewer is
+	// actually shown the idea text to quote.
+	CiteIdea bool `yaml:"cite_idea"`
 }
 
 // Options carries the run-time settings Validate honours.
@@ -34,15 +39,14 @@ type Options struct {
 	CiteBlocking bool
 	// CriticalOnly narrows "blocking" to critical (review.convergence.gate_severity).
 	CriticalOnly bool
-	// PathOK, when set, decides whether a `path` citation names a file that
-	// exists in what is being reviewed (the change set's files). Nil accepts
-	// any path that is not a placeholder.
-	PathOK func(path string) bool
 }
 
 var (
+	// citableCode finds a code in free text; fieldCode, in the `requirement`
+	// field, also tolerates "REQ 2" and "REQ2", which a field can be trusted
+	// to mean and prose cannot ("met 5 times").
 	citableCode = regexp.MustCompile(`(?i)\b(?:REQ|TASK|OBJ|MET)-\d+\b`)
-	wholeCode   = regexp.MustCompile(`(?i)^(?:REQ|TASK|OBJ|MET)[- ]?\d+$`)
+	fieldCode   = regexp.MustCompile(`(?i)\b(?:REQ|TASK|OBJ|MET)[- ]?\d+\b`)
 	// placeholder is a value that fills a citation field without citing.
 	placeholder = map[string]bool{"n/a": true, "na": true, "none": true, "null": true, "nil": true,
 		"tbd": true, "unknown": true, "unspecified": true, "general": true, "various": true, "multiple": true}
@@ -93,9 +97,9 @@ func (r Result) Problems() []string {
 // problem is phrased as a corrective instruction to the model. No rule, or no
 // violation, returns the zero Result.
 //
-// Citation is checked by shape: that a real-looking citation is present, and
-// for a path that it is one of the reviewed files. Whether a requirement code
-// names a live requirement stays with the convergence classifier.
+// Citation is checked by shape: that a real-looking citation is present.
+// Whether a requirement code names a live requirement, or a path is in the
+// diff, stays with the convergence classifier.
 func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) Result {
 	var res Result
 	rule, ok := rc.RuleFor(schema)
@@ -115,33 +119,36 @@ func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) 
 			if sev != "critical" && (sev != "high" || opt.CriticalOnly) {
 				continue
 			}
-			if !cited(m, rule.CitePath, opt) {
+			if !cited(m, rule) {
 				text, _ := m["finding"].(string)
 				res.Uncited = append(res.Uncited, Uncited{Index: i, Severity: sev, Finding: text, Message: fmt.Sprintf(
 					"finding %d (%s: %q) cites nothing usable: %s",
-					i+1, sev, snippet(text), citeHint(rule.CitePath))})
+					i+1, sev, snippet(text), citeHint(rule))})
 			}
 		}
 	}
 	return res
 }
 
-func citeHint(path bool) string {
-	if path {
-		return "set `path` to a file this change set modifies, or set `requirement` to the REQ/TASK/OBJ/MET code it is about (or \"idea\" with evidence quoting the idea)"
+func citeHint(r OutputRule) string {
+	code := "set `requirement` to the REQ/TASK/OBJ/MET code it is about"
+	if r.CiteIdea {
+		code += " (or \"idea\" with evidence quoting the idea)"
 	}
-	return "set `requirement` to the REQ/TASK/OBJ/MET code it is about (or \"idea\" with evidence quoting the idea)"
+	if r.CitePath {
+		return "set `path` to the file it is about, or " + code
+	}
+	return code
 }
 
-func cited(m map[string]any, allowPath bool, opt Options) bool {
+func cited(m map[string]any, r OutputRule) bool {
 	if s, _ := m["requirement"].(string); !blankish(s) {
-		s = strings.TrimSpace(s)
-		if wholeCode.MatchString(s) || strings.EqualFold(s, "idea") {
+		if fieldCode.MatchString(s) || (r.CiteIdea && strings.EqualFold(strings.TrimSpace(s), "idea")) {
 			return true
 		}
 	}
-	if allowPath {
-		if s, _ := m["path"].(string); !blankish(s) && (opt.PathOK == nil || opt.PathOK(s)) {
+	if r.CitePath {
+		if s, _ := m["path"].(string); !blankish(s) {
 			return true
 		}
 	}

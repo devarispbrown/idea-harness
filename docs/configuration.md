@@ -1501,7 +1501,7 @@ outputs:
   - schema: prd            # the structured output this rule covers
     non_empty: [requirements]   # present, and a non-blank string / non-empty array
   - schema: change_set_review
-    cite_blocking: true    # every critical/high finding must cite a code, "idea", or (cite_path) a path
+    cite_blocking: true    # every critical/high finding must cite a code or (cite_path) a path
     cite_path: true
 ```
 
@@ -1515,19 +1515,24 @@ budget check before each). What happens when they run out depends on the rule:
   are never legitimately empty carry the rule (PRD `requirements`, plan `tasks`, verification
   `hooks`, idea-brief `title`/`summary`); design `flows`, architecture `components` and suggested
   `answers` can be empty and are not checked.
-- **`cite_blocking`**: the output is usable, so the gate cannot fail the review. The newest output
-  whose only problem is uncited blocking findings is remembered, and if the retries do not produce
-  a better one -- they run out, return bad or empty JSON, hit a transient or truncation error, or a
-  budget refusal stops them -- that output is accepted and the uncited critical/high finding blocks
-  exactly as it did before the rule existed. A note on the finding says the reviewer did not cite
-  it after N attempt(s). The correction asks only for a citation; if the reviewer lowers the
-  severity instead, the finding keeps the lower severity and carries a note recording the downgrade.
+- **`cite_blocking`**: the output is usable, so the gate does not fail the review (short of the
+  run's context being cancelled). The newest output whose only problem is uncited blocking findings
+  is remembered, and if the retries do not produce a better one -- they run out, return bad or empty
+  JSON, hit a transient or truncation error, or a budget refusal stops them -- that output is
+  accepted and the uncited critical/high finding blocks as raised. A note on the finding says the
+  reviewer did not cite it after N attempt(s). A retry that omits the finding altogether is not an
+  improvement and is treated the same way. The correction asks only for a citation; if the reviewer
+  lowers the severity instead, the finding keeps the lower severity and carries a note recording
+  the downgrade.
 
-A rule checks presence and shape only, never quality. A citation is a `requirement` that is a
-`REQ-`/`TASK-`/`OBJ-`/`MET-` code or `idea`, such a code in the finding's text or evidence, or (where
-`cite_path` is set) a `path` that is one of the change set's files; blanks and placeholders such as
-`n/a` or `-` do not count. Whether a code names a live requirement is still the convergence
-classifier's job. Only the change-set review is gated: on the PRD and plan reviews that classifier
+A rule checks presence and shape only, never quality. A citation is a `requirement` naming a
+`REQ-`/`TASK-`/`OBJ-`/`MET-` code (`REQ-2: login`, `REQ 2` and `REQ-2, REQ-3` all count), such a code
+in the finding's text or evidence, or -- where `cite_path` is set -- any non-placeholder `path`;
+blanks and placeholders such as `n/a` or `-` do not count. `idea` counts only where the rule sets
+`cite_idea`, which is where the reviewer is shown the idea text (the change-set review is not). The
+change-set review is shown the task's code and the codes and statements of the requirements it
+implements, to cite. Whether a code names a live requirement, or a path is in the diff, is still the
+convergence and in-diff classification's job. Only the change-set review is gated: on the PRD and plan reviews that classifier
 already records an uncited blocking finding as advisory, with a note, so they keep that behaviour.
 `cite_blocking` is skipped when `review.convergence.require_citation` is `false`
 or `mode` is `legacy`, and honours `gate_severity: critical`.

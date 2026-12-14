@@ -46,9 +46,10 @@ func newGateInitiative(t *testing.T, fp *model.FakeProvider, cfg config.HarnessC
 // seqStep is one scripted provider answer: a reply, or an error. hook, when
 // set, runs inside the call (to change state mid-run).
 type seqStep struct {
-	raw  string
-	err  error
-	hook func()
+	raw   string
+	err   error
+	hook  func()
+	model string
 }
 
 // seqProvider answers calls in order, which FakeProvider cannot do for a mix
@@ -78,7 +79,11 @@ func (p *seqProvider) Complete(_ context.Context, req model.Request) (model.Resp
 	if st.err != nil {
 		return model.Response{}, st.err
 	}
-	return model.Response{RawJSON: st.raw, Text: st.raw, ActualModel: "seq"}, nil
+	actual := st.model
+	if actual == "" {
+		actual = "seq"
+	}
+	return model.Response{RawJSON: st.raw, Text: st.raw, ActualModel: actual}, nil
 }
 func (p *seqProvider) n() int { p.mu.Lock(); defer p.mu.Unlock(); return len(p.calls) }
 
@@ -138,9 +143,11 @@ const (
 	notJSON         = `not json`
 )
 
-func runChangeSetReview(ctx context.Context, eng *Engine, id string) (string, map[string]any, error) {
-	return eng.runModel(ctx, id, StageReview, RoleAdversarialReviewer,
+func runChangeSetReview(ctx context.Context, eng *Engine, id string) (*contractOutcome, map[string]any, error) {
+	ctx, outcome := withContractOutcome(ctx)
+	_, obj, err := eng.runModel(ctx, id, StageReview, RoleAdversarialReviewer,
 		ChangeSetReviewSchemaName, schema.Review, nil, "Adversarial review of change set.")
+	return outcome, obj, err
 }
 
 func parse(t *testing.T, obj map[string]any) []domain.Finding {
@@ -185,7 +192,7 @@ func TestUncitedBlockingFindingFallsBackAfterRetries(t *testing.T) {
 	p := &seqProvider{steps: []seqStep{{raw: uncitedBlocking}}}
 	eng, _, id := newSeqEngine(t, p)
 
-	runID, obj, err := runChangeSetReview(context.Background(), eng, id)
+	outcome, obj, err := runChangeSetReview(context.Background(), eng, id)
 	if err != nil {
 		t.Fatalf("an uncited blocking finding must not fail the review: %v", err)
 	}
@@ -196,7 +203,7 @@ func TestUncitedBlockingFindingFallsBackAfterRetries(t *testing.T) {
 	if len(findings) != 1 || findings[0].Severity != domain.SeverityHigh || findings[0].Advisory {
 		t.Fatalf("the finding must still block: %+v", findings)
 	}
-	eng.noteContractOutcome(runID, findings)
+	outcome.note(findings)
 	if n := findings[0].Note; !strings.Contains(n, "did not cite") || !strings.Contains(n, "after 3 attempt(s)") {
 		t.Fatalf("note = %q", n)
 	}
@@ -225,7 +232,7 @@ func TestUncitedOutputSurvivesAFailingLaterAttempt(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			p := &seqProvider{steps: c.steps}
 			eng, _, id := newSeqEngine(t, p)
-			runID, obj, err := runChangeSetReview(context.Background(), eng, id)
+			outcome, obj, err := runChangeSetReview(context.Background(), eng, id)
 			if err != nil {
 				t.Fatalf("main accepted attempt 1; the review must not fail: %v", err)
 			}
@@ -236,7 +243,7 @@ func TestUncitedOutputSurvivesAFailingLaterAttempt(t *testing.T) {
 			if len(findings) != 1 || findings[0].Severity != domain.SeverityHigh {
 				t.Fatalf("findings = %+v", findings)
 			}
-			eng.noteContractOutcome(runID, findings)
+			outcome.note(findings)
 			if !strings.Contains(findings[0].Note, c.after) {
 				t.Fatalf("note = %q, want it to say %q", findings[0].Note, c.after)
 			}
@@ -271,7 +278,7 @@ func TestUncitedOutputSurvivesABudgetRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runID, obj, err := runChangeSetReview(ctx, eng, id)
+	outcome, obj, err := runChangeSetReview(ctx, eng, id)
 	if err != nil {
 		t.Fatalf("a budget refusal on the retry must not fail a review main accepted: %v", err)
 	}
@@ -279,7 +286,7 @@ func TestUncitedOutputSurvivesABudgetRefusal(t *testing.T) {
 		t.Fatalf("calls = %d, want 1 (the retry was refused)", p.n())
 	}
 	findings := parse(t, obj)
-	eng.noteContractOutcome(runID, findings)
+	outcome.note(findings)
 	if !strings.Contains(findings[0].Note, "after 1 attempt(s)") {
 		t.Fatalf("note = %q", findings[0].Note)
 	}
@@ -291,7 +298,7 @@ func TestDowngradeInsteadOfCitingIsNoted(t *testing.T) {
 	p := &seqProvider{steps: []seqStep{{raw: uncitedBlocking}, {raw: loweredFinding}}}
 	eng, _, id := newSeqEngine(t, p)
 
-	runID, obj, err := runChangeSetReview(context.Background(), eng, id)
+	outcome, obj, err := runChangeSetReview(context.Background(), eng, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,28 +306,119 @@ func TestDowngradeInsteadOfCitingIsNoted(t *testing.T) {
 	if findings[0].Severity != domain.SeverityMedium {
 		t.Fatalf("severity = %q", findings[0].Severity)
 	}
-	eng.noteContractOutcome(runID, findings)
+	outcome.note(findings)
 	n := findings[0].Note
 	if !strings.Contains(n, "raised as high, then lowered to medium") {
 		t.Fatalf("note = %q, want the downgrade recorded", n)
 	}
 }
 
-// A path must be one of the change set's files, and a placeholder is no
-// citation at all.
-func TestCitationMustNameAFileInTheChangeSet(t *testing.T) {
-	ghost := `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"it breaks on empty input","recommendation":"fix it","path":"ghost.go"}]}`
+// A placeholder is no citation, but any real-looking path is: whether it is
+// in the diff is classifyDiffEvidence's call, as it always was.
+func TestPlaceholderCitationRejectedAnyPathAccepted(t *testing.T) {
 	na := `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"it breaks on empty input","recommendation":"fix it","path":"n/a","requirement":"none"}]}`
-	p := &seqProvider{steps: []seqStep{{raw: ghost}, {raw: na}, {raw: citedBlocking}}}
+	elsewhere := `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"it breaks on empty input","recommendation":"fix it","path":"pkg/other.go"}]}`
+	p := &seqProvider{steps: []seqStep{{raw: na}, {raw: elsewhere}}}
 	eng, _, id := newSeqEngine(t, p)
 
-	ctx := withCitablePaths(context.Background(), map[string]bool{"main.go": true})
-	_, obj, err := runChangeSetReview(ctx, eng, id)
+	_, obj, err := runChangeSetReview(context.Background(), eng, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.n() != 3 || str(objSlice(obj["findings"])[0]["path"]) != "main.go" {
-		t.Fatalf("calls = %d, obj = %v; want a citation naming a changed file on the third attempt", p.n(), obj)
+	if p.n() != 2 || str(objSlice(obj["findings"])[0]["path"]) != "pkg/other.go" {
+		t.Fatalf("calls = %d, obj = %v", p.n(), obj)
+	}
+}
+
+// A retry that simply omits the uncited blocker has not fixed it. The omission
+// is rejected, and if no attempt brings it back the output that still carries
+// the blocker is what is used, with its note.
+func TestRetryThatDropsAnUncitedBlockerIsNotAccepted(t *testing.T) {
+	empty := `{"findings":[]}`
+	for name, steps := range map[string][]seqStep{
+		"dropped on the last attempt": {{raw: uncitedBlocking}, {raw: uncitedBlocking}, {raw: empty}},
+		"dropped on every retry":      {{raw: uncitedBlocking}, {raw: empty}, {raw: empty}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &seqProvider{steps: steps}
+			eng, _, id := newSeqEngine(t, p)
+			outcome, obj, err := runChangeSetReview(context.Background(), eng, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			findings := parse(t, obj)
+			if len(findings) != 1 || findings[0].Severity != domain.SeverityHigh {
+				t.Fatalf("the blocker must survive: %+v", findings)
+			}
+			outcome.note(findings)
+			if !strings.Contains(findings[0].Note, "did not cite") {
+				t.Fatalf("note = %q", findings[0].Note)
+			}
+		})
+	}
+	// The retry's prompt says what was dropped.
+	p := &seqProvider{steps: []seqStep{{raw: uncitedBlocking}, {raw: empty}, {raw: citedBlocking}}}
+	eng, _, id := newSeqEngine(t, p)
+	if _, _, err := runChangeSetReview(context.Background(), eng, id); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.calls[2].System, "is missing from your reply") {
+		t.Fatalf("the third attempt is not told the finding was dropped:\n%s", p.calls[2].System)
+	}
+}
+
+// When the fallback is used after a provider error, the manifest reflects the
+// attempt whose output was used.
+func TestFallbackKeepsItsOwnResponseForTheManifest(t *testing.T) {
+	p := &seqProvider{steps: []seqStep{{raw: uncitedBlocking, model: "attempt-one-model"}, {raw: uncitedBlocking, model: "attempt-two-model"}, {err: errors.New("status 400: bad request")}}}
+	eng, db, id := newSeqEngine(t, p)
+	ctx := context.Background()
+	runID, _, err := eng.runModel(ctx, id, StageReview, RoleAdversarialReviewer,
+		ChangeSetReviewSchemaName, schema.Review, nil, "Adversarial review of change set.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := db.GetRunManifest(ctx, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ActualModel != "attempt-two-model" {
+		t.Fatalf("manifest actual model = %q, want the model of the output actually used", m.ActualModel)
+	}
+}
+
+// The change-set reviewer is shown the task code and the requirements it
+// implements, so a "missing X" blocker has a code to cite.
+func TestChangeSetReviewShowsCodesToCite(t *testing.T) {
+	fp := scriptedProvider()
+	eng, id := newGateInitiative(t, fp, config.HarnessConfig{})
+	ctx := context.Background()
+	if _, err := eng.Run(ctx, id, "x"); err != nil {
+		t.Fatal(err)
+	}
+	reqs, err := eng.db.ListRequirements(ctx, id)
+	if err != nil || len(reqs) == 0 {
+		t.Fatalf("reqs=%v err=%v", reqs, err)
+	}
+	task := &domain.Task{InitiativeID: id, Title: "Implement core", Statement: "build it", Priority: domain.PriorityMust}
+	if err := eng.db.CreateTask(ctx, task, reqs[0].ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := eng.db.GetTask(ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ins := eng.changeSetCitationInputs(ctx, &domain.ChangeSet{InitiativeID: id, TaskID: task.ID})
+	if len(ins) != 1 {
+		t.Fatalf("inputs = %d, want 1", len(ins))
+	}
+	for _, want := range []string{got.Code, reqs[0].Code, reqs[0].Statement} {
+		if !strings.Contains(ins[0].Content, want) {
+			t.Errorf("citation input lacks %q:\n%s", want, ins[0].Content)
+		}
+	}
+	if len(eng.changeSetCitationInputs(ctx, &domain.ChangeSet{InitiativeID: id})) != 0 {
+		t.Error("a change set with no task must add nothing to the prompt")
 	}
 }
 
@@ -447,7 +545,7 @@ func TestDemoProviderSatisfiesEveryContract(t *testing.T) {
 			if err := json.Unmarshal([]byte(resp.RawJSON), &obj); err != nil {
 				t.Fatalf("%s/%s: %v", name, rule.Schema, err)
 			}
-			if p := contractCheck(rc, rule.Schema, obj, config.ConvergenceConfig{}, nil).Problems(); len(p) > 0 {
+			if p := contractCheck(rc, rule.Schema, obj, config.ConvergenceConfig{}).Problems(); len(p) > 0 {
 				t.Errorf("demo %s output breaks the %s contract: %v", rule.Schema, name, p)
 			}
 			checked++
