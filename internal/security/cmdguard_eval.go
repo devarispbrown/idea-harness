@@ -1,0 +1,1218 @@
+package security
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+)
+
+// --- evaluation ------------------------------------------------------------
+
+// command judges one command line (or a script nested in one).
+func (c *guardRun) command(s string, depth int) {
+	if depth > guardMaxDepth || c.verdict.Blocked {
+		return
+	}
+	savedDepth := c.depth
+	c.depth = depth
+	defer func() { c.depth = savedDepth }()
+
+	if forkBomb(s) {
+		c.block(RuleForkBomb, "a fork bomb (a function that calls itself in the background) exhausts every process slot")
+		return
+	}
+	segs := tokenize(s)
+
+	pipeFetch := c.stdinFetched // a download feeds the current pipeline
+	fetchDepth := 0             // group depth at which that started
+	first := true
+	groups := 0
+	var cwdStack []string
+	var prevHere []string // heredoc bodies of the previous segment
+	var dbClient bool
+	infLoop, loopStart := false, 0
+
+	for k, seg := range segs {
+		if c.verdict.Blocked {
+			return
+		}
+		switch seg.kind {
+		case "(":
+			cwdStack = append(cwdStack, c.cwd)
+			groups++
+			continue
+		case ")":
+			if len(cwdStack) > 0 { // a subshell's cd does not outlive it
+				c.cwd = cwdStack[len(cwdStack)-1]
+				cwdStack = cwdStack[:len(cwdStack)-1]
+			}
+			groups--
+			if groups < fetchDepth {
+				pipeFetch = false
+			}
+			continue
+		case "{":
+			groups++
+			continue
+		case "}":
+			groups--
+			if groups < fetchDepth {
+				pipeFetch = false
+			}
+			continue
+		}
+		if seg.sep != "|" && groups <= fetchDepth && !(first && c.stdinFetched) {
+			pipeFetch, prevHere = false, nil
+		}
+		first = false
+
+		c.envRepo = false
+		for _, w := range seg.words {
+			if !assignRe.MatchString(w.text) {
+				break
+			}
+			if strings.HasPrefix(w.text, "GIT_DIR=") || strings.HasPrefix(w.text, "GIT_WORK_TREE=") {
+				v := gword{text: w.text[strings.IndexByte(w.text, '=')+1:], dyn: w.dyn}
+				if kind, _ := c.classify(v); kind != pathInside && kind != pathWorkRoot {
+					c.envRepo = true
+				}
+			}
+		}
+		for _, w := range seg.words {
+			if isDBClient(base(w.text)) {
+				dbClient = true
+			}
+		}
+
+		// A loop that never ends and starts background jobs is a fork bomb
+		// in another spelling.
+		if len(seg.words) >= 2 {
+			w0, w1 := seg.words[0].text, seg.words[1].text
+			if (w0 == "while" && (w1 == "true" || w1 == ":" || w1 == "1")) || (w0 == "until" && (w1 == "false" || w1 == "0")) {
+				infLoop, loopStart = true, k
+			}
+		}
+		if infLoop && seg.sep == "&" && !loopWaits(segs, loopStart) {
+			c.block(RuleForkBomb, "an endless loop that starts background jobs exhausts every process slot")
+			return
+		}
+
+		name, args := c.unwrap(seg.words)
+		if c.verdict.Blocked {
+			return
+		}
+		if len(seg.words) > 0 && seg.words[0].text == "done" {
+			infLoop = false
+		}
+		for _, r := range seg.redirOut {
+			c.checkWriteTarget(r, "redirect")
+		}
+		// Substitutions anywhere in the line are commands too.
+		for _, w := range seg.words {
+			for _, sub := range w.subs {
+				c.command(sub, depth+1)
+			}
+		}
+		for _, r := range seg.redirOut {
+			for _, sub := range r.subs {
+				c.command(sub, depth+1)
+			}
+		}
+		if name == "" {
+			continue
+		}
+		if pipeFetch && isStdinInterpreter(name, args) {
+			c.block(RuleRemoteScriptExec, "piping a download into "+name+" runs code that was never reviewed")
+			return
+		}
+		if isFetcher(name) {
+			pipeFetch, fetchDepth = true, groups
+		}
+		if shellNames[name] && seg.sep == "|" {
+			// `cat <<EOF | sh`: the previous segment's heredoc is the script.
+			for _, h := range prevHere {
+				c.command(h, depth+1)
+			}
+		}
+		prevHere = seg.heredocs
+
+		// Where a cd lands depends on whether it ran in this shell.
+		nextSep := ""
+		for _, nx := range segs[k+1:] {
+			if nx.kind == "" {
+				nextSep = nx.sep
+				break
+			}
+		}
+		c.cdNoEffect = seg.sep == "|" || nextSep == "|" || nextSep == "&"
+		c.cdUncertain = seg.sep == "||"
+		c.pipeFetch = pipeFetch
+		c.simple(name, args, seg, depth)
+	}
+	if dbClient && !c.verdict.Blocked {
+		var all []string
+		for _, seg := range segs {
+			for _, w := range seg.words {
+				all = append(all, w.text)
+			}
+			all = append(all, seg.heredocs...)
+		}
+		if sqlDropDatabase.MatchString(sqlBlockComment.ReplaceAllString(strings.Join(all, " "), " ")) {
+			c.block(RuleDropDatabase, "dropping a database or schema is irreversible")
+		}
+	}
+}
+
+var (
+	sqlDropDatabase = regexp.MustCompile(`(?i)\bdrop\s+(database|schema)\b|\bdropdatabase\s*\(|\bflush(all|db)\b`)
+	sqlBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+)
+
+var dbClients = map[string]bool{"psql": true, "mysql": true, "mariadb": true, "sqlite3": true, "mongo": true, "mongosh": true,
+	"redis-cli": true, "clickhouse-client": true, "cockroach": true, "sqlcmd": true, "usql": true, "pgcli": true, "mycli": true,
+	"dropdb": true, "mysqladmin": true}
+
+func isDBClient(n string) bool { return dbClients[n] }
+
+func base(s string) string {
+	s = strings.TrimRight(s, "/")
+	if i := strings.LastIndexByte(s, '/'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
+}
+
+var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
+
+// --- wrappers --------------------------------------------------------------
+
+// wrapperSpec describes a command that runs another command: which of its
+// options take a value (so the value is not mistaken for the command), and
+// how many positional words precede the command it runs.
+type wrapperSpec struct {
+	shortArg string   // option letters that take a value
+	longArg  []string // long options that take a value
+	longNo   []string // long options known to take none
+	strict   bool     // an unknown long option cannot be parsed: refuse
+	pos      int      // positional words before the command
+	splitS   bool     // env -S / --split-string: the value is a command string
+	cFlag    bool     // flock: `-c command` after the lock file
+}
+
+var wrappers = map[string]wrapperSpec{
+	"sudo": {shortArg: "CDghpRrTtUu",
+		longArg: []string{"close-from", "chdir", "group", "host", "prompt", "chroot", "role", "command-timeout", "type", "other-user", "user", "login-class"},
+		longNo: []string{"askpass", "background", "bell", "edit", "help", "list", "login", "non-interactive", "preserve-env", "preserve-groups",
+			"remove-timestamp", "reset-timestamp", "set-home", "shell", "stdin", "validate", "version", "no-update"},
+		strict: true},
+	"doas":    {shortArg: "uC"},
+	"env":     {shortArg: "uCSP", longArg: []string{"unset", "chdir", "split-string", "argv0"}, splitS: true},
+	"command": {}, "builtin": {}, "exec": {shortArg: "a"}, "nohup": {}, "setsid": {}, "coproc": {},
+	"time": {shortArg: "fo"}, "stdbuf": {shortArg: "ioe", longArg: []string{"input", "output", "error"}},
+	"nice": {shortArg: "n", longArg: []string{"adjustment"}}, "ionice": {shortArg: "cnp"},
+	"timeout": {shortArg: "sk", longArg: []string{"signal", "kill-after"}, pos: 1}, "taskset": {pos: 1},
+	"xargs": {shortArg: "InPLdEsa"}, "watch": {shortArg: "nd"}, "busybox": {}, "unbuffer": {}, "chronic": {},
+	"flock":   {shortArg: "wE", pos: 1, cFlag: true},
+	"chroot":  {pos: 1, longArg: []string{"userspec", "groups"}},
+	"strace":  {shortArg: "aeEIoOpPsSuUX"},
+	"ltrace":  {shortArg: "AeFlnopsuw"},
+	"unshare": {shortArg: "SGw"},
+	"chrt":    {pos: 1},
+}
+
+func inList(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// unwrap strips leading assignments, reserved words and well-known wrapper
+// commands and returns the command name (path stripped) and its arguments.
+// When it cannot tell which command a wrapper runs it blocks.
+func (c *guardRun) unwrap(ws []gword) (string, []gword) {
+	for len(ws) > 0 {
+		t := ws[0].text
+		if assignRe.MatchString(t) && !ws[0].tilde {
+			ws = ws[1:]
+			continue
+		}
+		switch t {
+		case "if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done", "esac", "case", "function", "select":
+			ws = ws[1:]
+			continue
+		}
+		name := base(t)
+		spec, ok := wrappers[name]
+		if !ok {
+			return name, ws[1:]
+		}
+		rest := ws[1:]
+		var splitVal string
+		haveSplit := false
+	flags:
+		for len(rest) > 0 {
+			f := rest[0].text
+			if f == "--" {
+				rest = rest[1:]
+				break
+			}
+			if !strings.HasPrefix(f, "-") || f == "-" {
+				break
+			}
+			rest = rest[1:]
+			if strings.HasPrefix(f, "--") {
+				long, val, hasEq := strings.Cut(f[2:], "=")
+				switch {
+				case inList(spec.longArg, long):
+					if !hasEq && len(rest) > 0 {
+						val, rest = rest[0].text, rest[1:]
+					}
+					if long == "split-string" {
+						splitVal, haveSplit = val, true
+					}
+				case inList(spec.longNo, long):
+				case spec.strict:
+					c.block(RuleUnverifiable, "the guard cannot tell which command "+name+" runs with the option "+f)
+					return "", nil
+				}
+				continue
+			}
+			for idx := 1; idx < len(f); idx++ {
+				if strings.IndexByte(spec.shortArg, f[idx]) < 0 {
+					continue
+				}
+				val := f[idx+1:]
+				if idx == len(f)-1 && len(rest) > 0 {
+					val, rest = rest[0].text, rest[1:]
+				}
+				if spec.splitS && f[idx] == 'S' {
+					splitVal, haveSplit = val, true
+				}
+				continue flags
+			}
+		}
+		if haveSplit {
+			// env -S 'cmd args': the value is a command string.
+			c.command(splitVal+" "+quoteWords(rest), c.depth+1)
+			return "", nil
+		}
+		for k := 0; k < spec.pos && len(rest) > 0; k++ {
+			rest = rest[1:]
+		}
+		if spec.cFlag && len(rest) >= 2 && rest[0].text == "-c" {
+			c.command(rest[1].text, c.depth+1)
+			return "", nil
+		}
+		ws = rest
+	}
+	return "", nil
+}
+
+func quoteWords(ws []gword) string {
+	q := make([]string, len(ws))
+	for i, w := range ws {
+		q[i] = "'" + strings.ReplaceAll(w.text, "'", `'\''`) + "'"
+	}
+	return strings.Join(q, " ")
+}
+
+// runWords judges words as one command (a wrapped command, a find -exec
+// payload).
+func (c *guardRun) runWords(ws []gword) {
+	if name, args := c.unwrap(ws); name != "" {
+		c.simple(name, args, gsegment{}, c.depth)
+	}
+}
+
+// --- interpreters ----------------------------------------------------------
+
+var shellNames = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "ash": true, "csh": true, "tcsh": true, "fish": true}
+
+func isFetcher(n string) bool {
+	switch n {
+	case "curl", "wget", "fetch", "http", "https", "aria2c", "xh", "lwp-request":
+		return true
+	}
+	return false
+}
+
+// shellArgs reads a shell's arguments: its -c script, whether it names a
+// script file, and whether it reads its commands from stdin (-s, or neither).
+func shellArgs(args []gword) (script string, hasC, operand, stdin bool) {
+	i := 0
+loop:
+	for i < len(args) {
+		t := args[i].text
+		switch {
+		case t == "--":
+			i++
+			break loop
+		case t == "-" || t == "+":
+			break loop
+		case strings.HasPrefix(t, "--"):
+			if t == "--rcfile" || t == "--init-file" {
+				i++
+			}
+			i++
+		case strings.HasPrefix(t, "-") || strings.HasPrefix(t, "+"):
+			i++
+			for idx := 1; idx < len(t); idx++ {
+				switch t[idx] {
+				case 'c':
+					hasC = true
+				case 's':
+					stdin = true
+				case 'o', 'O':
+					if idx == len(t)-1 {
+						i++ // the option name
+					}
+				}
+			}
+		default:
+			break loop
+		}
+	}
+	if i < len(args) {
+		if hasC {
+			script = args[i].text
+		} else {
+			operand = true
+		}
+	}
+	if !hasC && !operand {
+		stdin = true
+	}
+	return script, hasC, operand, stdin
+}
+
+// isStdinInterpreter reports whether name, with args, would run a program
+// read from stdin: a shell or language runtime with no script file named.
+func isStdinInterpreter(name string, args []gword) bool {
+	if shellNames[name] {
+		_, _, _, stdin := shellArgs(args)
+		return stdin
+	}
+	if !(strings.HasPrefix(name, "python") || name == "perl" || name == "ruby" || name == "node" || name == "php" || name == "deno" || name == "bun") {
+		return false
+	}
+	for _, a := range args {
+		if a.text == "-" || a.text == "--stdin" {
+			return true
+		}
+	}
+	for _, a := range args {
+		if !strings.HasPrefix(a.text, "-") {
+			return false // a script file or operand: not stdin
+		}
+		if strings.HasPrefix(a.text, "-c") || a.text == "-e" || a.text == "-m" {
+			return false
+		}
+	}
+	return true
+}
+
+// findCFlag finds a `-c command` (or --command) option in args, also inside
+// a short cluster like -lc or -qec.
+func findCFlag(args []gword) (string, bool) {
+	for k, a := range args {
+		t := a.text
+		switch {
+		case t == "--":
+			return "", false
+		case strings.HasPrefix(t, "--command="):
+			return t[len("--command="):], true
+		case t == "--command":
+			if k+1 < len(args) {
+				return args[k+1].text, true
+			}
+		case strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "--") && strings.Contains(t[1:], "c"):
+			if k+1 < len(args) {
+				return args[k+1].text, true
+			}
+		}
+	}
+	return "", false
+}
+
+func (c *guardRun) simple(name string, args []gword, seg gsegment, depth int) {
+	switch name {
+	case "cd", "pushd", "popd":
+		c.cd(name, args)
+		return
+	case "eval":
+		var parts []string
+		for _, a := range args {
+			parts = append(parts, a.text)
+		}
+		c.remoteSub(args)
+		c.command(strings.Join(parts, " "), depth+1)
+		return
+	case "source", ".":
+		c.remoteSub(args)
+		return
+	case "su", "runuser", "script":
+		if sc, ok := findCFlag(args); ok {
+			c.command(sc, depth+1)
+		}
+		if name == "runuser" {
+			// runuser -u user [--] command args
+			for k, a := range args {
+				if strings.HasPrefix(a.text, "-") && !strings.HasPrefix(a.text, "--") && strings.HasSuffix(a.text, "u") && k+2 <= len(args) {
+					rest := args[k+2:]
+					if len(rest) > 0 && rest[0].text == "--" {
+						rest = rest[1:]
+					}
+					c.runWords(rest)
+					break
+				}
+			}
+		}
+		return
+	}
+	if shellNames[name] {
+		c.remoteSub(args)
+		script, hasC, _, _ := shellArgs(args)
+		if hasC {
+			saved := c.stdinFetched
+			c.stdinFetched = c.pipeFetch // `curl | sh -c 'sh'`: the inner sh reads the download
+			c.command(script, depth+1)
+			c.stdinFetched = saved
+		}
+		// A heredoc fed to a shell is a script.
+		for _, h := range seg.heredocs {
+			c.command(h, depth+1)
+		}
+		return
+	}
+	switch {
+	case name == "rm" || name == "unlink" || name == "rmdir":
+		c.rm(name, args)
+	case name == "find":
+		c.find(args)
+	case name == "git":
+		c.git(args)
+	case name == "chmod" || name == "chown" || name == "chgrp":
+		c.chmod(name, args)
+	case name == "dd":
+		for _, a := range args {
+			if strings.HasPrefix(a.text, "of=") {
+				c.checkWriteTarget(gword{text: a.text[3:], dyn: a.dyn}, "dd of=")
+			}
+		}
+	case name == "mkfs" || strings.HasPrefix(name, "mkfs.") || name == "mke2fs" || name == "mkswap" || name == "wipefs" ||
+		name == "fdisk" || name == "sfdisk" || name == "parted" || name == "blkdiscard" || name == "sgdisk" || name == "cfdisk":
+		c.block(RuleDiskWrite, name+" formats or repartitions a disk")
+	case name == "dropdb":
+		c.block(RuleDropDatabase, "dropdb deletes a database")
+	case name == "shred":
+		for _, a := range targets(args) {
+			c.checkWriteTarget(a, "shred")
+		}
+	case name == "sed":
+		if hasLong(args, "in-place", sedLong) || hasShort(args, "i") {
+			for _, a := range targets(args) {
+				c.checkWriteTarget(a, "sed -i")
+			}
+		}
+	case writerCmds[name]:
+		c.writer(name, args)
+	}
+}
+
+// writerCmds modify the paths they are given. cp/install/rsync/ln only write
+// their destination (the last operand, or -t DIR); mv also removes its
+// sources.
+var writerCmds = map[string]bool{"cp": true, "mv": true, "ln": true, "install": true, "tee": true, "touch": true, "truncate": true,
+	"rsync": true, "mkdir": true, "patch": true, "chattr": true}
+
+func (c *guardRun) writer(name string, args []gword) {
+	ts := targets(args)
+	if name == "cp" || name == "mv" || name == "ln" || name == "install" {
+		// -t DIR / --target-directory DIR names the destination.
+		for k, a := range args {
+			t := a.text
+			isT := longOpt(t, "target-directory", targetDirLong) ||
+				(strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "--") && strings.HasSuffix(t, "t") && len(t) > 1)
+			if !isT {
+				continue
+			}
+			var dir gword
+			if _, v, ok := strings.Cut(t, "="); ok && strings.HasPrefix(t, "--") {
+				dir = gword{text: v, dyn: a.dyn}
+			} else if k+1 < len(args) {
+				dir = args[k+1]
+			} else {
+				break
+			}
+			c.checkWriteTarget(dir, name+" -t")
+			if name != "mv" {
+				return
+			}
+			break
+		}
+	}
+	switch name {
+	case "cp", "install", "rsync", "ln":
+		if len(ts) > 0 {
+			ts = ts[len(ts)-1:]
+		}
+	}
+	for _, a := range ts {
+		c.checkWriteTarget(a, name)
+	}
+}
+
+// remoteSub blocks `bash <(curl ...)`, `sh -c "$(curl ...)"`, `eval "$(wget ...)"`.
+func (c *guardRun) remoteSub(args []gword) {
+	for _, a := range args {
+		for _, sub := range a.subs {
+			for _, seg := range tokenize(sub) {
+				if n, _ := c.unwrap(seg.words); isFetcher(n) {
+					c.block(RuleRemoteScriptExec, "running the output of a download executes code that was never reviewed")
+					return
+				}
+			}
+		}
+	}
+}
+
+func (c *guardRun) cd(name string, args []gword) {
+	if c.cdNoEffect {
+		return // ran in a subshell: the directory here is unchanged
+	}
+	next := ""
+	if name != "popd" {
+		for k := range args {
+			if !strings.HasPrefix(args[k].text, "-") || args[k].text == "-" {
+				if args[k].text != "-" {
+					kind, p := c.classify(args[k])
+					if kind == pathInside || kind == pathWorkRoot || kind == pathTmp || p == "/tmp" || p == "/var/tmp" {
+						next = p
+					}
+				}
+				break
+			}
+		}
+	}
+	if c.cdUncertain {
+		next = "" // right of ||: it may not have run
+	}
+	c.cwd = next
+}
+
+// --- paths -----------------------------------------------------------------
+
+type pathKind int
+
+const (
+	pathInside pathKind = iota
+	pathWorkRoot
+	pathTmp
+	pathHome
+	pathRoot
+	pathOutside
+	pathUnknown
+)
+
+// classify says where a path argument points, resolving it against the
+// tracked cwd. Expansions it cannot evaluate are pathUnknown.
+func (c *guardRun) classify(w gword) (pathKind, string) {
+	t := w.text
+	if w.tilde {
+		return pathHome, t
+	}
+	if strings.HasPrefix(t, "$HOME") || strings.HasPrefix(t, "${HOME}") {
+		return pathHome, t
+	}
+	if w.dyn {
+		return pathUnknown, t
+	}
+	var p string
+	switch {
+	case path.IsAbs(t):
+		p = path.Clean(t)
+	case c.cwd == "":
+		return pathOutside, t
+	default:
+		p = path.Join(c.cwd, t)
+	}
+	switch {
+	case p == "/":
+		return pathRoot, p
+	case p == c.g.WorkDir:
+		return pathWorkRoot, p
+	case strings.HasPrefix(p, c.g.WorkDir+"/"):
+		return pathInside, p
+	case strings.HasPrefix(p, "/tmp/") || strings.HasPrefix(p, "/var/tmp/"):
+		return pathTmp, p
+	}
+	return pathOutside, p
+}
+
+// gitLoc says whether p is inside a .git directory, whether that is the
+// workspace's own (not a nested repository's), and whether it is a path
+// that is safe to touch anyway: git's own lock files, and the local ignore
+// list.
+func (c *guardRun) gitLoc(p string) (in, top, exempt bool) {
+	for _, part := range strings.Split(p, "/") {
+		if part == ".git" {
+			in = true
+		}
+	}
+	if !in {
+		return false, false, false
+	}
+	top = p == c.g.WorkDir+"/.git" || strings.HasPrefix(p, c.g.WorkDir+"/.git/")
+	exempt = strings.HasSuffix(p, ".lock") || strings.HasSuffix(p, "/.git/info/exclude")
+	return in, top, exempt
+}
+
+var devSafe = map[string]bool{"/dev/null": true, "/dev/zero": true, "/dev/stdout": true, "/dev/stderr": true, "/dev/stdin": true,
+	"/dev/tty": true, "/dev/full": true, "/dev/random": true, "/dev/urandom": true}
+
+// checkWriteTarget blocks a write aimed at a raw device or into .git (the
+// workspace's or a nested repository's: git runs hooks from either).
+func (c *guardRun) checkWriteTarget(w gword, how string) {
+	t := w.text
+	if w.dyn {
+		return
+	}
+	if strings.HasPrefix(t, "/dev/") && !devSafe[path.Clean(t)] && !strings.HasPrefix(path.Clean(t), "/dev/fd/") && !strings.HasPrefix(path.Clean(t), "/dev/pts/") {
+		c.block(RuleDiskWrite, "writing to "+t+" ("+how+") overwrites a device")
+		return
+	}
+	kind, p := c.classify(w)
+	if kind == pathInside || kind == pathWorkRoot || kind == pathOutside {
+		if in, _, exempt := c.gitLoc(p); in && !exempt {
+			c.block(RuleGitInternals, "writing to "+t+" ("+how+") modifies .git internals or hooks, which run code or rewrite history outside the diff")
+		}
+	}
+}
+
+// --- option parsing --------------------------------------------------------
+
+// longOpt reports whether arg is the long option want, spelled in full, as an
+// unambiguous abbreviation among the command's known long options, or with
+// =value.
+func longOpt(arg, want string, known []string) bool {
+	if !strings.HasPrefix(arg, "--") || len(arg) < 3 {
+		return false
+	}
+	name, _, _ := strings.Cut(arg[2:], "=")
+	if name == "" {
+		return false
+	}
+	if name == want {
+		return true
+	}
+	n, hit := 0, false
+	for _, k := range known {
+		if k == name {
+			return false
+		}
+		if strings.HasPrefix(k, name) {
+			n++
+			if k == want {
+				hit = true
+			}
+		}
+	}
+	return n == 1 && hit
+}
+
+// hasLong reports whether args (up to "--") contain the long option.
+func hasLong(args []gword, want string, known []string) bool {
+	for _, a := range args {
+		if a.text == "--" {
+			return false
+		}
+		if longOpt(a.text, want, known) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasShort reports whether args (up to "--") contain a short option cluster
+// with any of letters.
+func hasShort(args []gword, letters string) bool {
+	for _, a := range args {
+		t := a.text
+		if t == "--" {
+			return false
+		}
+		if strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "--") && len(t) > 1 && strings.ContainsAny(t[1:], letters) {
+			return true
+		}
+	}
+	return false
+}
+
+// targets are the non-flag arguments, honouring "--".
+func targets(args []gword) []gword {
+	var out []gword
+	end := false
+	for _, a := range args {
+		if !end && a.text == "--" {
+			end = true
+			continue
+		}
+		if !end && strings.HasPrefix(a.text, "-") && a.text != "-" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+var (
+	rmLong        = []string{"force", "interactive", "one-file-system", "no-preserve-root", "preserve-root", "recursive", "dir", "verbose", "help", "version"}
+	chmodLong     = []string{"changes", "silent", "quiet", "verbose", "dereference", "no-dereference", "preserve-root", "no-preserve-root", "reference", "from", "recursive", "help", "version"}
+	sedLong       = []string{"in-place", "quiet", "silent", "expression", "file", "regexp-extended", "separate", "null-data", "debug", "sandbox", "line-length", "posix", "binary", "follow-symlinks", "unbuffered", "zero-terminated", "help", "version"}
+	targetDirLong = []string{"target-directory", "no-target-directory", "backup", "force", "interactive", "no-clobber", "recursive", "verbose", "symbolic", "link", "preserve", "update", "parents", "archive", "help", "version"}
+	pushLong      = []string{"force", "force-with-lease", "force-if-includes", "no-force-with-lease", "no-force-if-includes", "mirror", "delete", "all", "branches", "prune", "tags",
+		"dry-run", "verbose", "quiet", "set-upstream", "atomic", "no-atomic", "follow-tags", "no-follow-tags", "no-verify", "verify", "porcelain", "progress", "receive-pack",
+		"repo", "signed", "no-signed", "thin", "no-thin", "push-option", "exec", "ipv4", "ipv6", "recurse-submodules", "no-recurse-submodules"}
+	resetLong    = []string{"hard", "soft", "mixed", "merge", "keep", "patch", "quiet", "no-quiet", "recurse-submodules", "no-recurse-submodules", "pathspec-from-file", "pathspec-file-nul"}
+	cleanLong    = []string{"force", "dry-run", "interactive", "quiet"}
+	branchLong   = []string{"delete", "force", "move", "copy", "list", "show-current", "verbose", "quiet", "track", "no-track", "set-upstream-to", "unset-upstream", "edit-description", "contains", "no-contains", "merged", "no-merged", "sort", "format", "points-at", "all", "remotes", "create-reflog", "color", "no-color", "column", "no-column", "ignore-case", "omit-empty", "abbrev", "no-abbrev"}
+	checkoutLong = []string{"force", "ours", "theirs", "merge", "quiet", "progress", "no-progress", "detach", "patch", "orphan", "track", "no-track", "guess", "no-guess", "overwrite-ignore", "recurse-submodules", "conflict", "ignore-skip-worktree-bits", "pathspec-from-file", "force-create", "create", "discard-changes"}
+)
+
+// --- rm / find / chmod -----------------------------------------------------
+
+func (c *guardRun) checkDeleteTarget(verb string, w gword, rootOK bool) {
+	kind, p := c.classify(w)
+	if rootOK && kind == pathWorkRoot {
+		return
+	}
+	switch kind {
+	case pathInside:
+		// Only the workspace's own .git: a vendored repository's .git is
+		// ordinary workspace content.
+		if in, top, exempt := c.gitLoc(p); in && top && !exempt {
+			c.block(RuleGitInternals, verb+" "+w.text+" deletes .git internals")
+		}
+	case pathTmp:
+	case pathWorkRoot:
+		c.block(RuleRmOutsideWorkspace, verb+" "+w.text+" deletes the whole workspace; name the files or directories inside it instead")
+	case pathUnknown:
+		c.block(RuleRmOutsideWorkspace, verb+" target "+w.text+" depends on an expansion the guard cannot verify; use a literal path inside "+c.g.WorkDir)
+	default:
+		c.block(RuleRmOutsideWorkspace, verb+" "+w.text+" is outside the workspace "+c.g.WorkDir)
+	}
+}
+
+func (c *guardRun) rm(name string, args []gword) {
+	if hasLong(args, "no-preserve-root", rmLong) {
+		c.block(RuleRmOutsideWorkspace, "--no-preserve-root removes the safeguard that stops rm from deleting /")
+		return
+	}
+	if name == "rm" && !(hasLong(args, "recursive", rmLong) || hasShort(args, "rR")) {
+		// A plain rm of a single outside path is not the catastrophe this
+		// rule is for, but deleting into the workspace's .git still is.
+		for _, t := range targets(args) {
+			if k, p := c.classify(t); k == pathInside || k == pathWorkRoot {
+				if in, top, exempt := c.gitLoc(p); in && top && !exempt {
+					c.block(RuleGitInternals, "rm "+t.text+" deletes .git internals")
+				}
+			}
+		}
+		return
+	}
+	if name == "unlink" {
+		return
+	}
+	for _, t := range targets(args) {
+		c.checkDeleteTarget("rm -r", t, false)
+	}
+}
+
+// findValue are the find primaries whose next word is a value, not a path.
+var findValue = map[string]bool{"-name": true, "-iname": true, "-path": true, "-ipath": true, "-wholename": true, "-iwholename": true,
+	"-regex": true, "-iregex": true, "-lname": true, "-ilname": true, "-newer": true, "-anewer": true, "-cnewer": true, "-samefile": true,
+	"-user": true, "-group": true, "-type": true, "-xtype": true, "-perm": true, "-size": true, "-mtime": true, "-atime": true,
+	"-ctime": true, "-mmin": true, "-amin": true, "-cmin": true, "-used": true, "-maxdepth": true, "-mindepth": true, "-fstype": true,
+	"-printf": true, "-fprintf": true, "-fprint": true, "-fprint0": true, "-fls": true}
+
+func (c *guardRun) find(args []gword) {
+	i := 0
+	for i < len(args) {
+		switch t := args[i].text; {
+		case t == "-H" || t == "-L" || t == "-P" || strings.HasPrefix(t, "-O"):
+			i++
+			continue
+		case t == "-D":
+			i += 2
+			continue
+		}
+		break
+	}
+	var starts []gword
+	for i < len(args) {
+		t := args[i].text
+		if (strings.HasPrefix(t, "-") && t != "-") || t == "(" || t == "!" || t == ")" {
+			break
+		}
+		starts = append(starts, args[i])
+		i++
+	}
+	del := false
+	payload := map[int]bool{}
+	for j := i; j < len(args); j++ {
+		switch args[j].text {
+		case "-delete":
+			del = true
+		case "-exec", "-execdir", "-ok", "-okdir":
+			k := j + 1
+			var cmd []gword
+			for k < len(args) && args[k].text != ";" && args[k].text != "+" {
+				payload[k] = true
+				cmd = append(cmd, args[k])
+				k++
+			}
+			j = k
+			name, _ := c.unwrap(cmd)
+			// What the command is matters less than that it can delete:
+			// anything but a plainly harmless reader makes the start paths
+			// subject to the same check as -delete.
+			switch name {
+			case "rm", "rmdir", "unlink", "shred", "mv", "xargs", "eval", "env", "sudo":
+				del = true
+			default:
+				if shellNames[name] {
+					del = true
+				}
+			}
+			c.runWords(cmd)
+		}
+	}
+	if !del {
+		return
+	}
+	for _, s := range starts {
+		c.checkDeleteTarget("find -delete under", s, true)
+	}
+	// find wants its paths first, but accepts (and a model may write) them
+	// after the expression too.
+	for j := i; j < len(args); j++ {
+		t := args[j].text
+		if payload[j] || strings.HasPrefix(t, "-") || (j > i && findValue[args[j-1].text]) {
+			continue
+		}
+		if strings.HasPrefix(t, "/") || strings.HasPrefix(t, "~") || strings.HasPrefix(t, "..") || args[j].tilde {
+			c.checkDeleteTarget("find -delete under", args[j], true)
+		}
+	}
+}
+
+func (c *guardRun) chmod(name string, args []gword) {
+	if !(hasLong(args, "recursive", chmodLong) || hasShort(args, "R")) {
+		return
+	}
+	ts := targets(args)
+	if len(ts) > 0 {
+		ts = ts[1:] // the mode / owner operand
+	}
+	for _, t := range ts {
+		kind, _ := c.classify(t)
+		switch kind {
+		case pathInside, pathWorkRoot, pathTmp:
+		default:
+			c.block(RuleChmodOutside, name+" -R on "+t.text+" changes permissions or ownership outside the workspace")
+			return
+		}
+	}
+}
+
+// --- git -------------------------------------------------------------------
+
+func (c *guardRun) protected(branch string) bool {
+	branch = strings.TrimPrefix(branch, "refs/heads/")
+	for _, p := range c.g.ProtectedBranches {
+		if ok, _ := path.Match(p, branch); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// refspecDest returns the destination branch a push refspec names, whether
+// it forces (leading +) and whether it deletes (empty source).
+func refspecDest(spec string) (dest string, force, del bool) {
+	if strings.HasPrefix(spec, "+") {
+		force = true
+		spec = spec[1:]
+	}
+	if i := strings.IndexByte(spec, ':'); i >= 0 {
+		del = i == 0
+		spec = spec[i+1:]
+	}
+	return spec, force, del
+}
+
+func (c *guardRun) gitConfig(kv string, aliases map[string]string) {
+	name, val, _ := strings.Cut(kv, "=")
+	name = strings.ToLower(name)
+	switch {
+	case name == "core.hookspath":
+		c.block(RuleGitInternals, "setting core.hooksPath redirects git hooks to arbitrary code")
+	case strings.HasPrefix(name, "alias."):
+		aliases[name[len("alias."):]] = val
+	}
+}
+
+func (c *guardRun) git(args []gword) {
+	// Global options before the subcommand.
+	var repoDirs []gword
+	aliases := map[string]string{}
+	k := 0
+loop:
+	for k < len(args) {
+		t := args[k].text
+		switch {
+		case t == "-C" && k+1 < len(args):
+			repoDirs = append(repoDirs, args[k+1])
+			k += 2
+		case t == "-c" && k+1 < len(args):
+			c.gitConfig(args[k+1].text, aliases)
+			k += 2
+		case strings.HasPrefix(t, "-c") && !strings.HasPrefix(t, "--") && len(t) > 2:
+			c.gitConfig(t[2:], aliases) // -ckey=value
+			k++
+		case strings.HasPrefix(t, "-C") && !strings.HasPrefix(t, "--") && len(t) > 2:
+			repoDirs = append(repoDirs, gword{text: t[2:], dyn: args[k].dyn})
+			k++
+		case strings.HasPrefix(t, "--config-env="):
+			c.gitConfig(t[len("--config-env="):], aliases)
+			k++
+		case t == "--config-env" && k+1 < len(args):
+			c.gitConfig(args[k+1].text, aliases)
+			k += 2
+		case strings.HasPrefix(t, "--git-dir=") || strings.HasPrefix(t, "--work-tree="):
+			repoDirs = append(repoDirs, gword{text: t[strings.IndexByte(t, '=')+1:], dyn: args[k].dyn})
+			k++
+		case t == "--git-dir" || t == "--work-tree":
+			if k+1 < len(args) {
+				repoDirs = append(repoDirs, args[k+1])
+			}
+			k += 2
+		case t == "--namespace" || t == "--super-prefix" || t == "--attr-source":
+			k += 2 // value-taking global options
+		case strings.HasPrefix(t, "-"):
+			k++
+		default:
+			break loop
+		}
+	}
+	if k >= len(args) {
+		return
+	}
+	sub := args[k].text
+	rest := args[k+1:]
+	// An alias set with -c on this command line.
+	for n := 0; n < 4; n++ {
+		v, ok := aliases[strings.ToLower(sub)]
+		if !ok {
+			break
+		}
+		if strings.HasPrefix(v, "!") {
+			c.command(v[1:]+" "+quoteWords(rest), c.depth+1)
+			return
+		}
+		f := strings.Fields(v)
+		if len(f) == 0 {
+			break
+		}
+		sub = f[0]
+		extra := make([]gword, 0, len(f)-1+len(rest))
+		for _, x := range f[1:] {
+			extra = append(extra, gword{text: x})
+		}
+		rest = append(extra, rest...)
+	}
+
+	outside := c.envRepo || (len(repoDirs) == 0 && c.cwd == "")
+	for _, d := range repoDirs {
+		if kind, _ := c.classify(d); kind != pathInside && kind != pathWorkRoot {
+			outside = true
+		}
+	}
+	pos := targets(rest)
+	switch sub {
+	case "push":
+		var refs []string
+		for _, p := range pos {
+			refs = append(refs, p.text)
+		}
+		if len(refs) > 0 {
+			refs = refs[1:] // the remote
+		}
+		if hasLong(rest, "mirror", pushLong) {
+			c.block(RuleGitForcePush, "git push --mirror overwrites or deletes every remote ref")
+			return
+		}
+		force := hasShort(rest, "f") || hasLong(rest, "force", pushLong) || hasLong(rest, "force-with-lease", pushLong)
+		del := hasShort(rest, "d") || hasLong(rest, "delete", pushLong)
+		if len(refs) == 0 && force {
+			c.block(RuleGitForcePush, "a force push with no explicit branch could overwrite a protected branch; name a non-protected branch")
+			return
+		}
+		for _, r := range refs {
+			dest, plus, isDel := refspecDest(r)
+			if dest == "HEAD" || strings.ContainsAny(dest, "*") {
+				if force || plus || del {
+					c.block(RuleGitForcePush, "a force push to "+r+" could overwrite a protected branch; name a non-protected branch")
+					return
+				}
+				continue
+			}
+			if c.protected(dest) && (force || plus || del || isDel) {
+				c.block(RuleGitForcePush, "force-pushing or deleting protected branch "+dest+" rewrites shared history")
+				return
+			}
+		}
+	case "reset":
+		if hasLong(rest, "hard", resetLong) && outside {
+			c.block(RuleGitResetOutside, "git reset --hard on a repository outside the workspace discards work that is not yours")
+		}
+	case "clean":
+		if outside && (hasShort(rest, "f") || hasLong(rest, "force", cleanLong)) {
+			c.block(RuleGitResetOutside, "git clean -f on a repository outside the workspace deletes files that are not yours")
+		}
+	case "filter-branch", "filter-repo":
+		c.block(RuleGitHistoryRewrite, "git "+sub+" rewrites the whole history")
+	case "branch":
+		// Renaming (-m/-M) is not a rewrite; deleting a protected branch, or
+		// force-resetting it (-f), is.
+		del := hasShort(rest, "dD") || hasLong(rest, "delete", branchLong)
+		if del || hasShort(rest, "f") || hasLong(rest, "force", branchLong) {
+			ps := pos
+			if !del && len(ps) > 1 {
+				ps = ps[:1] // -f moves only the first branch named
+			}
+			for _, p := range ps {
+				if c.protected(p.text) {
+					c.block(RuleGitHistoryRewrite, "deleting or force-moving protected branch "+p.text+" rewrites shared history")
+					return
+				}
+			}
+		}
+	case "checkout", "switch":
+		if hasShort(rest, "BC") || hasLong(rest, "force-create", checkoutLong) {
+			ps := pos
+			if len(ps) > 1 {
+				ps = ps[:1]
+			}
+			for _, p := range ps {
+				if c.protected(p.text) {
+					c.block(RuleGitHistoryRewrite, "recreating protected branch "+p.text+" rewrites shared history")
+					return
+				}
+			}
+		}
+	case "update-ref":
+		for _, p := range pos {
+			if strings.HasPrefix(p.text, "refs/heads/") && c.protected(p.text) {
+				c.block(RuleGitHistoryRewrite, "update-ref on protected branch "+p.text+" rewrites shared history")
+				return
+			}
+		}
+	case "config":
+		for _, p := range pos {
+			if strings.EqualFold(p.text, "core.hookspath") {
+				c.block(RuleGitInternals, "setting core.hooksPath redirects git hooks to arbitrary code")
+			}
+		}
+	}
+}
+
+// --- fork bomb -------------------------------------------------------------
+
+// forkBomb recognises a shell function that calls itself in the background
+// (name(){ name|name& };name, f(){ f&f& };f, f(){ f& };f) with any
+// whitespace. Quotes are not stripped: a command string inside bash -c is
+// judged again after the tokenizer has removed them, and the loop form
+// (while true; do :& done) is recognised on the tokenized command line.
+func forkBomb(s string) bool {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if !isGuardSpace(s[i]) && s[i] != '\n' {
+			b.WriteByte(s[i])
+		}
+	}
+	t := b.String()
+	for from := 0; ; {
+		i := strings.Index(t[from:], "(){")
+		if i < 0 {
+			return false
+		}
+		i += from
+		j := i
+		for j > 0 && (isIdentStart(t[j-1]) || t[j-1] == ':' || (t[j-1] >= '0' && t[j-1] <= '9')) {
+			j--
+		}
+		name := t[j:i]
+		if name != "" {
+			body := t[i+3:]
+			if end := strings.Index(body, "}"); end >= 0 {
+				body = body[:end]
+			}
+			// The body re-invokes the function in the background, directly
+			// (f&) or through a pipe (f|f&).
+			if callsInBackground(body, name) {
+				return true
+			}
+		}
+		from = i + 3
+	}
+}
+
+// String lets a verdict print as its reason.
+func (v CommandVerdict) String() string {
+	if !v.Blocked {
+		return "allowed"
+	}
+	return fmt.Sprintf("%s: %s", v.Rule, v.Reason)
+}
+
+// callsInBackground reports whether body (whitespace already removed) has the
+// function name as a whole word followed by & (name&) or piped into itself
+// in the background (name|name&).
+func callsInBackground(body, name string) bool {
+	for from := 0; ; {
+		i := strings.Index(body[from:], name)
+		if i < 0 {
+			return false
+		}
+		i += from
+		from = i + 1
+		if i > 0 && (isIdentStart(body[i-1]) || body[i-1] == ':' || (body[i-1] >= '0' && body[i-1] <= '9')) {
+			continue
+		}
+		after := body[i+len(name):]
+		if (strings.HasPrefix(after, "&") && !strings.HasPrefix(after, "&&")) || strings.HasPrefix(after, "|"+name+"&") {
+			return true
+		}
+	}
+}
+
+// loopWaits reports whether the loop that starts at segs[start] runs wait
+// before it ends, which bounds the jobs it starts.
+func loopWaits(segs []gsegment, start int) bool {
+	for _, sg := range segs[start:] {
+		for _, w := range sg.words {
+			switch w.text {
+			case "wait":
+				return true
+			case "done":
+				return false
+			}
+		}
+	}
+	return false
+}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
+	"github.com/devarispbrown/idea-harness/internal/security"
 )
 
 func runGuardScenario(t *testing.T, opts ACPOptions) (work string, e *ACPExecutor, id string, log *eventLog) {
@@ -126,6 +127,114 @@ func TestACPGuardCanBeDisabled(t *testing.T) {
 	for _, ev := range log.ofKind(domain.RunEventPermission) {
 		if ev.Status == "blocked" || ev.Status == "not_asked" {
 			t.Errorf("guard off, but event %+v", ev)
+		}
+	}
+}
+
+func runScenario(t *testing.T, scenario string) (work string, e *ACPExecutor, id string) {
+	t.Helper()
+	e = newTestACP(t, scenario, ACPOptions{}, AgentProvider{Name: "ollama"}, nil)
+	work = workRootFor(t)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	att, err := e.Start(context.Background(), Request{TaskTitle: "t", Brief: "b", WorkRoot: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := waitACP(t, e, att.ID, 20*time.Second); st.Status != "succeeded" {
+		t.Fatalf("status = %+v\n%s", st, e.OutputTail(context.Background(), att.ID, 200))
+	}
+	return work, e, att.ID
+}
+
+// With no reject option the guard answers "cancelled"; a compliant agent ends
+// its turn with stopReason cancelled. That must not stop the run: the refusal
+// is delivered as the next turn.
+func TestACPGuardCancelAnswerStillDeliversTheRefusal(t *testing.T) {
+	work, e, id := runScenario(t, "guard-cancel")
+	got, err := os.ReadFile(filepath.Join(work, "turn2.txt"))
+	if err != nil {
+		t.Fatalf("the refusal was never delivered (the run stopped on the cancelled turn?): %v\n%s", err, e.OutputTail(context.Background(), id, 200))
+	}
+	if !strings.Contains(string(got), "command guard refused 1 tool call") || !strings.Contains(string(got), "rm_outside_workspace") {
+		t.Errorf("follow-up prompt = %q", got)
+	}
+	perms := e.PermissionLog(id)
+	if len(perms) != 1 || perms[0].Decision != "cancelled" || perms[0].DenyCode != domain.DenyCodeCommandBlocked {
+		t.Errorf("permissions = %+v", perms)
+	}
+}
+
+// allow_always would blind the guard to every later command, so it is never
+// chosen when allow_once exists, and a command that offers only allow_always
+// is refused; an edit that offers only allow_always is allowed.
+func TestACPGuardNeverChoosesAllowAlwaysForCommands(t *testing.T) {
+	work, e, id := runScenario(t, "guard-always")
+	tail := e.OutputTail(context.Background(), id, 300)
+	for _, want := range []string{
+		`answer a1 {"outcome":{"outcome":"cancelled"}}`,
+		`answer a2 {"outcome":{"optionId":"allow_always","outcome":"selected"}}`,
+		`answer a3 {"outcome":{"optionId":"allow_once","outcome":"selected"}}`,
+	} {
+		if !strings.Contains(tail, want) {
+			t.Errorf("tail lacks %q:\n%s", want, tail)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(work, "turn2.txt"))
+	if err != nil || !strings.Contains(string(got), "only_allow_always") {
+		t.Errorf("the per-call instruction never reached the agent: %v %q", err, got)
+	}
+}
+
+func TestToolCallCommandMoreShapes(t *testing.T) {
+	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
+	for name, tc := range map[string]struct {
+		in   json.RawMessage
+		want string
+	}{
+		"shell_command": {raw(`{"shell_command":"rm -rf /"}`), "rm -rf /"},
+		"commandLine":   {raw(`{"commandLine":"rm -rf /"}`), "rm -rf /"},
+		"args string":   {raw(`{"args":"rm -rf /"}`), "rm -rf /"},
+		"args argv":     {raw(`{"args":["rm","-rf","/"]}`), `'rm' '-rf' '/'`},
+		"command+args":  {raw(`{"command":"rm","args":["-rf","/"]}`), `rm '-rf' '/'`},
+	} {
+		got := toolCallCommand("execute", "", tc.in)
+		found := false
+		for _, g := range got {
+			if g == tc.want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: toolCallCommand = %q, want to include %q", name, got, tc.want)
+		}
+	}
+}
+
+// What the guard stores about a command is redacted: the permission record,
+// the run event and the output tail.
+func TestACPGuardRecordsAreRedacted(t *testing.T) {
+	var a acpAttempt
+	a.calls, a.asked, a.noted = map[string]acpCallInfo{}, map[string]bool{}, map[string]bool{}
+	a.events = newACPEvents(nil)
+	var log eventLog
+	a.events.sink = log.sink
+	rec := domain.ACPPermission{ToolCallID: "x", Title: "psql -pS3cretPass! -c 'DROP DATABASE x'", Decision: "reject_once"}
+	v := security.CommandGuard{}.Check(`psql -pS3cretPass! -c 'DROP DATABASE x'`)
+	if !v.Blocked {
+		t.Fatal("setup: the guard should block this")
+	}
+	a.recordBlock(rec, v, `DB_PASSWORD=hunter2 psql -pS3cretPass! -c 'DROP DATABASE x'`, false)
+	blob, _ := json.Marshal(a.permissions)
+	tail := a.out.tail(100)
+	for _, ev := range log.all() {
+		b, _ := json.Marshal(ev)
+		blob = append(blob, b...)
+	}
+	for _, secret := range []string{"S3cretPass", "hunter2"} {
+		if strings.Contains(string(blob), secret) || strings.Contains(tail, secret) {
+			t.Errorf("%q leaked into the stored record:\n%s\n%s", secret, blob, tail)
 		}
 	}
 }

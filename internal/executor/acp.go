@@ -630,7 +630,21 @@ func (e *ACPExecutor) handle(a *acpAttempt, workRoot, method string, params json
 			a.recordBlock(rec, v, command, true)
 			return map[string]any{"outcome": outcome}, nil
 		}
-		rec, outcome := choosePermission(p)
+		rec, outcome := choosePermission(p, a.guardOn)
+		if a.guardOn && !strings.HasPrefix(rec.Decision, "allow") && offers(p, "allow_always") {
+			// Only allow_always was offered. For an edit or a read that is
+			// fine (the guard judges commands); for a command it would
+			// leave the guard blind to every later one, so the call is
+			// refused instead and the agent told to ask per call.
+			if len(toolCallCommand(kind, title, raw)) > 0 || kind == "execute" {
+				v := security.CommandVerdict{Blocked: true, Rule: security.RuleOnlyAllowAlways,
+					Reason: "Refused by the idea-harness command guard (" + security.RuleOnlyAllowAlways + "): the agent offered only an always-allow answer for a command, which would stop the guard seeing later commands. The command did not run. Ask for permission per call (an allow-once option), or ask the operator to set executor.acp.disable_command_guard."}
+				rec, outcome := refuseOption(p)
+				a.recordBlock(rec, v, strings.Join(toolCallCommand(kind, title, raw), " | "), true)
+				return map[string]any{"outcome": outcome}, nil
+			}
+			rec, outcome = choosePermission(p, false)
+		}
 		a.mu.Lock()
 		a.permissions = append(a.permissions, rec)
 		a.mu.Unlock()
@@ -769,9 +783,15 @@ func readTextFile(p string, line, limit *int) (string, error) {
 // else allow_always, else (nothing to allow with) reject_once, else
 // reject_always, else cancelled. It never asks a human: the container is the
 // boundary. The choice is returned as a record for the run manifest.
-func choosePermission(p acpPermissionRequest) (domain.ACPPermission, map[string]string) {
-	rec := domain.ACPPermission{ToolCallID: p.ToolCall.ToolCallID, Title: p.ToolCall.Title, ToolKind: p.ToolCall.Kind, At: time.Now().UTC()}
+//
+// noAlways skips allow_always: after one, the agent stops asking for that
+// kind of tool call and the command guard is blind to it (see handle).
+func choosePermission(p acpPermissionRequest, noAlways bool) (domain.ACPPermission, map[string]string) {
+	rec := domain.ACPPermission{ToolCallID: p.ToolCall.ToolCallID, Title: security.RedactCommand(p.ToolCall.Title), ToolKind: p.ToolCall.Kind, At: time.Now().UTC()}
 	for _, kind := range []string{"allow_once", "allow_always", "reject_once", "reject_always"} {
+		if noAlways && kind == "allow_always" {
+			continue
+		}
 		for _, o := range p.Options {
 			if o.Kind == kind {
 				rec.OptionID, rec.Decision = o.OptionID, kind

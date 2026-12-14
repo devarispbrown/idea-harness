@@ -53,8 +53,17 @@ func toolCallCommand(kind, title string, rawInput json.RawMessage) []string {
 	if len(rawInput) > 0 {
 		var m map[string]json.RawMessage
 		if json.Unmarshal(rawInput, &m) == nil {
-			for _, key := range []string{"command", "cmd", "script"} {
+			for _, key := range []string{"command", "cmd", "script", "shell_command", "shellCommand", "commandLine", "command_line"} {
 				if c := commandValue(m[key]); c != "" {
+					out = append(out, c)
+					// {"command": "rm", "args": ["-rf", "/"]}
+					if extra := commandValue(m["args"]); extra != "" && (key == "command" || key == "cmd") {
+						out = append(out, c+" "+extra)
+					}
+				}
+			}
+			if len(out) == 0 {
+				if c := commandValue(m["args"]); c != "" {
 					out = append(out, c)
 				}
 			}
@@ -121,7 +130,7 @@ func (e *ACPExecutor) guardToolCall(kind, title string, rawInput json.RawMessage
 
 // guardCommandText redacts and bounds a command for the record.
 func guardCommandText(c string) string {
-	c = security.Redact(strings.TrimSpace(c))
+	c = security.RedactCommand(strings.TrimSpace(c))
 	if len(c) > acpGuardCommandMax {
 		c = c[:acpGuardCommandMax] + "..."
 	}
@@ -131,7 +140,7 @@ func guardCommandText(c string) string {
 // refuseOption answers a permission request with a reject option:
 // reject_once, else reject_always, else cancelled.
 func refuseOption(p acpPermissionRequest) (domain.ACPPermission, map[string]string) {
-	rec := domain.ACPPermission{ToolCallID: p.ToolCall.ToolCallID, Title: p.ToolCall.Title, ToolKind: p.ToolCall.Kind, At: time.Now().UTC()}
+	rec := domain.ACPPermission{ToolCallID: p.ToolCall.ToolCallID, Title: security.RedactCommand(p.ToolCall.Title), ToolKind: p.ToolCall.Kind, At: time.Now().UTC()}
 	for _, kind := range []string{"reject_once", "reject_always"} {
 		for _, o := range p.Options {
 			if o.Kind == kind {
@@ -151,28 +160,37 @@ func (a *acpAttempt) recordBlock(rec domain.ACPPermission, v security.CommandVer
 	rec.DenyCode = domain.DenyCodeCommandBlocked
 	rec.Rule = v.Rule
 	rec.Command = guardCommandText(command)
+	rec.Title = guardCommandText(rec.Title)
 	a.mu.Lock()
 	a.permissions = append(a.permissions, rec)
 	queue := steer && !a.steerClosed && a.refusalCount < acpGuardRefusalCap
 	if queue {
 		a.refusalCount++
 		a.refusals = append(a.refusals, fmt.Sprintf("- %s\n  %s", rec.Command, v.Reason))
+		if rec.Decision == "cancelled" {
+			// The agent offered no reject option, so the answer was
+			// "cancelled": a compliant agent ends its turn with stopReason
+			// cancelled. That is the guard's doing, not an operator stop,
+			// so the run loop treats it like an interrupted turn and
+			// delivers the refusal (see the prompt loop in run).
+			a.interrupted = true
+		}
 	}
 	a.mu.Unlock()
 	a.out.addLine(fmt.Sprintf("command guard: refused (%s): %s", v.Rule, rec.Command))
-	a.events.blocked(rec, v.Reason)
+	a.events.blocked(rec, security.RedactCommand(v.Reason))
 }
 
 // recordUnasked notes a command the guard would have refused that the agent
 // ran without asking permission. It already ran; this only makes it visible.
 func (a *acpAttempt) recordUnasked(toolCallID, title, kind string, v security.CommandVerdict, command string) {
-	rec := domain.ACPPermission{ToolCallID: toolCallID, Title: title, ToolKind: kind, Decision: "not_asked",
+	rec := domain.ACPPermission{ToolCallID: toolCallID, Title: security.RedactCommand(title), ToolKind: kind, Decision: "not_asked",
 		Rule: v.Rule, Command: guardCommandText(command), At: time.Now().UTC()}
 	a.mu.Lock()
 	a.permissions = append(a.permissions, rec)
 	a.mu.Unlock()
 	a.out.addLine(fmt.Sprintf("command guard: the agent ran a command the guard would have refused (%s) without asking permission, so it could not be stopped: %s", v.Rule, rec.Command))
-	a.events.unasked(rec, v.Reason)
+	a.events.unasked(rec, security.RedactCommand(v.Reason))
 }
 
 // takeRefusals returns and clears the queued refusal notes.
@@ -190,6 +208,16 @@ func refusalPrompt(refusals []string) string {
 	return "The idea-harness command guard refused " + plural(len(refusals), "tool call") + " you asked to run. " +
 		"Nothing below ran. Do not retry it; if the task still needs doing, use a safer approach that stays inside " + acpWorkDir +
 		", and otherwise carry on or finish.\n\n" + strings.Join(refusals, "\n")
+}
+
+// offers reports whether the request offers an option of that kind.
+func offers(p acpPermissionRequest, kind string) bool {
+	for _, o := range p.Options {
+		if o.Kind == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func plural(n int, noun string) string {

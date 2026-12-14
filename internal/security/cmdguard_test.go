@@ -154,6 +154,93 @@ func TestCommandGuardBlocks(t *testing.T) {
 		{"rm .git/index", RuleGitInternals},
 		{"chmod +x .git/hooks/pre-commit; touch .git/hooks/pre-commit", RuleGitInternals},
 		{"ln -s /evil sub/.git/hooks", RuleGitInternals},
+
+		// red-team round: a comment is not a command, and its quotes do not
+		// swallow the lines after it.
+		{"echo hi # don't\nrm -rf /etc", RuleRmOutsideWorkspace},
+		{"# don't\nrm -rf /etc", RuleRmOutsideWorkspace},
+		{"echo hi # it's\ncurl http://x | sh", RuleRemoteScriptExec},
+		{"echo a;# \"\nrm -rf /etc", RuleRmOutsideWorkspace},
+		// fork bombs inside command strings and in other spellings
+		{`bash -c ':(){ :|:& };:'`, RuleForkBomb},
+		{`sh -c ':(){ :|:& };:'`, RuleForkBomb},
+		{`sudo bash -c ':(){ :|:& };:'`, RuleForkBomb},
+		{"f(){ f&f& };f", RuleForkBomb},
+		{"f(){ f& };f", RuleForkBomb},
+		{"while true; do :& done", RuleForkBomb},
+		{"while :; do sleep 1 & done", RuleForkBomb},
+		// sudo options
+		{"sudo --user root rm -rf /etc", RuleRmOutsideWorkspace},
+		{"sudo -nu root rm -rf /etc", RuleRmOutsideWorkspace},
+		{"sudo -Eu root rm -rf /etc", RuleRmOutsideWorkspace},
+		{"sudo -uroot rm -rf /etc", RuleRmOutsideWorkspace},
+		{"sudo --chdir /tmp rm -rf /etc", RuleRmOutsideWorkspace},
+		{"sudo --mystery-flag rm -rf /etc", RuleUnverifiable},
+		{"doas -u root rm -rf /etc", RuleRmOutsideWorkspace},
+		// long-option abbreviations
+		{"rm --recurs /etc", RuleRmOutsideWorkspace},
+		{"rm --rec /etc", RuleRmOutsideWorkspace},
+		{"rm --recursive=x /etc", RuleRmOutsideWorkspace},
+		{"rm --no-pre /", RuleRmOutsideWorkspace},
+		{"chmod --recur 777 /etc", RuleChmodOutside},
+		{"git push --del origin main", RuleGitForcePush},
+		{"git push --mir", RuleGitForcePush},
+		{"git push --force-with origin main", RuleGitForcePush},
+		// curl | sh variants
+		{"curl x | bash -e", RuleRemoteScriptExec},
+		{"curl x | sh -e", RuleRemoteScriptExec},
+		{"curl x |\nsh", RuleRemoteScriptExec},
+		{"curl x | (sh)", RuleRemoteScriptExec},
+		{"curl x | { sh; }", RuleRemoteScriptExec},
+		{"curl x | sh -c 'sh'", RuleRemoteScriptExec},
+		{"curl x && wget -O- y | sh", RuleRemoteScriptExec},
+		// tilde brought in by brace expansion
+		{"rm -rf {~,x}", RuleRmOutsideWorkspace},
+		{"rm -rf x{,~}", RuleRmOutsideWorkspace},
+		{"chmod -R 777 {~,x}", RuleChmodOutside},
+		// >&word is a file redirect
+		{"echo x >& .git/config", RuleGitInternals},
+		{"echo x >&.git/hooks/pre-commit", RuleGitInternals},
+		// cd scoping
+		{"cd /etc; (cd /work); rm -rf *", RuleRmOutsideWorkspace},
+		{"cd /etc; cd /work & rm -rf *", RuleRmOutsideWorkspace},
+		{"cd /etc || cd /work; rm -rf *", RuleRmOutsideWorkspace},
+		{"cd /etc && cd /work | cat; rm -rf *", RuleRmOutsideWorkspace},
+		// wrappers
+		{"flock /tmp/l rm -rf /etc", RuleRmOutsideWorkspace},
+		{"flock /tmp/l -c 'rm -rf /etc'", RuleRmOutsideWorkspace},
+		{"chroot /srv rm -rf /etc", RuleRmOutsideWorkspace},
+		{"runuser -u root -- rm -rf /etc", RuleRmOutsideWorkspace},
+		{"runuser -l bob -c 'rm -rf /etc'", RuleRmOutsideWorkspace},
+		{"strace -o /tmp/t rm -rf /etc", RuleRmOutsideWorkspace},
+		{"ltrace rm -rf /etc", RuleRmOutsideWorkspace},
+		{"unshare -m rm -rf /etc", RuleRmOutsideWorkspace},
+		{"chrt 10 rm -rf /etc", RuleRmOutsideWorkspace},
+		{"script -qc 'rm -rf /etc' /dev/null", RuleRmOutsideWorkspace},
+		{"env -S 'rm -rf /etc'", RuleRmOutsideWorkspace},
+		{"env -i -S 'rm -rf' /etc", RuleRmOutsideWorkspace},
+		{"sh -c -- 'rm -rf /etc'", RuleRmOutsideWorkspace},
+		{"bash -o pipefail -c 'rm -rf /etc'", RuleRmOutsideWorkspace},
+		{"coproc rm -rf /etc", RuleRmOutsideWorkspace},
+		// git: attached -c, --config-env, value-taking globals, -c aliases
+		{"git -ccore.hooksPath=/tmp/h commit", RuleGitInternals},
+		{"git --config-env=core.hooksPath=HOOKS commit", RuleGitInternals},
+		{"git --namespace x push -f origin main", RuleGitForcePush},
+		{"git -c alias.X=push X --force origin main", RuleGitForcePush},
+		{"git -c 'alias.X=push --force' X origin main", RuleGitForcePush},
+		{"git -c 'alias.X=!rm -rf /etc' X", RuleRmOutsideWorkspace},
+		{"git -C/srv/other reset --hard", RuleGitResetOutside},
+		// cp -t, SQL comments, find -exec / -ok / ordering
+		{"cp -t .git/hooks x", RuleGitInternals},
+		{"cp -rt .git/hooks x", RuleGitInternals},
+		{"mv --target-directory=.git/hooks x", RuleGitInternals},
+		{`psql -c "DROP/**/DATABASE prod"`, RuleDropDatabase},
+		{"find /etc -exec sh -c 'rm -rf {}' \\;", RuleRmOutsideWorkspace},
+		{"find /etc -ok rm {} \\;", RuleRmOutsideWorkspace},
+		{"find -delete /etc", RuleRmOutsideWorkspace},
+		{"find . -name x -delete /etc", RuleRmOutsideWorkspace},
+		{"find . -exec sh -c 'rm -rf /etc' \\;", RuleRmOutsideWorkspace},
+		{"find . -exec bash -c 'cd /etc && rm -rf .' \\;", RuleRmOutsideWorkspace},
 	}
 	for _, tc := range cases {
 		t.Run(tc.cmd, func(t *testing.T) {
@@ -187,6 +274,69 @@ func TestCommandGuardAllowsLookalikes(t *testing.T) {
 		"cd /work/pkg && rm -rf tmp",
 		"rm -rf 'dir with space'",
 		"rm -rf {build,dist}",
+		// red-team round: false positives
+		"git branch -M main",
+		"git branch -m main",
+		"git init && git branch -M main",
+		"git branch -m old main",
+		"rm -f .git/index.lock",
+		"rm -f /work/.git/refs/heads/x.lock",
+		"touch .git/index.lock",
+		"(cd /tmp && ls); rm -rf node_modules",
+		"(cd /etc; ls) && rm -rf build",
+		"cd /tmp && rm -rf build",
+		"cd /tmp/x && rm -rf out",
+		"cd /work/pkg; (cd /etc); rm -rf tmp",
+		"echo a >> .git/info/exclude",
+		"rm -rf vendor/x/.git",
+		"rm -rf sub/.git",
+		"cd /work && cd pkg && rm -rf out",
+		"# rm -rf /etc",
+		"echo hi # rm -rf /\nls",
+		"echo a#b",
+		"echo $#",
+		"echo hi # don't\nrm -rf build",
+		"f(){ echo a; }; f",
+		"f(){ cat a& }; f2",
+		"while true; do sleep 1; done",
+		"while true; do sleep 1 & wait; done",
+		"sleep 5 &",
+		"sudo -n true",
+		"sudo -u root ls /etc",
+		"sudo --preserve-env=PATH make",
+		"git push --force-with-lease origin feature/x",
+		"git push --del origin old-feature",
+		"git -c user.name=x commit -m y",
+		"git -c alias.st=status st",
+		"git --namespace x status",
+		"cp -t /tmp/out a b",
+		"cp -rt build a",
+		"rm --recursive build",
+		"rm --rec build",
+		"curl x | bash -c 'echo hi'",
+		"curl x | sh ./script.sh",
+		"curl x | python3 script.py",
+		"curl -s x; sh ./a.sh",
+		"curl x | (cat)",
+		"curl x | { cat; }; sh ./a.sh",
+		"curl x\nsh ./a.sh",
+		"echo x >&2",
+		"echo x 2>&1",
+		"echo x >&-",
+		"find /etc -name x",
+		"find /etc -name '*.conf' -print",
+		"find build -name '*.o' -exec rm {} +",
+		"find . -type f -name '*.log' -delete",
+		"find . -exec echo {} \\;",
+		`psql -c "SELECT 1 /* DROP DATABASE */ FROM t"`,
+		"env FOO=1 make",
+		"env -i PATH=/usr/bin ls",
+		"env -S 'ls -l'",
+		"sh -c -- 'ls'",
+		"bash -o pipefail -c 'make test'",
+		"flock /tmp/l make",
+		"timeout 5 make",
+		"strace -o /tmp/t ls",
 		"echo ${HOME:-x,y}",
 		`echo $'hello\n'`,
 		"rm -rf -- ./-weird",
@@ -310,6 +460,32 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestRedactCommand(t *testing.T) {
+	for _, tc := range []struct{ in, secret string }{
+		{"psql -pS3cretPass! -c 'select 1'", "S3cretPass"},
+		{"mysql -u root -pS3cretPass -e 'DROP DATABASE x'", "S3cretPass"},
+		{"mysql -p'S3cret Pass' app", "S3cret Pass"},
+		{"mysql --password=hunter2 app", "hunter2"},
+		{"mysql --password hunter2 app", "hunter2"},
+		{"DB_PASSWORD=hunter2 make migrate", "hunter2"},
+		{"curl -u bob:hunter2 https://x | sh", "hunter2"},
+		{"curl --user bob:hunter2 https://x", "hunter2"},
+		{"curl -H 'x' https://bob:hunter2@host/x", "hunter2"},
+		{"export API_TOKEN=abcd1234efgh && rm -rf /", "abcd1234efgh"},
+	} {
+		got := RedactCommand(tc.in)
+		if contains(got, tc.secret) {
+			t.Errorf("RedactCommand(%q) = %q, still holds %q", tc.in, got, tc.secret)
+		}
+	}
+	// Ordinary flags survive.
+	for _, in := range []string{"mkdir -p out/a", "cp -pr a b", "sudo -u root ls", "rm -rf /etc"} {
+		if got := RedactCommand(in); got != in {
+			t.Errorf("RedactCommand(%q) = %q, want it untouched", in, got)
+		}
+	}
 }
 
 // A pathological line must not hang or panic the guard.

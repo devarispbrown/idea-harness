@@ -771,6 +771,11 @@ func cmdExecutorSetup(a cmdArgs, stdout, stderr io.Writer) error {
 		}
 		var serr error
 		if kind == "acp" {
+			// The smoke is one trivial file write, run from options built here
+			// rather than from the project's harness.yaml (the CLI talks to the
+			// daemon and does not read it), so it always runs with the command
+			// guard on, the default. executor.acp.disable_command_guard
+			// governs real runs, which go through ACPOptionsFrom.
 			opts := executor.ACPOptions{Image: image, Model: effectiveModel, Command: acpCommand, KeyEnv: acpKeyEnv}
 			serr = executor.SmokeACPAgent(sctx, opts, provider, lookup, "")
 		} else {

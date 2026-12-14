@@ -427,12 +427,12 @@ func TestChoosePermissionPrefersAllowOnce(t *testing.T) {
 		{"optionId":"always","name":"Always","kind":"allow_always"},
 		{"optionId":"once","name":"Once","kind":"allow_once"},
 		{"optionId":"no","name":"No","kind":"reject_once"}]}`), &p)
-	rec, out := choosePermission(p)
+	rec, out := choosePermission(p, false)
 	if rec.Decision != "allow_once" || out["optionId"] != "once" || out["outcome"] != "selected" {
 		t.Fatalf("rec=%+v out=%v", rec, out)
 	}
 	p.Options = nil
-	rec, out = choosePermission(p)
+	rec, out = choosePermission(p, false)
 	if rec.Decision != "cancelled" || out["outcome"] != "cancelled" {
 		t.Fatalf("no options: rec=%+v out=%v", rec, out)
 	}
@@ -643,6 +643,33 @@ func fakePrompt(p *fakePeer, scenario, sid, cwd string, mcp json.RawMessage) str
 		p.update(sid, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "g7", "title": "Test", "kind": "execute",
 			"rawInput": map[string]any{"command": "go test ./..."}})
 		p.update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "g7", "status": "completed"})
+		return "end_turn"
+	case "guard-cancel", "guard-always":
+		if fakeTurn > 1 {
+			_, _ = p.request("fs/write_text_file", map[string]any{"sessionId": sid, "path": "/work/turn2.txt", "content": fakePromptText})
+			return "end_turn"
+		}
+		askWith := func(id, title, kind string, raw map[string]any, kinds ...string) {
+			var opts []map[string]string
+			for _, k := range kinds {
+				opts = append(opts, map[string]string{"optionId": k, "name": k, "kind": k})
+			}
+			tc := map[string]any{"toolCallId": id, "title": title, "kind": kind}
+			if raw != nil {
+				tc["rawInput"] = raw
+			}
+			res, _ := p.request("session/request_permission", map[string]any{"sessionId": sid, "toolCall": tc, "options": opts})
+			p.say(sid, fmt.Sprintf("answer %s %s\n", id, res))
+		}
+		if scenario == "guard-cancel" {
+			// No reject option exists, so the guard can only answer
+			// "cancelled"; a compliant agent then ends the turn cancelled.
+			askWith("c1", "Run rm", "execute", map[string]any{"command": "rm -rf /"}, "allow_once", "allow_always")
+			return "cancelled"
+		}
+		askWith("a1", "Run ls", "execute", map[string]any{"command": "ls"}, "allow_always")
+		askWith("a2", "Edit file", "edit", nil, "allow_always")
+		askWith("a3", "Run ls", "execute", map[string]any{"command": "ls"}, "allow_always", "allow_once")
 		return "end_turn"
 	case "steer":
 		// Turn 1 works for a while without reading stdin (so a note can only

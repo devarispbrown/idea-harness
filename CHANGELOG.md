@@ -116,7 +116,10 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   deny code `command_blocked` (a `permission` run event with status `blocked`, and
   `executor.permissions` entries carrying the rule and the redacted command). It is not a finding and
   parks nothing. A command the guard would have refused that an auto-approving agent ran without
-  asking is recorded as `not_asked`: visible, but it already ran. `omp`, `hermes` and `openhands`
+  asking is recorded as `not_asked`: visible, but it already ran. With the guard on, an ACP
+  permission request is never answered `allow_always` for a command (the agent would stop asking and
+  the guard would go blind); stored commands, titles and reasons are redacted
+  (`security.RedactCommand`). `omp`, `hermes` and `openhands`
   have no interception point and get no guard; `docs/security-model.md` and `docs/agents.md` say so
   and list the rules and known limits. `executor.acp.disable_command_guard: true` turns it off.
 - **A Go toolchain for the coding agent, opt-in.** The pinned Hermes image has no Go, so a local-model
