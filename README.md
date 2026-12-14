@@ -316,6 +316,9 @@ configured, idea-harness runs in demo mode and labels its synthetic output every
 
 - **MCP server:** `claude mcp add idea -- idea mcp` drives idea-harness from Claude Code, Cursor or
   Codex ([`docs/mcp.md`](docs/mcp.md)).
+- **Agent Skill:** `skills/idea` teaches Claude Code, Codex or any agent that reads the open
+  [Agent Skills](https://agentskills.io) format how to drive the CLI: copy it to `~/.claude/skills/`
+  or `~/.agents/skills/` ([`docs/skill.md`](docs/skill.md)).
 - **Slack and Linear:** notifications and approvals in Slack, two-way Linear issue sync, with no
   public URL needed ([`docs/integrations.md`](docs/integrations.md)). Web push needs nothing set up.
   Telegram and email channels are [experimental](docs/configuration.md#experimental).
@@ -332,7 +335,7 @@ configured, idea-harness runs in demo mode and labels its synthetic output every
 | [Existing-project demo](docs/demo-existing-project.md) | [CLI reference](docs/cli.md) | [Architecture](docs/architecture.md) |
 | [Quickstart](docs/quickstart.md) | [Configuration](docs/configuration.md) | [Security](docs/security.md) |
 | | [Coding agents](docs/agents.md) | [Security model](docs/security-model.md) |
-| | [MCP](docs/mcp.md) and [integrations](docs/integrations.md) | [Hosting the API reference](docs/api-reference-hosting.md) |
+| | [MCP](docs/mcp.md), [Agent Skill](docs/skill.md) and [integrations](docs/integrations.md) | [Hosting the API reference](docs/api-reference-hosting.md) |
 | | [Self-hosting](docs/self-hosting.md) (run it always-on) | |
 | | [Experimental features](docs/configuration.md#experimental) (channels, remote access, outcomes, …) | |
 

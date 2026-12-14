@@ -50,6 +50,15 @@ func lintedDocs(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The Agent Skill under skills/ is read by agents that run its commands
+	// verbatim, so it is held to the same rule as the docs a human copies from.
+	for _, pattern := range []string{"SKILL.md", filepath.Join("references", "*.md")} {
+		skillDocs, err := filepath.Glob(filepath.Join(root, "skills", "*", pattern))
+		if err != nil {
+			return nil, err
+		}
+		matches = append(matches, skillDocs...)
+	}
 	out := []string{"README.md", "RELEASING.md", "CONTRIBUTING.md"}
 	for _, m := range matches {
 		rel, err := filepath.Rel(root, m)

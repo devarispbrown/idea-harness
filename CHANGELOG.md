@@ -9,6 +9,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **An `idea` Agent Skill.** `skills/idea` is a skill in the open Agent Skills format that teaches
+  Claude Code, Codex or any compatible agent to drive the CLI: `idea doctor`, starting a project,
+  `run`/`status`/`inbox`, the approve and review gates, release, exit codes, and when to use the MCP
+  server instead. `make docs-lint` now covers `skills/`, and a test checks each flag it passes and
+  that its exit-code table equals the CLI's. Install steps for Claude Code and Codex are in
+  `docs/skill.md`.
+
 ### Changed
 
 - **Project memory forgets reversed decisions.** Reopening a decision now removes its old

@@ -10,6 +10,9 @@ rest of the CLI: it auto-starts the daemon when none is running, authenticates t
 an approval needs a completed adversarial review, apply needs an approved change set — applies to a
 tool call because it is the same API call.
 
+An [Agent Skill](skill.md) (`skills/idea`) teaches an agent the loop and the order of commands, and
+says when to use these tools and when the CLI; install it alongside the server.
+
 ## Setup
 
 Run `idea init` in the project first. `idea mcp` works on the project registered for its working
