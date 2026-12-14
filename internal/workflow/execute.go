@@ -4353,6 +4353,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	if err != nil {
 		return "", nil, "", err
 	}
+	noteUncitedFindings(RoleAdversarialReviewer, ChangeSetReviewSchemaName, obj, findings, e.snapshotConfig().cfg.Review.Convergence)
 	hollowRound := e.hollowRoundSpent(ctx, cs)
 	hollowUnaddressed := e.hollowUnaddressed(hollowRound, patch)
 	for i := range findings {

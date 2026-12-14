@@ -138,13 +138,16 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 - **Role contracts are enforced where a step's output is accepted.** A contract's artifact and
   rubric lists were prompt text only; nothing checked them. Each contract can now declare
   `outputs:` rules, and `runModel` rejects an output that breaks one and retries with a message
-  naming exactly what is missing (inside the existing 3 attempts). Rules: the PRD needs
+  naming exactly what is missing (inside the existing 3 attempts). Required fields: the PRD needs
   requirements, the architecture components, the product design flows, the execution plan tasks,
-  the verification plan hooks, the answers answers, the idea brief a title and summary; and a
-  change-set reviewer's critical/high finding must carry a `path` or a requirement/task/objective/
-  metric code (or `idea`), as its prompt already demanded. When attempts run out the step fails
-  with `the <schema> output did not meet the <role> role contract after every attempt: …` rather
-  than passing. Valid output is untouched, citation is only required while
+  the verification plan hooks, the answers answers, the idea brief a title and summary. When
+  attempts run out the step fails with `the <schema> output did not meet the <role> role contract
+  after every attempt: …`, which is stored as the initiative's failure reason (`idea status`, the
+  inbox). A change-set reviewer's critical/high finding should also carry a `path` or a
+  requirement/task/objective/metric code (or `idea`), as its prompt already demanded; the reviewer
+  is asked again, but if it still does not cite, the last output is accepted and the finding
+  blocks exactly as before, with a note on it (`the reviewer did not cite … after 3 attempts`).
+  Valid output is untouched, citation is only asked for while
   `review.convergence.require_citation` is on and the loop is not `legacy`, and the demo provider
   satisfies every rule. The PRD and plan reviews are not gated: the convergence classifier already
   records their uncited blocking findings as advisory, visibly. Role versions bumped.

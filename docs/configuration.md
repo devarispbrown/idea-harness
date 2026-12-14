@@ -1507,12 +1507,19 @@ outputs:
 
 An output that breaks its rule is rejected and the model is asked again with a message naming each
 missing field or uncited finding. It shares the model call's existing three attempts (and the
-budget check before each); when they run out the step fails with
-`the <schema> output did not meet the <role> role contract after every attempt: …`, which
-`idea status` and the inbox show as the failure reason. A rule checks presence and shape only, never
-quality. Citation is checked by shape (a `requirement` value, a `REQ-`/`TASK-`/`OBJ-`/`MET-` code in
-the finding text, or `idea`); whether it names a live requirement is still the convergence
-classifier's job. Only the change-set review is gated: on the PRD and plan reviews that classifier
-already records an uncited blocking finding as advisory, with a note, so they keep that behaviour.
+budget check before each). What happens when they run out depends on the rule:
+
+- **`non_empty`**: there is no usable output, so the step fails with
+  `the <schema> output did not meet the <role> role contract after every attempt: …`. That text is
+  the initiative's stored failure reason, which `idea status` and the inbox show.
+- **`cite_blocking`**: the output is usable, so the last one is accepted and the uncited
+  critical/high finding blocks exactly as it did before this rule existed. It is never demoted and
+  never fails the run; a note on the finding says the reviewer did not cite it after 3 attempts.
+
+A rule checks presence and shape only, never quality. Citation is checked by shape (a `requirement`
+value, a `REQ-`/`TASK-`/`OBJ-`/`MET-` code in the finding text, a `path` where `cite_path` is set,
+or `idea`); whether it names a live requirement is still the convergence classifier's job. Only the
+change-set review is gated: on the PRD and plan reviews that classifier already records an uncited
+blocking finding as advisory, with a note, so they keep that behaviour.
 `cite_blocking` is skipped when `review.convergence.require_citation` is `false`
 or `mode` is `legacy`, and honours `gate_severity: critical`.

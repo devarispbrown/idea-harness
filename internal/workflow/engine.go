@@ -571,7 +571,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	var lastErr error
 	var totalCostUSD float64
 	var totalInputTokens, totalOutputTokens int64
-	const maxAttempts = 3
+	const maxAttempts = contractAttempts
 	// failureManifest records whatever was actually spent before a run that
 	// ultimately fails (M5, review fix: "model runs that fail... never write
 	// a manifest, so their spend and time are missing"). A run that fails
@@ -659,16 +659,25 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 			// schema, but does it satisfy the role's contract? A violation
 			// is retried with a message naming exactly what is missing, in
 			// the same bounded attempts as any other bad output.
-			if problems := contractProblems(roleName, schemaName, decoded.Valid, snap.cfg.Review.Convergence); len(problems) > 0 {
-				decoded = nil
-				lastErr = &ContractViolationError{Role: roleName, Schema: schemaName, Problems: problems}
+			if res := contractCheck(roleName, schemaName, decoded.Valid, snap.cfg.Review.Convergence); !res.OK() {
 				if attempt < maxAttempts {
-					e.log.Warn("output violates the role contract, retrying", "stage", stageKey, "role", roleName, "attempt", attempt, "problems", problems)
+					decoded = nil
+					lastErr = &ContractViolationError{Role: roleName, Schema: schemaName, Problems: res.Problems()}
+					e.log.Warn("output violates the role contract, retrying", "stage", stageKey, "role", roleName, "attempt", attempt, "problems", res.Problems())
 					req.System += "\n\nYour previous reply was rejected because it does not meet the " + roleName +
-						" role contract. Fix exactly this and return the full JSON object again:\n- " + strings.Join(problems, "\n- ")
+						" role contract. Fix exactly this and return the full JSON object again:\n- " + strings.Join(res.Problems(), "\n- ")
 					continue
 				}
-				break
+				if len(res.Missing) > 0 {
+					// No usable output: fail with the reason.
+					decoded = nil
+					lastErr = &ContractViolationError{Role: roleName, Schema: schemaName, Problems: res.Problems()}
+					break
+				}
+				// Only uncited blocking findings are left. The output is
+				// usable and those findings block as they always did, so it
+				// is accepted; the caller records a note on each one.
+				e.log.Warn("reviewer left blocking findings uncited after every attempt; accepting with a note", "stage", stageKey, "role", roleName, "attempts", attempt, "problems", res.Problems())
 			}
 			lastErr = nil
 			break

@@ -48,22 +48,51 @@ func (rc RoleContract) RuleFor(schema string) (OutputRule, bool) {
 	return OutputRule{}, false
 }
 
-// Validate checks a decoded output against the role's rule for schema and
-// returns one precise problem per violation, phrased as a corrective
-// instruction to the model. No rule, or no violation, returns nil.
+// Result is what Validate found wrong with an output.
+type Result struct {
+	// Missing are required fields that are absent or empty. There is no usable
+	// output without them, so a caller has nothing to fall back to.
+	Missing []string
+	// Uncited are blocking findings that cite nothing. The output is usable
+	// as it stands (the finding blocks exactly as it always did), so a caller
+	// may accept it once retries are spent.
+	Uncited []Uncited
+}
+
+// Uncited is one blocking finding with no citation.
+type Uncited struct {
+	Index   int    // position in the findings array
+	Message string // corrective instruction naming the finding
+}
+
+// OK reports whether nothing was found.
+func (r Result) OK() bool { return len(r.Missing) == 0 && len(r.Uncited) == 0 }
+
+// Problems lists every corrective message, missing fields first.
+func (r Result) Problems() []string {
+	out := append([]string(nil), r.Missing...)
+	for _, u := range r.Uncited {
+		out = append(out, u.Message)
+	}
+	return out
+}
+
+// Validate checks a decoded output against the role's rule for schema. Each
+// problem is phrased as a corrective instruction to the model. No rule, or no
+// violation, returns the zero Result.
 //
 // Citation is checked by shape only: that a citation is present, not that it
 // names a live requirement. Resolving it needs the initiative's requirement
 // set and stays with the convergence classifier, which demotes a dangling one.
-func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) []string {
+func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) Result {
+	var res Result
 	rule, ok := rc.RuleFor(schema)
 	if !ok {
-		return nil
+		return res
 	}
-	var problems []string
 	for _, f := range rule.NonEmpty {
 		if empty(obj[f]) {
-			problems = append(problems, fmt.Sprintf("the %q field is required and must not be empty", f))
+			res.Missing = append(res.Missing, fmt.Sprintf("the %q field is required and must not be empty", f))
 		}
 	}
 	if rule.CiteBlocking && opt.CiteBlocking {
@@ -75,13 +104,13 @@ func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) 
 				continue
 			}
 			if !cited(m, rule.CitePath) {
-				problems = append(problems, fmt.Sprintf(
+				res.Uncited = append(res.Uncited, Uncited{Index: i, Message: fmt.Sprintf(
 					"finding %d (%s: %q) blocks but cites nothing: set `requirement` to the REQ/TASK/OBJ/MET code it is about, %s, or lower its severity to medium",
-					i+1, sev, snippet(m["finding"]), pathHint(rule.CitePath)))
+					i+1, sev, snippet(m["finding"]), pathHint(rule.CitePath))})
 			}
 		}
 	}
-	return problems
+	return res
 }
 
 func pathHint(path bool) string {

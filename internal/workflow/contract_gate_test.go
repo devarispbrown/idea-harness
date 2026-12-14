@@ -10,6 +10,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/config"
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/model"
+	"github.com/devarispbrown/idea-harness/internal/review"
 	"github.com/devarispbrown/idea-harness/internal/roles"
 	"github.com/devarispbrown/idea-harness/internal/schema"
 )
@@ -100,20 +101,36 @@ func TestUncitedBlockingFindingRejectedThenAcceptedOnRetry(t *testing.T) {
 	}
 }
 
-// Exhausted retries on an uncited blocking finding fail the step with the
-// reason; they never pass the finding through.
-func TestUncitedBlockingFindingExhaustsRetriesAndFails(t *testing.T) {
+// When the reviewer never cites, the output is accepted after the existing
+// attempt bound, unchanged: the finding blocks exactly as it did before the
+// gate. A failed run would turn a real blocker into a stall, and demoting it
+// could let a real bug through, so neither happens; a note says what occurred.
+func TestUncitedBlockingFindingFallsBackAfterRetries(t *testing.T) {
 	fp := scriptedProvider()
 	fp.SetResponse(ChangeSetReviewSchemaName, uncitedBlocking)
 	eng, id := newGateInitiative(t, fp, config.HarnessConfig{})
 
-	_, err := runChangeSetReview(eng, id)
-	var cv *ContractViolationError
-	if !errors.As(err, &cv) || !strings.Contains(err.Error(), "cites nothing") {
-		t.Fatalf("err = %v, want a ContractViolationError naming the uncited finding", err)
+	obj, err := runChangeSetReview(eng, id)
+	if err != nil {
+		t.Fatalf("an uncited blocking finding must not fail the review: %v", err)
 	}
 	if n := len(callsFor(fp, ChangeSetReviewSchemaName)); n != 3 {
 		t.Fatalf("calls = %d, want the existing bound of 3", n)
+	}
+	findings, err := review.ParseFindings("run", "change_set", "cs", obj)
+	if err != nil || len(findings) != 1 {
+		t.Fatalf("findings = %v, err = %v; the last output must be accepted as is", findings, err)
+	}
+	f := findings[0]
+	if f.Severity != domain.SeverityHigh || f.Advisory {
+		t.Fatalf("the finding must still block: severity=%q advisory=%v", f.Severity, f.Advisory)
+	}
+	noteUncitedFindings(RoleAdversarialReviewer, ChangeSetReviewSchemaName, obj, findings, config.ConvergenceConfig{})
+	if !strings.Contains(findings[0].Note, "did not cite") || !strings.Contains(findings[0].Note, "after 3 attempts") {
+		t.Fatalf("note = %q, want it to say the reviewer did not cite after 3 attempts", findings[0].Note)
+	}
+	if findings[0].Advisory {
+		t.Fatal("noting must not demote the finding")
 	}
 }
 
@@ -215,7 +232,7 @@ func TestDemoProviderSatisfiesEveryContract(t *testing.T) {
 			if err := json.Unmarshal([]byte(resp.RawJSON), &obj); err != nil {
 				t.Fatalf("%s/%s: %v", name, rule.Schema, err)
 			}
-			if p := contractProblems(name, rule.Schema, obj, config.ConvergenceConfig{}); len(p) > 0 {
+			if p := contractCheck(name, rule.Schema, obj, config.ConvergenceConfig{}).Problems(); len(p) > 0 {
 				t.Errorf("demo %s output breaks the %s contract: %v", rule.Schema, name, p)
 			}
 			checked++

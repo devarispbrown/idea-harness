@@ -27,7 +27,7 @@ func TestValidateNonEmpty(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := pm.Validate("prd", obj(t, c.body), Options{CiteBlocking: true})
+			got := pm.Validate("prd", obj(t, c.body), Options{CiteBlocking: true}).Problems()
 			if c.want == "" {
 				if len(got) != 0 {
 					t.Fatalf("valid output rejected: %v", got)
@@ -39,7 +39,7 @@ func TestValidateNonEmpty(t *testing.T) {
 			}
 		})
 	}
-	if got := pm.Validate("discussion", obj(t, `{}`), Options{}); got != nil {
+	if got := pm.Validate("discussion", obj(t, `{}`), Options{}); !got.OK() {
 		t.Fatalf("a schema with no rule must pass, got %v", got)
 	}
 }
@@ -68,7 +68,7 @@ func TestValidateBlockingFindingsMustCite(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := rv.Validate(c.schema, obj(t, c.body), c.opt)
+			got := rv.Validate(c.schema, obj(t, c.body), c.opt).Problems()
 			if c.bad != (len(got) > 0) {
 				t.Fatalf("problems = %v, want rejected=%v", got, c.bad)
 			}
