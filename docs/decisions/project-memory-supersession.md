@@ -19,14 +19,22 @@ its old answer in context as "authoritative — do not contradict" while the dec
   null) in the same transaction as the resolve. No LLM contradiction detection.
 - `ListProjectMemory` (the context path) returns only rows with `invalidated_at IS NULL`.
   `ListProjectMemoryHistory` returns everything. Rows are never deleted.
-- Migration 54 is additive (`ALTER TABLE ADD COLUMN` with defaults plus a partial index). Existing
-  rows keep `invalidated_at` NULL, so they stay valid and are still listed. Their `source_id` is
-  empty, so they cannot be superseded automatically (a legacy `DEC-n` code is not unique across
-  initiatives, so guessing the link from the body would be wrong).
+- Migration 54 is additive (`ALTER TABLE ADD COLUMN` with defaults plus an index on
+  `(source_kind, source_id)`; migration 54 has not shipped in a tag, so the backfill lives in it).
+- Legacy backfill, conservative. `ResolveDecision` wrote `code: question → resolution`, cut at 400
+  bytes. A pre-54 row is linked to a decision only when exactly one decision's
+  `code || ': ' || question || ' → '` is a prefix of its body. Linked rows whose decision is no
+  longer decided are invalidated. Linked rows that no longer match the decision's current
+  resolution (judged only when the expected body fits in 400 bytes) are marked superseded by the
+  newest matching row, and duplicates keep only the newest valid row.
+- Left untouched, and therefore still valid: rows whose prefix matches zero or several decisions
+  (same code and question in two initiatives), and rows whose text was truncated. Manual remedy:
+  `UPDATE project_memory SET invalidated_at = <unix ms> WHERE id = '<entry id>';`
 
 ## Rejected
 
-- Matching on the `DEC-n` text or a free-form key: codes repeat across initiatives.
+- Keying live supersession on the `DEC-n` text: codes repeat across initiatives (the backfill
+  uses it only when the full prefix is unambiguous).
 - Superseding by similarity or contradiction detection: non-deterministic, out of scope.
 - Deleting old rows: loses the audit trail.
 

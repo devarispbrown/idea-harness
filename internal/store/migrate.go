@@ -1233,8 +1233,10 @@ ALTER TABLE tasks ADD COLUMN env_vars TEXT NOT NULL DEFAULT '';
 	// the decision was reopened (invalidated_at only) or re-resolved
 	// (superseded_by names the replacing entry). Context assembly reads only
 	// rows with invalidated_at IS NULL; nothing is deleted, so history stays
-	// auditable. Rows from before this migration keep source_id '' and
-	// invalidated_at NULL: they stay valid, exactly as they read before.
+	// auditable. Rows from before this migration are backfilled
+	// conservatively (see the statements below): linked to a decision only on
+	// an unambiguous body match, then invalidated or superseded when that
+	// decision is open or has since been re-resolved. Unlinked rows stay valid.
 	`
 ALTER TABLE project_memory ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'decision';
 ALTER TABLE project_memory ADD COLUMN source_id TEXT NOT NULL DEFAULT '';
@@ -1242,7 +1244,51 @@ ALTER TABLE project_memory ADD COLUMN initiative_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE project_memory ADD COLUMN actor TEXT NOT NULL DEFAULT '';
 ALTER TABLE project_memory ADD COLUMN superseded_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE project_memory ADD COLUMN invalidated_at INTEGER;
-CREATE INDEX IF NOT EXISTS idx_project_memory_source ON project_memory (source_kind, source_id) WHERE invalidated_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_project_memory_source ON project_memory (source_kind, source_id);
+
+-- Conservative backfill of legacy rows. ResolveDecision wrote the body as
+-- code || ': ' || question || ' → ' || resolution (cut at 400 bytes), so a row
+-- is linked to a decision only when exactly one decision's prefix matches it.
+-- Ambiguous or truncated rows stay unlinked and valid.
+UPDATE project_memory SET
+	source_id = (SELECT d.id FROM decisions d
+		WHERE substr(project_memory.body, 1, length(d.code || ': ' || d.question || ' → ')) = d.code || ': ' || d.question || ' → '),
+	initiative_id = (SELECT d.initiative_id FROM decisions d
+		WHERE substr(project_memory.body, 1, length(d.code || ': ' || d.question || ' → ')) = d.code || ': ' || d.question || ' → ')
+WHERE kind = 'decision' AND source_id = '' AND
+	(SELECT count(*) FROM decisions d
+		WHERE substr(project_memory.body, 1, length(d.code || ': ' || d.question || ' → ')) = d.code || ': ' || d.question || ' → ') = 1;
+
+-- A linked row whose decision is no longer decided (reopened) is not a fact.
+UPDATE project_memory SET invalidated_at = CAST(strftime('%s','now') AS INTEGER) * 1000
+WHERE source_id != '' AND invalidated_at IS NULL AND
+	source_id IN (SELECT id FROM decisions WHERE status != 'decided');
+
+-- A linked row that no longer matches its decision's current resolution was
+-- replaced by a later one. Only judged when the expected body fits in 400
+-- bytes (so it cannot have been truncated).
+UPDATE project_memory SET
+	invalidated_at = CAST(strftime('%s','now') AS INTEGER) * 1000,
+	superseded_by = COALESCE((SELECT m2.id FROM project_memory m2, decisions d
+		WHERE d.id = project_memory.source_id AND m2.source_id = d.id AND m2.id != project_memory.id
+			AND m2.body = d.code || ': ' || d.question || ' → ' || d.resolution
+		ORDER BY m2.created_at DESC, m2.rowid DESC LIMIT 1), '')
+WHERE source_id != '' AND invalidated_at IS NULL AND EXISTS (
+	SELECT 1 FROM decisions d WHERE d.id = project_memory.source_id AND d.status = 'decided'
+		AND length(CAST(d.code || ': ' || d.question || ' → ' || d.resolution AS BLOB)) <= 400
+		AND project_memory.body != d.code || ': ' || d.question || ' → ' || d.resolution);
+
+-- Duplicates of the same decision: keep the newest valid row, supersede the rest.
+UPDATE project_memory SET
+	invalidated_at = CAST(strftime('%s','now') AS INTEGER) * 1000,
+	superseded_by = (SELECT m2.id FROM project_memory m2
+		WHERE m2.source_id = project_memory.source_id AND m2.invalidated_at IS NULL
+		ORDER BY m2.created_at DESC, m2.rowid DESC LIMIT 1)
+WHERE source_id != '' AND invalidated_at IS NULL AND EXISTS (
+	SELECT 1 FROM project_memory m3 WHERE m3.source_id = project_memory.source_id
+		AND m3.invalidated_at IS NULL AND m3.id != project_memory.id
+		AND (m3.created_at > project_memory.created_at
+			OR (m3.created_at = project_memory.created_at AND m3.rowid > project_memory.rowid)));
 `,
 }
 
