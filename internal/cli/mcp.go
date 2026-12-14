@@ -107,7 +107,7 @@ Start with status (or next_step) to see where the current initiative stands and 
 
 The human is the reviewer of record. Prefer reading (list_findings, show_change_set, show_prd) before recording a judgment, and say what you are about to approve or resolve. Long-running work (new_initiative, review rerun, apply, revert) returns an operation_id at once; poll get_operation or status rather than calling again.
 
-Tools that return lists or documents take response_format: "concise" (the default: the fields needed to decide, plus ids) or "detailed" (every field, larger limits); list tools also take limit and offset. A result that was cut says how to fetch the rest. Every error ends with a "Next:" line naming what to call or run; follow it instead of retrying the same call.`
+list_tasks, list_findings, gaps, list_change_sets, show_prd and show_change_set take response_format: "concise" (the default: the fields needed to decide, plus ids) or "detailed" (every field, larger limits). list_tasks, list_findings, gaps and list_change_sets also take limit and offset; changed takes limit. A result that was cut says how to fetch the rest. Every error ends with a "Next:" line naming what to call or run; follow it instead of retrying the same call.`
 
 // newMCPServer builds the server for a tier.
 func newMCPServer(tier mcpTier, stderr io.Writer) *mcp.Server {
@@ -221,8 +221,14 @@ type mcpArgs struct {
 	// ResponseFormat is "concise" (default) or "detailed"; Limit and Offset
 	// page list tools. Pointers tell absent from zero.
 	ResponseFormat string `json:"response_format"`
-	Limit          *int   `json:"limit"`
-	Offset         *int   `json:"offset"`
+	// LimitRaw/OffsetRaw are decoded as numbers, not ints: JSON Schema's
+	// "integer" accepts 2.0 and 1e20, which json.Unmarshal into an int refuses
+	// with an error that reads like a daemon failure. normalizePaging checks
+	// them and fills Limit and Offset.
+	LimitRaw  *json.Number `json:"limit"`
+	OffsetRaw *json.Number `json:"offset"`
+	Limit     *int         `json:"-"`
+	Offset    *int         `json:"-"`
 }
 
 // mcpHandler adapts a typed handler to mcp.Handler.
@@ -230,6 +236,9 @@ func mcpHandler(f func(args mcpArgs) (mcp.Result, error)) mcp.Handler {
 	return func(_ context.Context, raw json.RawMessage) (mcp.Result, error) {
 		var a mcpArgs
 		if err := json.Unmarshal(raw, &a); err != nil {
+			return mcp.Result{}, err
+		}
+		if err := a.normalizePaging(); err != nil {
 			return mcp.Result{}, err
 		}
 		return f(a)
@@ -357,16 +366,11 @@ func mcpNextHint(action, failure string, tier mcpTier) string {
 	switch {
 	case strings.HasPrefix(action, "review "):
 		id := strings.TrimPrefix(action, "review ")
-		if judgment {
-			return fmt.Sprintf("change set %s awaits review: read it with show_change_set and list_findings, then review_change_set {change_set: %q, verdict: \"approve\"} (accept_findings: true accepts it findings and all).", id, id)
-		}
-		return fmt.Sprintf("change set %s awaits review: `idea approve %s` in a terminal (this server is read-only).", id, id)
+		// The same CLI-to-tool mapping the error remedies use (mcpRemedyText).
+		return fmt.Sprintf("change set %s awaits review: read it with show_change_set and list_findings, then %s (add accept_findings: true / --accept-findings to accept its findings and all).", id, mcpRemedyText("idea approve "+id, tier))
 	case strings.HasPrefix(action, "apply "):
 		id := strings.TrimPrefix(action, "apply ")
-		if tier >= mcpTierApply {
-			return fmt.Sprintf("change set %s is approved: apply_change_set {change_set: %q} writes it to the working tree.", id, id)
-		}
-		return fmt.Sprintf("change set %s is approved: `idea approve %s --apply` in a terminal writes it to the working tree (this server was started without --allow-apply).", id, id)
+		return fmt.Sprintf("change set %s is approved and applying writes it to the working tree: %s.", id, mcpRemedyText("idea apply "+id, tier))
 	case strings.HasPrefix(action, "resolve"):
 		switch strings.TrimSpace(strings.TrimPrefix(action, "resolve")) {
 		case "prd":
@@ -449,7 +453,7 @@ func mcpShowArtifact(a mcpArgs) (mcp.Result, error) {
 	text, truncated := mcpClip(body.Body, limit)
 	uri := mcpArtifactURI(iniID, art.Kind)
 	if truncated {
-		text += fmt.Sprintf("\n\n[truncated at %d KiB of %d KiB. Read the whole document as the resource %s", limit>>10, len(body.Body)>>10, uri)
+		text += fmt.Sprintf("\n\n[truncated at %d KiB of %d KiB. Read the whole document as the resource %s", limit>>10, mcpKiBCeil(len(body.Body)), uri)
 		if !a.detailed() {
 			text += `, or call show_prd again with response_format "detailed" for up to 256 KiB`
 		}
@@ -536,7 +540,7 @@ func mcpListFindings(a mcpArgs) (mcp.Result, error) {
 	mcpAppendNote(&b, note)
 	var items any = nonNil(findings)
 	if !a.detailed() {
-		items = nonNil(mcpPick(findings, "id", "severity", "finding", "recommendation", "disposition"))
+		items = nonNil(mcpPick(findings, "id", "severity", "finding", "recommendation", "disposition", "code", "secret_kind", "secret_overridable"))
 	}
 	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "findings": items, "note": note}}, nil
 }
@@ -720,7 +724,11 @@ func mcpChanged(a mcpArgs) (mcp.Result, error) {
 	if len(entries) > limit {
 		omitted = len(entries) - limit
 		entries = entries[omitted:]
-		fmt.Fprintf(&b, "[%d earlier entr(ies) omitted; call changed with a larger limit (up to %d) to see more]\n", omitted, mcpMaxLimit)
+		if limit < mcpMaxLimit {
+			fmt.Fprintf(&b, "[%d earlier entr(ies) omitted; call changed with a larger limit (up to %d) to see more]\n", omitted, mcpMaxLimit)
+		} else {
+			fmt.Fprintf(&b, "[%d earlier entr(ies) omitted and this tool cannot page further back; `idea status --changed` or the web UI shows the whole timeline]\n", omitted)
+		}
 	}
 	for _, e := range entries {
 		fmt.Fprintf(&b, "%s  %s", e.At, e.Title)
@@ -797,7 +805,7 @@ func mcpShowChangeSet(a mcpArgs) (mcp.Result, error) {
 	}
 	b.WriteString(patch)
 	if patchTruncated {
-		fmt.Fprintf(&b, "\n[patch truncated at %d KiB of %d KiB. ", limit>>10, len(diff.Patch)>>10)
+		fmt.Fprintf(&b, "\n[patch truncated at %d KiB of %d KiB. ", limit>>10, mcpKiBCeil(len(diff.Patch)))
 		if !a.detailed() {
 			fmt.Fprintf(&b, "Call show_change_set again with response_format \"detailed\" for up to %d KiB; ", mcpMaxPatchBytes>>10)
 		}

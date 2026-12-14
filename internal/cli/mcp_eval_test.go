@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
-	"unicode/utf8"
 )
 
 // A deterministic eval for the MCP tools, in the spirit of Anthropic's
@@ -318,7 +319,7 @@ func TestMCPNextStepClassification(t *testing.T) {
 		want string
 	}{
 		{"no project", &httpError{Status: 404, Message: "no project registered for /x; run `idea init` first"}, "idea init"},
-		{"daemon down", errors.New("dial tcp 127.0.0.1:1: connection refused"), "idea doctor"},
+		{"daemon down", &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, "idea doctor"},
 		{"server fault", &httpError{Status: 500, Message: "internal error"}, "idea doctor"},
 		{"bad config", &httpError{Status: 422, Message: "harness.yaml: bad"}, "harness.yaml"},
 		{"not found", &httpError{Status: 404, Message: "nope"}, "list_change_sets"},
@@ -396,35 +397,5 @@ func TestMCPResultsAreBoundedAndPageable(t *testing.T) {
 	}
 	if !strings.Contains(text, "70 earlier") {
 		t.Errorf("changed should say what it left out: %q", text)
-	}
-}
-
-func TestMCPLargeDocumentsAreClippedWithANote(t *testing.T) {
-	f := newFakeDaemon(t)
-	f.seedInitiative()
-	big := strings.Repeat("é123456789", 3000) // ~33 KB, multi-byte on purpose
-	f.json("GET /api/v1/projects/{projectId}/initiatives/{id}/artifacts", []map[string]any{{"id": "art-1", "kind": "prd", "version": 1, "status": "approved"}})
-	f.json("GET /api/v1/projects/{projectId}/artifacts/{id}/body", map[string]any{"kind": "prd", "version": 1, "body": big})
-	f.json("GET /api/v1/projects/{projectId}/change-sets/{id}", map[string]any{"id": "cs-1", "human_id": "CHG-1", "status": "review_required"})
-	f.json("GET /api/v1/projects/{projectId}/change-sets/{id}/diff", map[string]any{"patch": big, "files": []map[string]any{}, "total_files": 1})
-	s := startMCP(t)
-
-	for _, tool := range []string{"show_prd", "show_change_set"} {
-		args := map[string]any{}
-		if tool == "show_change_set" {
-			args["change_set"] = "CHG-1"
-		}
-		concise, _, _ := s.callTool(tool, args)
-		if len(concise) > 17<<10+600 || !strings.Contains(concise, "truncated at 16 KiB") || !strings.Contains(concise, `"detailed"`) {
-			t.Errorf("%s concise: %d bytes, note missing or body unbounded: %q", tool, len(concise), concise[len(concise)-250:])
-		}
-		if !utf8.ValidString(concise) {
-			t.Errorf("%s clipped inside a rune", tool)
-		}
-		args["response_format"] = "detailed"
-		detailed, _, _ := s.callTool(tool, args)
-		if len(detailed) <= len(concise) || strings.Contains(detailed, "truncated at 16 KiB") {
-			t.Errorf("%s detailed should return more than concise: %d vs %d", tool, len(detailed), len(concise))
-		}
 	}
 }

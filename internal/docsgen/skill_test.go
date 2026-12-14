@@ -160,7 +160,8 @@ func TestSkillCommandsUseRealFlags(t *testing.T) {
 					}
 					for _, f := range flagRe.FindAllStringSubmatch(cmd, -1) {
 						checked++
-						if !strings.Contains(row, f[1]) {
+						// Whole flag, not a prefix: `--pr` must not pass on `--prd`.
+						if !regexp.MustCompile(`(?:^|[^A-Za-z-])` + regexp.QuoteMeta(f[1]) + `(?:[^A-Za-z-]|$)`).MatchString(row) {
 							t.Errorf("%s:%d: `%s` passes %s, which docs/cli.md does not list for `idea %s`", rel, i+1, strings.TrimSpace(cmd), f[1], verb)
 						}
 					}

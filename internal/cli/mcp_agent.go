@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"strings"
@@ -31,7 +32,7 @@ const (
 
 	// mcpConciseBodyBytes / mcpDetailedBodyBytes bound a markdown artifact in
 	// show_prd. The whole body is always one resource read away.
-	mcpConciseBodyBytes  = 16 << 10
+	mcpConciseBodyBytes  = 64 << 10
 	mcpDetailedBodyBytes = 256 << 10
 
 	// mcpConcisePatchBytes bounds show_change_set's patch in concise mode;
@@ -56,6 +57,7 @@ var mcpLimitProp = map[string]any{
 var mcpOffsetProp = map[string]any{
 	"type":        "integer",
 	"minimum":     0,
+	"maximum":     mcpMaxOffset,
 	"description": "How many items to skip, to page past a truncated result. Use the offset the previous result named.",
 }
 
@@ -68,6 +70,35 @@ func withPaging(props map[string]any) map[string]any {
 }
 
 func (a mcpArgs) detailed() bool { return a.ResponseFormat == mcpFormatDetailed }
+
+// mcpMaxOffset keeps offset inside what an int and a sane list can hold.
+const mcpMaxOffset = 1_000_000
+
+// normalizePaging validates limit and offset as whole numbers in range and
+// fills a.Limit and a.Offset. A bad value is a usage error that says what is
+// allowed, not a decode failure.
+func (a *mcpArgs) normalizePaging() error {
+	whole := func(name string, n *json.Number, lo, hi int) (*int, error) {
+		if n == nil {
+			return nil, nil
+		}
+		f, err := n.Float64()
+		if err != nil || f != math.Trunc(f) || f < float64(lo) || f > float64(hi) {
+			return nil, &mcpUsageError{
+				Msg:  fmt.Sprintf("%s must be a whole number from %d to %d, got %s", name, lo, hi, n.String()),
+				Hint: fmt.Sprintf("call again with %s as a whole number from %d to %d, or omit it.", name, lo, hi),
+			}
+		}
+		v := int(f)
+		return &v, nil
+	}
+	var err error
+	if a.Limit, err = whole("limit", a.LimitRaw, 1, mcpMaxLimit); err != nil {
+		return err
+	}
+	a.Offset, err = whole("offset", a.OffsetRaw, 0, mcpMaxOffset)
+	return err
+}
 
 // page applies limit/offset to n items and returns the [lo, hi) window plus a
 // note for the model when the window is not everything. tool names the tool to
@@ -140,6 +171,10 @@ func mcpClip(s string, max int) (string, bool) {
 	}
 	return s[:cut], true
 }
+
+// mcpKiBCeil is n bytes in KiB, rounded up, so "cut at 64 KiB of N KiB" never
+// reads N equal to the cut when the text is a little over it.
+func mcpKiBCeil(n int) int { return (n + 1023) >> 10 }
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
@@ -214,10 +249,10 @@ func mcpNextForError(tool string, tier mcpTier, err error) string {
 	}
 	var he *httpError
 	if errors.As(err, &he) {
-		if len(he.Remedies) > 0 {
+		if cmds := mcpRemedyCommands(he); len(cmds) > 0 {
 			var parts []string
-			for _, r := range he.Remedies {
-				parts = append(parts, mcpRemedyText(r.CLI, tier))
+			for _, c := range cmds {
+				parts = append(parts, mcpRemedyText(c, tier))
 			}
 			return "the daemon names these ways forward: " + strings.Join(parts, "; or ") + "."
 		}
@@ -245,35 +280,6 @@ func mcpNextForError(tool string, tier mcpTier, err error) string {
 		return h
 	}
 	return "call status or next_step to see where the initiative stands."
-}
-
-// isConnectionError reports whether err is a failure to reach the daemon (as
-// opposed to the daemon refusing a request).
-func isConnectionError(err error) bool {
-	m := strings.ToLower(err.Error())
-	for _, s := range []string{"connection refused", "no such host", "daemon", "dial tcp", "timed out", "connection reset", "eof"} {
-		if strings.Contains(m, s) {
-			return true
-		}
-	}
-	return false
-}
-
-// mcpRemedyText turns one daemon remedy (a CLI command) into a next step in
-// this server's vocabulary: the tool that does the same when this tier offers
-// one, else the command for a person to run.
-func mcpRemedyText(cli string, tier mcpTier) string {
-	t := strings.Fields(cli)
-	judgment := tier >= mcpTierJudgment
-	switch {
-	case len(t) == 2 && t[1] == "verify" && judgment:
-		return "call verify"
-	case len(t) == 2 && t[1] == "status":
-		return "call status"
-	case len(t) == 4 && t[1] == "review" && changeRefRe.MatchString(t[2]) && reviewVerbRe[t[3]] != "" && judgment:
-		return fmt.Sprintf("call review_change_set {change_set: %q, verdict: %q}", t[2], reviewVerbRe[t[3]])
-	}
-	return fmt.Sprintf("a person runs `%s` in a terminal (no tool does this)", cli)
 }
 
 // withActionableErrors wraps every handler so its errors end in a next step.

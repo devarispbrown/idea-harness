@@ -34,7 +34,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   `list_change_sets`, `show_prd`, `show_change_set`) take `response_format` (`concise` by default,
   `detailed`), the list tools take `limit`/`offset`, and a cut result says how to fetch the rest.
   Every tool error ends in a `Next:` step, and a daemon 409's `remedies` become the tool call that
-  does the same. Existing argument names are unchanged. Deterministic evals (no model) hold the
+  does the same. Existing argument names are unchanged, but **default results are smaller**; pass
+  `response_format: "detailed"` for the old fields and larger limits. Specifically: list tools
+  (`list_tasks`, `list_findings`, `gaps`, `list_change_sets`) return at most 50 items (page with
+  `offset`, `limit` up to 200) and their concise `structuredContent` items keep only the fields
+  needed to decide (for example a task drops `statement`, `requirement_ids` and `depends_on`; a
+  change set drops digests and agent output; findings keep `code` and the secret fields);
+  `show_prd` is cut at 64 KiB (it was unbounded); `show_change_set`'s patch is cut at 16 KiB (it
+  was 100 KiB; `detailed` restores 100 KiB); `changed` returns the most recent 50 entries. A cut
+  result says how to fetch the rest. Deterministic evals (no model) hold the
   description shape, an agent-task to tool table, and the next-step on every error path.
 
 ### Fixed

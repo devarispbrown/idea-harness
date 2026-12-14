@@ -47,7 +47,7 @@ func mcpToolDefs(tier mcpTier) []mcpToolDef {
 			Name: "show_prd", Title: "Show PRD or another artifact",
 			Description: "The latest PRD as markdown -- or, with `kind`, another artifact such as the execution plan (kind \"execution_plan\") or threat model (\"threat_model\"). " +
 				"Use when you need the product requirements or another generated document to read before judging or implementing; for tasks use list_tasks instead. " +
-				"Returns the markdown (concise caps it at 16 KiB, detailed at 256 KiB, and says so when it cuts; the whole body is the resource_uri in structured output). Structured: {initiative_id, artifact_id, kind, version, status, resource_uri, truncated}.",
+				"Returns the markdown (concise caps it at 64 KiB, detailed at 256 KiB, and says so when it cuts; the whole body is the resource_uri in structured output). Structured: {initiative_id, artifact_id, kind, version, status, resource_uri, truncated}.",
 			InputSchema: mcpObject(map[string]any{
 				"kind":            mcpString("Artifact kind, one of prd, execution_plan, technical_design, design_spec, verification_plan, threat_model, idea_brief, research_brief. Defaults to prd. Example: \"execution_plan\"."),
 				"initiative":      mcpInitiativeProp,
@@ -67,7 +67,7 @@ func mcpToolDefs(tier mcpTier) []mcpToolDef {
 			Name: "list_findings", Title: "List review findings",
 			Description: "The adversarial reviewer's open findings on the PRD, plan and change sets, with severity and recommendation. " +
 				"Use when deciding whether to approve something, or why a review was refused or did not converge; read it before review_change_set. " +
-				"Returns one entry per finding (`[severity] finding`, with the recommendation). Structured concise: {findings: [{id, severity, finding, recommendation, disposition}]}; detailed adds confidence, category, code and secret fields. Pages at 50 by default.",
+				"Returns one entry per finding (`[severity] finding`, with the recommendation). Structured concise: {findings: [{id, severity, finding, recommendation, disposition, code, secret_kind, secret_overridable}]}; detailed adds confidence and category. Pages at 50 by default.",
 			InputSchema: mcpObject(withPaging(map[string]any{"initiative": mcpInitiativeProp})), Annotations: annRead,
 			Handler: mcpHandler(mcpListFindings),
 		}},

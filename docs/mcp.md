@@ -113,7 +113,7 @@ to the most recently created initiative — the same default every `idea` comman
 | `list_metrics` | outcome metrics (`MET-n`) with their drift and its reasons, plus the "works but fails its objective" signals and objectives with no metric | `idea metrics` (needs `experimental.outcomes`) |
 | `changed` | the initiative's timeline | `idea status --changed` |
 | `list_change_sets` | change sets and their review/apply state | `idea show change` |
-| `show_change_set` | one change set and its redacted diff (patches over 100 KiB are truncated) | `idea show change CHG-n` |
+| `show_change_set` | one change set and its redacted diff (the patch is cut at 16 KiB, or 100 KiB with `response_format: "detailed"`) | `idea show change CHG-n` |
 | `get_operation` | a background operation's state, by the `operation_id` a tool returned | — |
 
 ### Judgment (default and `--allow-apply`)
@@ -195,7 +195,7 @@ Tools that return lists or documents take `response_format`:
 - `detailed`: every field the daemon holds, and larger size limits.
 
 It applies to `list_tasks`, `list_findings`, `gaps`, `list_change_sets` (list shape), `show_prd`
-(document cap: 16 KiB concise, 256 KiB detailed) and `show_change_set` (patch cap: 16 KiB concise,
+(document cap: 64 KiB concise, 256 KiB detailed) and `show_change_set` (patch cap: 16 KiB concise,
 100 KiB detailed). The text answer is the same compact rendering in both.
 
 List tools (`list_tasks`, `list_findings`, `gaps`, `list_change_sets`) also take `limit` (default 50,
