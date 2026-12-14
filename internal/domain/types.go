@@ -238,6 +238,18 @@ type ProjectMemory struct {
 	Kind      string    `json:"kind"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
+	// Provenance: what produced the entry. SourceID is '' for entries written
+	// before provenance was recorded.
+	SourceKind   string `json:"source_kind"`
+	SourceID     string `json:"source_id,omitempty"`
+	InitiativeID string `json:"initiative_id,omitempty"`
+	Actor        string `json:"actor,omitempty"`
+	// Supersession: InvalidatedAt is set once the entry stopped being true
+	// (its decision was reopened or re-resolved). SupersededBy names the
+	// replacing entry when there is one. Superseded entries are excluded from
+	// model context but kept for audit.
+	SupersededBy  string     `json:"superseded_by,omitempty"`
+	InvalidatedAt *time.Time `json:"invalidated_at,omitempty"`
 }
 
 // DocComment is a human comment anchored to a section of an artifact version.

@@ -1227,17 +1227,43 @@ func (db *DB) ResolveDecision(ctx context.Context, decisionID, resolution, actor
 		// it as authoritative context. Bounded so a long question/resolution
 		// cannot bloat the memory.
 		body := truncateOperationError(fmt.Sprintf("%s: %s → %s", dec.Code, dec.Question, resolution), 400)
-		_, err = tx.Exec(`INSERT INTO project_memory (id, kind, body, created_at) VALUES (?, ?, ?, ?)`,
-			id.New(), "decision", body, time.Now().UTC().UnixMilli())
+		// A decision that was reopened and resolved again replaces what its
+		// earlier resolution said: the older entry is marked superseded by this
+		// one so the reversed answer never sits in context next to the new one.
+		memID := id.New()
+		now := time.Now().UTC().UnixMilli()
+		if _, err := tx.Exec(`UPDATE project_memory SET superseded_by = ?, invalidated_at = COALESCE(invalidated_at, ?)
+			WHERE source_kind = 'decision' AND source_id = ? AND superseded_by = ''`,
+			memID, now, decisionID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO project_memory (id, kind, body, created_at, source_kind, source_id, initiative_id, actor)
+			VALUES (?, 'decision', ?, ?, 'decision', ?, ?, ?)`,
+			memID, body, now, decisionID, dec.InitiativeID, actor)
 		return err
 	})
 }
 
-// ListProjectMemory returns the most recent project-memory entries, newest
-// first. The per-project DB is the project, so no scope argument is needed.
+// ListProjectMemory returns the most recent still-valid project-memory
+// entries, newest first -- the set context assembly reads. Superseded or
+// invalidated entries are excluded; ListProjectMemoryHistory returns them. The
+// per-project DB is the project, so no scope argument is needed.
 func (db *DB) ListProjectMemory(ctx context.Context, limit int) ([]domain.ProjectMemory, error) {
-	rows, err := db.SQL().QueryContext(ctx,
-		`SELECT id, kind, body, created_at FROM project_memory ORDER BY created_at DESC, rowid DESC LIMIT ?`, limit)
+	return db.listProjectMemory(ctx, limit, true)
+}
+
+// ListProjectMemoryHistory returns every entry, valid or not, newest first, for
+// audit.
+func (db *DB) ListProjectMemoryHistory(ctx context.Context, limit int) ([]domain.ProjectMemory, error) {
+	return db.listProjectMemory(ctx, limit, false)
+}
+
+func (db *DB) listProjectMemory(ctx context.Context, limit int, activeOnly bool) ([]domain.ProjectMemory, error) {
+	q := `SELECT id, kind, body, created_at, source_kind, source_id, initiative_id, actor, superseded_by, invalidated_at FROM project_memory`
+	if activeOnly {
+		q += ` WHERE invalidated_at IS NULL`
+	}
+	rows, err := db.SQL().QueryContext(ctx, q+` ORDER BY created_at DESC, rowid DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1246,10 +1272,16 @@ func (db *DB) ListProjectMemory(ctx context.Context, limit int) ([]domain.Projec
 	for rows.Next() {
 		var m domain.ProjectMemory
 		var created int64
-		if err := rows.Scan(&m.ID, &m.Kind, &m.Body, &created); err != nil {
+		var invalidated sql.NullInt64
+		if err := rows.Scan(&m.ID, &m.Kind, &m.Body, &created, &m.SourceKind, &m.SourceID,
+			&m.InitiativeID, &m.Actor, &m.SupersededBy, &invalidated); err != nil {
 			return nil, err
 		}
 		m.CreatedAt = time.UnixMilli(created)
+		if invalidated.Valid {
+			t := time.UnixMilli(invalidated.Int64)
+			m.InvalidatedAt = &t
+		}
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -1321,7 +1353,16 @@ func (db *DB) ReopenDecision(ctx context.Context, decisionID, actor string) erro
 		// review M5: marked in the SAME transaction as the reopen above, so a
 		// crash between the two can never leave the decision reopened with
 		// nothing marked stale.
-		return markDependentsStaleTx(tx, dec.InitiativeID, dec.ID, dec.Code, reqIDs, taskIDs, csIDs)
+		if err := markDependentsStaleTx(tx, dec.InitiativeID, dec.ID, dec.Code, reqIDs, taskIDs, csIDs); err != nil {
+			return err
+		}
+		// An open decision is no longer a fact: stop feeding its old
+		// resolution to the model as authoritative. It has no successor yet; a
+		// later re-resolve fills in superseded_by on it.
+		_, err = tx.Exec(`UPDATE project_memory SET invalidated_at = ?
+			WHERE source_kind = 'decision' AND source_id = ? AND invalidated_at IS NULL`,
+			time.Now().UTC().UnixMilli(), decisionID)
+		return err
 	})
 }
 

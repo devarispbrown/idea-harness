@@ -9,6 +9,14 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- **Project memory forgets reversed decisions.** Reopening a decision now removes its old
+  resolution from the memory fed to the model, and resolving it again replaces it (the old entry
+  records `superseded_by` and `invalidated_at`). Each entry also records its source decision,
+  initiative and actor. Old entries stay valid; history is kept in the database (migration 54).
+  See `docs/decisions/project-memory-supersession.md`.
+
 ### Fixed
 
 - **A hosted provider failure is a sentence, not a truncated JSON blob.** `idea new`, `run`, `next`

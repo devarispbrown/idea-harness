@@ -1226,6 +1226,24 @@ ALTER TABLE requirements ADD COLUMN revised_at INTEGER;
 	`
 ALTER TABLE tasks ADD COLUMN env_vars TEXT NOT NULL DEFAULT '';
 `,
+	// 54: supersession and provenance for project_memory. source_kind/source_id/
+	// initiative_id/actor record what produced an entry (today: a resolved
+	// decision, by id, in its initiative, by whoever resolved it).
+	// superseded_by + invalidated_at record that an entry stopped being true:
+	// the decision was reopened (invalidated_at only) or re-resolved
+	// (superseded_by names the replacing entry). Context assembly reads only
+	// rows with invalidated_at IS NULL; nothing is deleted, so history stays
+	// auditable. Rows from before this migration keep source_id '' and
+	// invalidated_at NULL: they stay valid, exactly as they read before.
+	`
+ALTER TABLE project_memory ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'decision';
+ALTER TABLE project_memory ADD COLUMN source_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_memory ADD COLUMN initiative_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_memory ADD COLUMN actor TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_memory ADD COLUMN superseded_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE project_memory ADD COLUMN invalidated_at INTEGER;
+CREATE INDEX IF NOT EXISTS idx_project_memory_source ON project_memory (source_kind, source_id) WHERE invalidated_at IS NULL;
+`,
 }
 
 // migrate applies any pending migrations transactionally, recording each in
