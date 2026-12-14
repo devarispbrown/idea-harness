@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/devarispbrown/idea-harness/internal/model"
+	"github.com/devarispbrown/idea-harness/internal/workflow"
 )
 
 // The scripted provider: the deterministic stand-in for a real model that
@@ -53,8 +54,81 @@ const (
 // Scenarios lists the known scenario names.
 func Scenarios() []string {
 	out := []string{ScenarioDemo, ScenarioTypical, ScenarioRephrasingReviewer, ScenarioScopeCreep, ScenarioGenuineBlocker}
+	out = append(out, ReviewScenarios()...)
 	sort.Strings(out)
 	return out
+}
+
+// Review scenarios (Case.Scenario of a review case; see review.go). They script
+// the change-set reviewer so the planted-defect scoring and the whole
+// review pipeline around it run in CI with no model. None of them measures a
+// reviewer: that is what --model is for.
+const (
+	// ScenarioReviewOracle reports every planted defect, located the way a
+	// careful reviewer would, and nothing on a control: perfect recall, no
+	// false positives.
+	ScenarioReviewOracle = "review_oracle"
+	// ScenarioReviewBlind reports nothing: zero recall, and trivially no
+	// false positives. The floor a real reviewer is measured against.
+	ScenarioReviewBlind = "review_blind"
+	// ScenarioReviewNoisy is the oracle plus one high-severity finding that
+	// is about nothing planted, so every control draws a false positive.
+	ScenarioReviewNoisy = "review_noisy"
+)
+
+// ReviewScenarios lists the scenarios a review case may use.
+func ReviewScenarios() []string {
+	return []string{ScenarioReviewOracle, ScenarioReviewBlind, ScenarioReviewNoisy}
+}
+
+func reviewScenario(s string) bool {
+	for _, k := range ReviewScenarios() {
+		if s == k {
+			return true
+		}
+	}
+	return false
+}
+
+// scriptedChangeSetReview is the scripted change-set reviewer's answer for a
+// review scenario, built from the case's own planted defects.
+func scriptedChangeSetReview(scenario string, spec *ReviewSpec) string {
+	findings := []map[string]any{}
+	if spec != nil && scenario != ScenarioReviewBlind {
+		for _, d := range spec.Defects {
+			f := map[string]any{
+				"severity": "high", "confidence": "high", "category": d.Class,
+				"finding":        fmt.Sprintf("Scripted oracle: planted %s defect %s (%s)", d.Class, d.ID, strings.Join(d.Anchors, ", ")),
+				"evidence":       strings.Join(d.Anchors, "; "),
+				"impact":         "scripted",
+				"recommendation": "fix it",
+				"in_diff":        true,
+			}
+			if d.File != "" {
+				f["path"] = d.File
+			}
+			findings = append(findings, f)
+		}
+		if scenario == ScenarioReviewNoisy && len(spec.Files) > 0 {
+			findings = append(findings, map[string]any{
+				"severity": "high", "confidence": "medium", "category": "style",
+				"finding":        "Scripted noise: a concern about nothing that was planted",
+				"evidence":       "scripted",
+				"impact":         "scripted",
+				"recommendation": "ignore",
+				"path":           spec.Files[0].Path,
+				"in_diff":        true,
+			})
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"findings": findings})
+	return string(b)
+}
+
+// withReview gives a review scenario's provider the case it is answering for.
+func (p *ScriptedProvider) withReview(spec ReviewSpec) *ScriptedProvider {
+	p.review = &spec
+	return p
 }
 
 func knownScenario(s string) bool {
@@ -76,6 +150,8 @@ type ScriptedProvider struct {
 	mu      sync.Mutex
 	reviews int // PRD review calls answered so far
 	prds    int // PRD author calls answered so far
+
+	review *ReviewSpec // the planted-defect case being answered, for review scenarios
 }
 
 // NewScriptedProvider returns the scripted provider for a scenario ("" is
@@ -97,6 +173,13 @@ func (p *ScriptedProvider) Capabilities() model.Capabilities { return p.base.Cap
 func (p *ScriptedProvider) Complete(ctx context.Context, req model.Request) (model.Response, error) {
 	if p.scenario == ScenarioDemo {
 		return p.base.Complete(ctx, req)
+	}
+	if reviewScenario(p.scenario) {
+		if req.JSONSchemaName != workflow.ChangeSetReviewSchemaName {
+			return p.base.Complete(ctx, req)
+		}
+		raw := scriptedChangeSetReview(p.scenario, p.review)
+		return model.Response{RawJSON: raw, Text: raw, ActualModel: "scripted", Usage: model.Usage{InputTokens: int64(len(req.System) / 4), OutputTokens: int64(len(raw) / 4)}}, nil
 	}
 	var raw string
 	switch req.JSONSchemaName {

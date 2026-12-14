@@ -19,8 +19,9 @@ const CostRegressionRatio = 1.25
 // name; a case only one side has is skipped, so a filtered run can still be
 // compared). Only outcomes are compared -- how far a case got, whether each
 // review converged and in how many cycles, how many times a human was needed,
-// whether verification passed, whether it errored -- plus cost when both runs
-// were billed. Wall time is reported but never compared: it measures the
+// whether verification passed, whether it errored -- plus, for a planted-defect
+// case, defects caught, defects that would block approval and false positives
+// on a control, and cost when both runs were billed. Wall time is reported but never compared: it measures the
 // machine and the provider's queue as much as the harness.
 //
 // Comparing a scripted run with a real one is refused: neither predicts the
@@ -62,6 +63,17 @@ func Compare(base, cur *Report) ([]Regression, error) {
 		}
 		if b.Error == "" && c.Error != "" {
 			add(c.Name, "error", "none", c.Error)
+		}
+		if b.Review != nil && c.Review != nil {
+			if c.Review.Caught < b.Review.Caught {
+				add(c.Name, "review_caught", b.Review.Caught, c.Review.Caught)
+			}
+			if c.Review.Blocked < b.Review.Blocked {
+				add(c.Name, "review_blocked", b.Review.Blocked, c.Review.Blocked)
+			}
+			if c.Review.FalsePositives > b.Review.FalsePositives {
+				add(c.Name, "review_false_positives", b.Review.FalsePositives, c.Review.FalsePositives)
+			}
 		}
 		if b.CostUSD > 0 && c.CostUSD > b.CostUSD*CostRegressionRatio {
 			add(c.Name, "cost_usd", fmt.Sprintf("%.4f", b.CostUSD), fmt.Sprintf("%.4f", c.CostUSD))

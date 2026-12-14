@@ -55,6 +55,12 @@ type Case struct {
 	// the suite runs against the scripted provider: a real model's behaviour
 	// is the measurement, not an assertion.
 	Expect *Expect `yaml:"expect" json:"expect,omitempty"`
+	// Review makes this a planted-defect case: instead of running an idea
+	// through the pipeline, the adversarial change-set reviewer is shown a
+	// hand-built change set with known defects in it and scored on what it
+	// finds (review.go). Idea, Checks and the pipeline Expect fields do not
+	// apply to such a case.
+	Review *ReviewSpec `yaml:"review" json:"review,omitempty"`
 }
 
 // Check is one acceptance check.
@@ -70,6 +76,11 @@ type Expect struct {
 	PlanConverged *bool  `yaml:"plan_converged" json:"plan_converged,omitempty"`
 	HumanStops    *int   `yaml:"human_stops" json:"human_stops,omitempty"`
 	Reached       string `yaml:"reached" json:"reached,omitempty"`
+	// ReviewCaught and ReviewFalsePositives are a planted-defect case's
+	// expected score (see ReviewResult): defects caught, and false positives
+	// on a control.
+	ReviewCaught         *int `yaml:"review_caught" json:"review_caught,omitempty"`
+	ReviewFalsePositives *int `yaml:"review_false_positives" json:"review_false_positives,omitempty"`
 }
 
 // DefaultSuite is the suite `idea eval` runs when none is named.
@@ -115,8 +126,18 @@ func (s Suite) validate() error {
 	}
 	seen := map[string]bool{}
 	for i, c := range s.Cases {
-		if c.Name == "" || strings.TrimSpace(c.Idea) == "" {
-			return fmt.Errorf("eval: suite %q case %d needs a name and an idea", s.Name, i+1)
+		if c.Name == "" || (strings.TrimSpace(c.Idea) == "" && c.Review == nil) {
+			return fmt.Errorf("eval: suite %q case %d needs a name and an idea (or a review)", s.Name, i+1)
+		}
+		if c.Review != nil {
+			if err := c.Review.validate(c.Name); err != nil {
+				return err
+			}
+			if c.Scenario != "" && !reviewScenario(c.Scenario) {
+				return fmt.Errorf("eval: case %q: a review case takes a review scenario (%s), not %q", c.Name, strings.Join(ReviewScenarios(), ", "), c.Scenario)
+			}
+		} else if reviewScenario(c.Scenario) {
+			return fmt.Errorf("eval: case %q: scenario %q is for review cases", c.Name, c.Scenario)
 		}
 		if seen[c.Name] {
 			return fmt.Errorf("eval: suite %q names case %q twice", s.Name, c.Name)

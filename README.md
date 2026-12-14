@@ -326,6 +326,8 @@ configured, idea-harness runs in demo mode and labels its synthetic output every
   reference at http://127.0.0.1:8787/api-reference.
 - **Evals:** `idea eval` runs a fixed suite of ideas end to end and compares the results against a
   saved baseline ([`docs/cli.md`](docs/cli.md#measuring-the-pipeline-idea-eval)).
+  `idea eval --suite review` plants known defects in a change set and scores whether the reviewer
+  catches them ([`docs/cli.md`](docs/cli.md#measuring-the-reviewer-idea-eval---suite-review)).
 
 ## Documentation
 
