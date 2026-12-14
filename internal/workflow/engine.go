@@ -497,6 +497,19 @@ func wrapTruncationGuidance(err error) error {
 // infrastructure condition (rate limit / overload / timeout) that should be
 // retried with backoff rather than failing the run (§51).
 func isTransientModelError(err error) bool {
+	// A classified provider error says outright: out of credit (even when the
+	// provider answers it with a 429), a bad key and a missing model never get
+	// better by waiting, and their fix-hint text contains words ("unavailable")
+	// the substring match below would read as an outage.
+	var pe *model.ProviderError
+	if errors.As(err, &pe) {
+		switch pe.Kind {
+		case model.ErrKindBilling, model.ErrKindAuth, model.ErrKindNotFound:
+			return false
+		case model.ErrKindRate:
+			return true
+		}
+	}
 	s := strings.ToLower(err.Error())
 	for _, c := range []string{"429", "500", "502", "503", "504", "529", "rate limit", "overloaded", "timeout", "temporarily", "unavailable"} {
 		if strings.Contains(s, c) {

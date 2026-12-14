@@ -3,10 +3,15 @@ package model
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // TestOllamaListSkipsEmbeddingModels: an embedding-only model (nomic-embed-text)
@@ -60,5 +65,69 @@ func TestLocalModelCallsGetALongerTimeout(t *testing.T) {
 	}
 	if got := NewOpenAI("k", "").client.Timeout; got != hostedCallTimeout {
 		t.Errorf("hosted call timeout = %s, want %s", got, hostedCallTimeout)
+	}
+}
+
+// TestOllamaShowCallsRunConcurrentlyAndBounded: capability lookups must not run
+// one after another (the daemon's list deadline is short), and must not fan out
+// without bound either.
+func TestOllamaShowCallsRunConcurrentlyAndBounded(t *testing.T) {
+	var cur, peak atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			var names []string
+			for i := 0; i < 12; i++ {
+				names = append(names, fmt.Sprintf(`{"name":"m%d"}`, i))
+			}
+			_, _ = w.Write([]byte(`{"models":[` + strings.Join(names, ",") + `]}`))
+		case "/api/show":
+			n := cur.Add(1)
+			for {
+				p := peak.Load()
+				if n <= p || peak.CompareAndSwap(p, n) {
+					break
+				}
+			}
+			time.Sleep(30 * time.Millisecond)
+			cur.Add(-1)
+			_, _ = w.Write([]byte(`{"capabilities":["completion"]}`))
+		}
+	}))
+	defer srv.Close()
+	got, err := NewOllama(srv.URL + "/v1").ListModels(context.Background())
+	if err != nil || len(got) != 12 {
+		t.Fatalf("got %d models, err %v", len(got), err)
+	}
+	if p := peak.Load(); p < 2 || p > ollamaShowConcurrency {
+		t.Fatalf("peak concurrent /api/show = %d, want 2..%d", p, ollamaShowConcurrency)
+	}
+}
+
+// TestOllamaPartialListIsFlagged: when the deadline ends mid-filter the list
+// comes back with ErrPartialList, which callers must not cache.
+func TestOllamaPartialListIsFlagged(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/tags":
+			_, _ = w.Write([]byte(`{"models":[{"name":"a"},{"name":"b"}]}`))
+		case "/api/show":
+			cancel() // the deadline fires while filtering
+			http.Error(w, "gone", http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	p := NewOllama(srv.URL + "/v1")
+	got, err := p.ListModels(ctx)
+	if !errors.Is(err, ErrPartialList) || len(got) != 2 {
+		t.Fatalf("got %v, %v; want both models and ErrPartialList", got, err)
+	}
+	r := NewRegistry("ollama")
+	r.Add("ollama", p)
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	cancel = cancel2
+	if _, err := r.ListModels(ctx2, "ollama"); !errors.Is(err, ErrPartialList) {
+		t.Fatalf("Registry.ListModels err = %v, want ErrPartialList", err)
 	}
 }

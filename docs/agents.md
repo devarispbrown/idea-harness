@@ -797,7 +797,53 @@ own unbounded build/test/compiler commands inside its egress-enabled container, 
 downloaded-toolchain bloat and undermining the "the harness runs checks in its own network-isolated
 sandbox" split that this section exists to preserve. The primary mitigation stands: the
 implementation brief names the harness's own build/test commands and tells the agent not to install
-a toolchain. Revisit only if a real run shows the agent still installing one despite the brief.
+a toolchain. Revisit only if a real run shows the agent still installing one despite the brief. A
+project that decides otherwise can opt in with an image it builds itself; see
+[Adding a toolchain to the agent image](#adding-a-toolchain-to-the-agent-image-opt-in).
+
+### Adding a toolchain to the agent image (opt-in)
+
+The default stays as described above. But a weaker model, a local one especially, writes better code
+when it can compile and run its own tests, and the pinned Hermes image has no Go, Node or Python.
+If you choose to give it one, build a **derived image of your own** — nothing is installed at run
+time, and nothing in the harness changes — and point `executor.image` at it. This is an explicit
+trade: the agent can then run its own build and test commands inside its egress-enabled container,
+which the section above argues against. Do it knowingly, for a project whose code you would let
+the agent run anyway.
+
+A Go project, on the pinned Hermes image (read the current pin from `defaultHermesImage` in
+`internal/executor/verify.go`, or from `idea setup executor` output):
+
+```dockerfile
+FROM nousresearch/hermes-agent:v2026.5.16@sha256:b6e41c155d6bfce5ad83c5d0fec670086db8a43250e4511c9474134be5482d33
+COPY --from=golang:1.25-bookworm /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH \
+    TMPDIR=/tmp/agent-home \
+    GOCACHE=/tmp/agent-home/.gocache \
+    GOPATH=/tmp/agent-home/go \
+    GOTOOLCHAIN=local \
+    GOFLAGS=-buildvcs=false
+```
+
+```bash
+docker build -t idea-local/hermes-go:v2026.5.16-go1.25 .
+docker run --rm --entrypoint go idea-local/hermes-go:v2026.5.16-go1.25 version   # prints the Go version
+idea setup executor --image idea-local/hermes-go:v2026.5.16-go1.25 --model <provider>/<model> --yes
+```
+
+Three settings are not decoration. The agent container's root is read-only and its `/tmp` is a
+`noexec` tmpfs, so `go test` cannot run the binaries it builds there; `/tmp/agent-home` is the
+writable bind mount the executor gives a Hermes agent as its `HOME`, so Go's temp files and caches
+go under it. `GOTOOLCHAIN=local` stops `go` downloading another toolchain the way the section above
+describes, and `-buildvcs=false` avoids the "dubious ownership" git error from the host-uid mount.
+For another language, copy its toolchain in the same way and give it a cache and temp directory
+under `/tmp/agent-home`.
+
+`scripts/autopilot-real.sh --agent-toolchain go` does exactly this for a real autopilot run: it
+builds `idea-local/hermes-go:<hermes version>-go1.25` from the pinned image, checks that `go
+version` runs in it, and sets `executor.image`. The first build pulls the Hermes image (several GB).
+`idea doctor` warns when the project has a `go.mod` and the configured agent image, already pulled,
+has no `go`; it never pulls the image to find out.
 
 The same brief also tells the agent that when a build or test check fails it must fix the cause,
 and not skip, delete, focus or weaken tests or checks, or add lint/type-check suppressions to make

@@ -340,3 +340,66 @@ func TestTruncatedErrorNamesOnlyReachableActions(t *testing.T) {
 		}
 	}
 }
+
+// TestProviderErrorBodiesAreClassified feeds recorded provider bodies through
+// every hosted adapter's error path and checks the shown message is short,
+// classified and carries a fix hint -- never the raw JSON.
+func TestProviderErrorBodiesAreClassified(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		kind     ErrorKind
+		contains []string
+	}{
+		{"anthropic credit", 400,
+			`{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}`,
+			ErrKindBilling, []string{"Anthropic says the account is out of credit", "idea setup model set"}},
+		{"openai quota", 429,
+			`{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}`,
+			ErrKindBilling, []string{"OpenAI says the account is out of credit"}},
+		{"openai bad key", 401,
+			`{"error":{"message":"Incorrect API key provided.","type":"invalid_request_error","code":"invalid_api_key"}}`,
+			ErrKindAuth, []string{"OpenAI rejected the API key", "Incorrect API key provided"}},
+		{"anthropic revoked key", 401,
+			`{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`,
+			ErrKindAuth, []string{"Anthropic rejected the API key"}},
+		{"gemini bad key", 400,
+			`{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT"}}`,
+			ErrKindAuth, []string{"Gemini rejected the API key"}},
+		{"gemini forbidden", 403,
+			`{"error":{"code":403,"message":"Method doesn't allow unregistered callers.","status":"PERMISSION_DENIED"}}`,
+			ErrKindAuth, []string{"Gemini rejected the API key"}},
+		{"anthropic rate limit", 429,
+			`{"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}`,
+			ErrKindRate, []string{"Anthropic is rate-limiting"}},
+		{"gemini model missing", 404,
+			`{"error":{"code":404,"message":"models/gemini-9 is not found for API version v1beta","status":"NOT_FOUND"}}`,
+			ErrKindNotFound, []string{`model "m-1" not found`, "models/gemini-9 is not found"}},
+		{"plain 500", 500, `{"error":{"message":"overloaded"}}`, ErrKindOther, []string{"status 500: overloaded"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			provider := strings.Fields(c.name)[0]
+			pe := classifyProviderError(provider, "m-1", c.status, scrubForLog(c.body))
+			if pe.Kind != c.kind {
+				t.Fatalf("kind = %s, want %s (%v)", pe.Kind, c.kind, pe)
+			}
+			msg := pe.Error()
+			for _, want := range c.contains {
+				if !strings.Contains(msg, want) {
+					t.Errorf("message %q missing %q", msg, want)
+				}
+			}
+			if strings.Contains(msg, `{"`) || strings.Contains(msg, "invalid_request_error") {
+				t.Errorf("message shows raw JSON: %s", msg)
+			}
+			if len(msg) > 700 {
+				t.Errorf("message is %d bytes, want it short", len(msg))
+			}
+			if c.kind == ErrKindBilling && !strings.Contains(pe.Raw, "billing") && !strings.Contains(pe.Raw, "credit") && !strings.Contains(pe.Raw, "quota") {
+				t.Errorf("raw text not preserved for logs: %q", pe.Raw)
+			}
+		})
+	}
+}

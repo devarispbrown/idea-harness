@@ -31,7 +31,7 @@ func TestProblems(t *testing.T) {
 		},
 		{
 			name:      "unknown provider in executor.model",
-			harness:   HarnessConfig{Executor: ExecutorConfig{Kind: ExecutorOMP, Model: "bogus/model"}},
+			harness:   HarnessConfig{Executor: ExecutorConfig{Kind: ExecutorOMP, Image: "x/omp:1", Model: "bogus/model"}},
 			wantErrs:  1,
 			wantField: "harness.executor.model",
 		},
@@ -109,7 +109,7 @@ func TestProblems(t *testing.T) {
 			// what let `idea model set gpt-4o` report success while routing the
 			// whole workflow to a stub (audit 5, C2).
 			name:      "a bare model with no default provider is an error",
-			harness:   HarnessConfig{Models: map[string]string{"planner": "gpt-4o"}},
+			harness:   HarnessConfig{Models: map[string]string{"architect": "gpt-4o"}},
 			wantErrs:  1,
 			wantWarns: 0,
 		},
@@ -120,7 +120,7 @@ func TestProblems(t *testing.T) {
 			name: "a bare model with a qualified default is only a warning",
 			harness: HarnessConfig{
 				DefaultModel: "openai/gpt-4o-mini",
-				Models:       map[string]string{"planner": "gpt-4o"},
+				Models:       map[string]string{"architect": "gpt-4o"},
 			},
 			dotEnv:    map[string]string{"OPENAI_API_KEY": "sk-test"},
 			wantErrs:  0,
@@ -133,7 +133,7 @@ func TestProblems(t *testing.T) {
 				Providers: map[string]ProviderConfig{
 					"groq": {Type: "openai", APIKeyEnv: "GROQ_API_KEY", BaseURL: "https://api.groq.com/openai/v1"},
 				},
-				Models: map[string]string{"planner": "gpt-4o"},
+				Models: map[string]string{"architect": "gpt-4o"},
 			},
 			dotEnv:    map[string]string{"GROQ_API_KEY": "k"},
 			wantErrs:  0,

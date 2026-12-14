@@ -9,7 +9,47 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A hosted provider failure is a sentence, not a truncated JSON blob.** `idea new`, `run`, `next`
+  and `status` printed `anthropic: status 400: {"type":"error","error":{… Plans & B`. The Anthropic,
+  OpenAI-compatible and Gemini error bodies are now parsed and classified — out of credit / over
+  quota, invalid or revoked key (401/403), rate limit (429), model not found (404) — each with a
+  fix hint (`Anthropic says the account is out of credit or over its quota (status 400): add credit
+  …, or switch with idea setup model set <provider/model>`). The scrubbed raw body is written to
+  the daemon log only.
+- **`idea doctor` no longer calls an unusable key fine.** It makes one free list-models call per
+  default and coding provider (5 s timeout, never a billed call) and fails on a refused key; a
+  provider with no such endpoint is reported `set, not verified`. Credit balance is not visible to
+  a free call, so doctor says so and the classified error on a real call is what names it.
+  OpenRouter, whose model list is public, is checked through its authenticated `/key` endpoint.
+  Billing is classified on structured fields (`insufficient_quota`, HTTP 402, Anthropic's credit
+  balance), so a Gemini free-tier 429 (`RESOURCE_EXHAUSTED`) is a rate limit and is retried; a 403
+  that is not the provider's own JSON (a proxy page) is "could not verify", not "key refused".
+- **Ollama model listing no longer eats the daemon's list deadline.** The per-model `/api/show`
+  capability lookups run four at a time, and a list whose filtering was cut short is returned but
+  not cached.
+- **Config audit leftovers.** `idea config validate` / `doctor` now warn on an unknown role under
+  `models:` and on a malformed `check.image` / `executor.image`; error on `executor.kind: omp` with
+  no image, on `autopilot.enabled` outside a git repository, and on a `base_url` carrying
+  `user:pass@`; and say what an empty `harness.yaml` falls back to. `idea doctor` exits non-zero when
+  Docker is unavailable and the project needs it (executor hermes/omp/acp/container, autopilot, or a
+  configured check sandbox); otherwise it is a warning, so planning-only work and a Docker-less CI
+  runner still pass. A healthy daemon from another state
+  directory holding the address is named as such by `daemon status`, `doctor` and the auto-start
+  path, instead of "not running" or advice to kill it.
+- **Docs:** `review.max_cost_usd` reset rules no longer contradict (a config reload keeps the
+  running total; only a daemon restart zeroes it), and an unset `default_model` is documented as the
+  runtime behaves (first configured provider, alphabetically; demo only with no providers).
+
 ### Added
+
+- **A Go toolchain for the coding agent, opt-in.** The pinned Hermes image has no Go, so a local-model
+  run wrote code it could not test. `scripts/autopilot-real.sh --agent-toolchain go` builds a local
+  image `FROM` the pinned one with Go added (`idea-local/hermes-go:<ver>`) and uses it as
+  `executor.image`; `docs/agents.md` shows how to build the same image by hand and why its temp and
+  cache directories sit under `/tmp/agent-home` (the agent's `/tmp` is `noexec`). `idea doctor` warns
+  when a project with a `go.mod` has an already-pulled agent image with no `go`.
 
 - **Local models get time to work: `executor.timeout_minutes`.** One agent attempt was capped at a
   fixed 15 minutes and one model call at 5, so a real autopilot run on a 35B Ollama model failed

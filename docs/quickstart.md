@@ -101,6 +101,16 @@ stored inline.
 > and the initiative goes to **failed**. `idea doctor` reports it as a failing check and exits
 > non-zero, naming the variable and whether the daemon or only your shell is missing it.
 >
+> **A key that is set is not necessarily a key that works.** `idea doctor` also makes one free,
+> authenticated call per default and coding provider (its list-models endpoint, 5-second timeout,
+> never a billed completion) and fails when the provider refuses the key (revoked, wrong, no
+> access). That call cannot see an account's **credit balance**: a key with no credit lists models
+> fine, so doctor says `accepted — credit balance is not visible to this check`. The first real call
+> then fails with a short, specific message — `Anthropic says the account is out of credit: add
+> credit, or switch with idea setup model set <provider/model>` — and the provider's raw reply is
+> in `idea logs`, not on screen. A provider with no model-list endpoint is reported as `set, not
+> verified`.
+>
 > Once an initiative is `failed`, `idea run --retry` re-runs the phase that failed — not the whole
 > initiative — and takes `--model <provider/model>` to retry somewhere else. Fix the cause first.
 
