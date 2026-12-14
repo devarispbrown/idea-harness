@@ -317,6 +317,38 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **The inbox no longer says "nothing needs you" over a dead or capped run.** An initiative whose
+  run failed outright (for example "attempt did not complete within 15m0s") now has a `failed`
+  inbox item with the reason and a "Retry the run" action (`.../retry`); a run stopped at its
+  spending cap (`budget_exceeded`) has a `budget` item whose text names
+  `idea budget <initiative> --set <usd>`, which raises the cap and resumes the run. Both show on the
+  web Inbox. A failure stays listed for 14 days, then drops out. A requirement failed after the
+  initiative completed (`verification`) now has an item per requirement with verify and waive
+  actions. New `failed`, `budget` and `verification` values of the inbox item `kind` in
+  `docs/openapi.yaml`.
+- **Docker not running is no longer reported as a `host_exec` security deny.** A build or test check
+  whose sandbox cannot start now carries the new deny code `sandbox_unavailable` and says "Docker
+  is not running" with the fix (start Docker, give the task another round). It still fails closed,
+  nothing runs on the host, and it still parks the task, but the inbox no longer reads as a policy
+  refusal. `host_exec` stays for a project with no `check.image` and none derivable.
+- **The dirty-checkout warning is listed in the run report.** It was only in the daemon log although
+  `docs/configuration.md` promised the harness lists it. `idea release show` prints a "Warnings" section in the run report
+  and the report has a `warnings` field.
+- **`autopilot.max_parallel_tasks` above 1 now warns** in `idea config validate` and `idea doctor`:
+  it is accepted but only one task runs at a time.
+- **A capture is refused while `harness.yaml` does not load.** `POST /capture` names its project by
+  token, so the config guard added for work-creating writes never saw it, and a broken file still
+  produced initiatives. It now answers 422 with the config error, like `POST /initiatives`. The
+  Telegram poller keeps the message (does not advance its offset) and retries after the fix.
+- **`POST /projects` cleans up after a failure.** A path that could not be created in full left the
+  directories the request had made; it now removes the empty ones it created.
+- **`idea run` exits 5 at a change set waiting for review.** It exited 0 when the loop stopped
+  there, so a script read the run as finished. It is `gate_unmet` (5) now, like the other stops a
+  person must open. `idea next` still stops there with exit 0.
+- **An attempt cut off by a daemon stop no longer uses up one of the task's rounds.** The round
+  was journaled before the attempt began, so after a restart the interrupted attempt counted
+  against `max_rounds_per_task` and the release cap. A round begun again with no result in between
+  is counted once.
 - **`idea status` blamed the PRD for an autopilot park.** A task parked after its fix rounds
   (`fix_rounds_exhausted`), a cap stop (`cap_hit`) and a hard stop (`hard_stop`) all read
   "Adversarial review did not converge; the PRD is paused … `idea approve` accepts the PRD", while

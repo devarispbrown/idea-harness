@@ -1053,7 +1053,9 @@ func TestAutopilotResume(t *testing.T) {
 	if st.Paused || st.Resumes != 1 {
 		t.Fatalf("paused %v, resumes %d", st.Paused, st.Resumes)
 	}
-	if rep := f.report(); rep.Resumes != 1 || rep.RoundsPerTask["TASK-1"] != 2 {
+	// B was cut off mid-attempt: that attempt is not one of its rounds, so it
+	// used one round, not two (it would have counted against max_rounds_per_task).
+	if rep := f.report(); rep.Resumes != 1 || rep.RoundsPerTask["TASK-1"] != 2 || rep.RoundsPerTask["TASK-2"] != 1 {
 		t.Fatalf("report = %+v", rep)
 	}
 	if n := humanTransitions(t, f.db); n != 0 {

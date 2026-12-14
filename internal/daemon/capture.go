@@ -65,6 +65,12 @@ func (r *Runtime) createDraft(ctx context.Context, projectID, brief string) (str
 	if err != nil {
 		return "", err
 	}
+	// Like POST /initiatives, which configGuard refuses: with a harness.yaml
+	// that does not load, a new idea would be created under a config the
+	// person has already changed. The caller gets the error to retry later.
+	if cerr := r.configBroken(pr); cerr != nil {
+		return "", ingestError{http.StatusUnprocessableEntity, brokenConfigError(pr, cerr).Error()}
+	}
 	brief = strings.TrimSpace(brief)
 	if brief == "" {
 		return "", ingestError{http.StatusBadRequest, "brief is required"}

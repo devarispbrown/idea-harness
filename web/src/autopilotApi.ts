@@ -117,6 +117,7 @@ export interface AutopilotReport {
   inbox_count?: number;
   demo?: boolean;
   commits_unsigned?: boolean;
+  warnings?: string[] | null;
   // Also sent at the top level of the report; `hotspots.test_count_delta` is
   // the one the Release page reads.
   test_count_delta?: number | null;
@@ -158,6 +159,12 @@ export type InboxKind =
   // autopilot.prd_gate / plan_gate: the PRD or plan passed its review and
   // waits for a person's approval.
   | "approval"
+  // The run failed outright: the one action retries it.
+  | "failed"
+  // The run stopped at its spending cap; raising the cap resumes it.
+  | "budget"
+  // A requirement failed after the initiative completed: verify or waive it.
+  | "verification"
   // A change set awaiting a person's review (built by hand, or a gate left on).
   | "change_set";
 
@@ -236,6 +243,8 @@ const ALLOWED_SUFFIXES: RegExp[] = [
   // The approval item's one action: approve the PRD or the plan at a gate.
   new RegExp(`^/initiatives/${ID}/approve$`),
   new RegExp(`^/initiatives/${ID}/approve-plan$`),
+  // The failed item's one action: run the initiative again.
+  new RegExp(`^/initiatives/${ID}/retry$`),
   // release/discard is deliberately absent: the inbox never offers it, and
   // discarding is a confirmed action on the Release page only.
 ];

@@ -78,7 +78,7 @@ func TestNextUntilHumanStopsAtAJudgmentPoint(t *testing.T) {
 
 	stdout, _, err := run(t, "next", "--until-human")
 	if err != nil {
-		t.Fatalf("idea next --until-human: %v", err)
+		t.Fatalf("idea next --until-human: %v (it stops cleanly at a review, exit 0)", err)
 	}
 	if script.served != 3 {
 		t.Fatalf("loop consumed %d actions, want 3 (advance, execute, review)", script.served)

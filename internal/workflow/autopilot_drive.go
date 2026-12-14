@@ -35,6 +35,9 @@ const (
 	apEvStarted = "autopilot.started"
 	apEvRound   = "autopilot.round"  // a round of a task began
 	apEvResult  = "autopilot.result" // what the round ended as
+	// apEvWarning is synthetic: apJournal makes it from a release-worktree
+	// setup note that carries warnings (Rec.Why holds them). Never written.
+	apEvWarning = "autopilot.warning"
 	apEvPark    = "autopilot.park"
 	apEvUnpark  = "autopilot.unpark"
 	apEvReplan  = "autopilot.replan"
@@ -156,6 +159,14 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 		}
 		for _, r := range rows {
 			since = r.Seq
+			if r.EventType == autopilotEvent {
+				// A release-worktree setup note; its warnings ride this read
+				// so the report needs no second scan of the event log.
+				if _, rest, ok := strings.Cut(r.Operation, "; warning: "); ok {
+					out = append(out, apEntry{Type: apEvWarning, Seq: r.Seq, At: r.CreatedAt(), Rec: apRecord{Why: rest}})
+				}
+				continue
+			}
 			if !strings.HasPrefix(r.EventType, "autopilot.") {
 				continue
 			}
@@ -172,6 +183,13 @@ func (e *Engine) apJournal(ctx context.Context, initiativeID string) ([]apEntry,
 type apTaskState struct {
 	Code   string
 	Rounds int
+	// Open: the newest round began and has no result yet. OpenPause is how
+	// many pauses (daemon restarts) the journal had seen when it began. A round
+	// begun again while still open, with a pause in between, was cut off by a
+	// restart and is not counted twice. Without a pause the earlier attempt
+	// ended some other way (a timeout, a model error) and was a real round.
+	Open      bool
+	OpenPause int
 	Parked bool
 	// Satisfied: autopilot closed the task as satisfied with nothing to change.
 	Satisfied  bool
@@ -205,6 +223,7 @@ type apState struct {
 
 func apFold(entries []apEntry) apState {
 	st := apState{Tasks: map[string]*apTaskState{}}
+	pauses := 0
 	task := func(rec apRecord) *apTaskState {
 		t := st.Tasks[rec.TaskID]
 		if t == nil {
@@ -219,10 +238,20 @@ func apFold(entries []apEntry) apState {
 	for _, en := range entries {
 		switch en.Type {
 		case apEvRound:
-			task(en.Rec).Rounds++
+			t := task(en.Rec)
+			if t.Open && pauses > t.OpenPause {
+				// The earlier attempt never got a result and the daemon
+				// restarted in between: it was cut off, not spent, so it must
+				// not use up one of the task's rounds.
+				t.Rounds--
+				st.TotalRounds--
+			}
+			t.Open, t.OpenPause = true, pauses
+			t.Rounds++
 			st.TotalRounds++
 		case apEvResult:
 			t := task(en.Rec)
+			t.Open = false
 			if en.Rec.Outcome == apOutcomeApplied {
 				t.Last = nil
 			} else {
@@ -231,6 +260,7 @@ func apFold(entries []apEntry) apState {
 		case apEvSatisfied:
 			if en.Rec.TaskID != "" {
 				t := task(en.Rec)
+				t.Open = false
 				t.Satisfied, t.Last = true, nil
 			}
 		case apEvPark:
@@ -239,6 +269,7 @@ func apFold(entries []apEntry) apState {
 				continue
 			}
 			t := task(en.Rec)
+			t.Open = false
 			t.Parked, t.ParkReason, t.ParkWhy = true, en.Rec.Reason, en.Rec.Why
 		case apEvUnpark:
 			if en.Rec.TaskID == "" {
@@ -247,9 +278,11 @@ func apFold(entries []apEntry) apState {
 			}
 			t := task(en.Rec)
 			t.Parked, t.Satisfied, t.Rounds, t.Last, t.Limit = false, false, 0, nil, en.Rec.Round
+			t.Open = false
 		case apEvReplan:
 			st.Replans++
 		case apEvPaused:
+			pauses++
 			st.Paused = true
 		case apEvResumed:
 			st.Paused = false
@@ -1114,6 +1147,10 @@ type AutopilotReport struct {
 	// across the release's applied change sets, or nil when it could not be
 	// counted. Mirrors Hotspots.TestCountDelta.
 	TestCountDelta *int `json:"test_count_delta"`
+	// Warnings are things the run's setup told the person and nothing else
+	// shows, for example uncommitted work in the checkout that is not in the
+	// release branch (the worktree starts from HEAD).
+	Warnings []string `json:"warnings"`
 	// Summary is the report in one line, for a notification.
 	Summary string `json:"summary"`
 }
@@ -1145,6 +1182,7 @@ func (e *Engine) reportFrom(ctx context.Context, initiativeID string, entries []
 	if err := e.fillReport(ctx, initiativeID, rep, entries); err != nil {
 		return nil, err
 	}
+	rep.Warnings = releaseWarnings(entries)
 	return rep, nil
 }
 

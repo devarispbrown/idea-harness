@@ -56,14 +56,16 @@ func cmdNext(a cmdArgs, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), "", nil, stdout, stderr)
+	return nextLoop(c, projectID, iniID, a.flags.has("--until-human"), "", nil, false, stdout, stderr)
 }
 
 // nextLoop is cmdNext on a resolved initiative; `idea run` shares it.
+// gateExit (set by `idea run`) turns a stop at a change set waiting for review
+// into exit 5 (gate_unmet).
 // note, when set, rides the first `execute` step the loop takes (the note path
 // `idea run --note` reaches); it is spent once, so a later task starts clean.
 // noteUsed, when not nil, is set once the note went out with an execute.
-func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, noteUsed *bool, stdout, stderr io.Writer) error {
+func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, noteUsed *bool, gateExit bool, stdout, stderr io.Writer) error {
 	flags := parsedFlags{bools: map[string]bool{"--until-human": untilHuman}}
 
 	previous := ""
@@ -79,7 +81,7 @@ func nextLoop(c *client, projectID, iniID string, untilHuman bool, note string, 
 			if action == "execute" && note != "" && noteUsed != nil {
 				*noteUsed = true
 			}
-			return reportNextAction(c, projectID, iniID, next, note, stdout, stderr)
+			return reportNextAction(c, projectID, iniID, next, note, gateExit, stdout, stderr)
 		}
 
 		// The same action twice in a row means the step ran and changed
@@ -323,7 +325,7 @@ func reportStalledAction(c *client, projectID, iniID, action string, stdout io.W
 // a successful `idea new` POST /advance and start the M2 pipeline, spending
 // model budget through design before anyone read the PRD -- the thing the
 // comment at the top of this file says the CLI deliberately does not do.
-func reportNextAction(c *client, projectID, iniID string, step nextStep, note string, stdout, stderr io.Writer) error {
+func reportNextAction(c *client, projectID, iniID string, step nextStep, note string, gateExit bool, stdout, stderr io.Writer) error {
 	switch step.Action {
 	case "start":
 		// A captured draft: `idea run` starts it, as every hint says. Without
@@ -347,7 +349,25 @@ func reportNextAction(c *client, projectID, iniID string, step nextStep, note st
 	// most of all once the initiative is `done` and its metrics are the
 	// only thing still moving. Never a step of its own.
 	printOutcomeNote(c, projectID, iniID, "", stdout)
+	if gateExit {
+		// Only `idea run` turns a stop at a review into exit 5; `idea next`
+		// stops there cleanly (exit 0), as its loop documents.
+		return reviewGateError(step)
+	}
 	return nil
+}
+
+// reviewGateError is the exit status for `idea run` stopped at a change set
+// waiting for a person's review: exit 5 (gate_unmet), as docs/cli.md promises
+// for a run that ended on something a person decides. It exited 0, so a script
+// read a run that stopped for review as finished. nil for any other step.
+func reviewGateError(step nextStep) error {
+	id, ok := strings.CutPrefix(step.Action, "review ")
+	if !ok {
+		return nil
+	}
+	return &cliError{kind: kindGateUnmet, err: fmt.Errorf("stopped at a change set that waits for your review: %s", id),
+		hint: "`idea approve " + id + "` approves it (or `idea approve " + id + " --accept-findings`); `idea inbox` lists everything that needs you"}
 }
 
 // renderNextAction prints the guidance for a step nothing will take on its own.

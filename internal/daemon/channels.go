@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -71,21 +72,47 @@ func (p *telegramPoller) run(ctx context.Context) {
 			time.Sleep(2 * time.Second)
 			continue
 		}
-		for _, u := range updates {
-			if u.UpdateID >= p.offset {
-				p.offset = u.UpdateID + 1
+		if p.processUpdates(ctx, updates) {
+			// harness.yaml does not load: the idea stays with Telegram until the
+			// file is fixed, so wait rather than ask for it again at once.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(telegramConfigRetryWait):
 			}
-			text := strings.TrimSpace(u.Message.Text)
-			if text == "" {
-				continue
-			}
-			if _, err := p.rt.createDraft(ctx, p.project, text); err != nil {
-				p.log.Warn("telegram: capture failed", "err", err)
-				continue
-			}
-			p.log.Info("telegram: captured a draft", "project", p.project)
 		}
 	}
+}
+
+// telegramConfigRetryWait is how long the poller waits before asking Telegram
+// again after a capture was refused over a broken harness.yaml.
+var telegramConfigRetryWait = 30 * time.Second
+
+// processUpdates turns each text message into a draft and advances the offset
+// past what was handled. A capture refused because harness.yaml does not load
+// (422) stops the batch WITHOUT advancing the offset past that update, so
+// Telegram redelivers it once the config is fixed; it returns true then. Any
+// other failure is logged and the update is dropped, as before.
+func (p *telegramPoller) processUpdates(ctx context.Context, updates []telegramUpdate) (retryLater bool) {
+	for _, u := range updates {
+		text := strings.TrimSpace(u.Message.Text)
+		if text != "" {
+			if _, err := p.rt.createDraft(ctx, p.project, text); err != nil {
+				var ie ingestError
+				if errors.As(err, &ie) && ie.status == http.StatusUnprocessableEntity {
+					p.log.Warn("telegram: capture refused until harness.yaml loads; the message will be retried", "err", err)
+					return true
+				}
+				p.log.Warn("telegram: capture failed", "err", err)
+			} else {
+				p.log.Info("telegram: captured a draft", "project", p.project)
+			}
+		}
+		if u.UpdateID >= p.offset {
+			p.offset = u.UpdateID + 1
+		}
+	}
+	return false
 }
 
 type telegramUpdate struct {

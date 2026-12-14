@@ -46,12 +46,13 @@ describe("isSystemDeny", () => {
 describe("DENY_CODES coverage", () => {
   it("has an entry for every deny code the backend defines", () => {
     // domain.DenyCode.Valid(): secret_sweep, pii, path_escape, host_exec,
-    // blob_digest_mismatch, trust_deny, review_open_blocking, blast_radius.
+    // sandbox_unavailable, blob_digest_mismatch, trust_deny, review_open_blocking, blast_radius.
     for (const code of [
       "secret_sweep",
       "pii",
       "path_escape",
       "host_exec",
+      "sandbox_unavailable",
       "blob_digest_mismatch",
       "trust_deny",
       "review_open_blocking",

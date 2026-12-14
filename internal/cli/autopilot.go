@@ -111,6 +111,7 @@ type cliAPReport struct {
 		TestCountDelta *int     `json:"test_count_delta"`
 	} `json:"hotspots"`
 	Merge           *cliAPMerge `json:"merge"`
+	Warnings        []string    `json:"warnings"`
 	InboxCount      int         `json:"inbox_count"`
 	Demo            bool        `json:"demo"`
 	CommitsUnsigned bool        `json:"commits_unsigned"`
@@ -330,7 +331,10 @@ func attachAutopilot(c *client, projectID, iniID string, stdout, stderr io.Write
 			return nerr
 		}
 		fmt.Fprintln(stdout, muted(termSafe(st.Why)))
-		return renderNextAction(step, stdout)
+		if err := renderNextAction(step, stdout); err != nil {
+			return err
+		}
+		return reviewGateError(step)
 	}
 	if err != nil {
 		return err
@@ -419,6 +423,13 @@ func printRunReport(st cliAPStatus, w io.Writer) {
 	}
 	for _, p := range r.Parked {
 		fmt.Fprintf(w, "  %s %s: %s\n", warn(p.Task), p.Reason, termSafe(p.Why))
+	}
+
+	if len(r.Warnings) > 0 {
+		fmt.Fprintln(w, bold("\nWarnings"))
+		for _, wn := range r.Warnings {
+			fmt.Fprintf(w, "  %s %s\n", warn("!"), termSafe(wn))
+		}
 	}
 
 	if len(r.Satisfied) > 0 {
@@ -604,7 +615,7 @@ func cmdRunCommand(a cmdArgs, stdout, stderr io.Writer) error {
 			}
 		}
 		noteUsed := false
-		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), note, &noteUsed, stdout, stderr); err != nil {
+		if err := nextLoop(c, projectID, iniID, a.has("--until-done"), note, &noteUsed, true, stdout, stderr); err != nil {
 			return err
 		}
 		if note != "" && !noteUsed {
@@ -728,7 +739,7 @@ func cmdInbox(a cmdArgs, stdout, _ io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s\n", heading(fmt.Sprintf("%d item(s) need you", len(items))))
 	for _, it := range items {
-		fmt.Fprintf(stdout, "  %s  %s\n", code(shortID(it)), it.Title)
+		fmt.Fprintf(stdout, "  %s  %s\n", code(shortID(it)), termSafe(it.Title))
 		if hint := resolveHint(it); hint != "" {
 			fmt.Fprintf(stdout, "      %s\n", muted(hint))
 		} else if it.Detail != "" {

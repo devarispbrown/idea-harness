@@ -619,6 +619,13 @@ const (
 	DenyCodePII                DenyCode = "pii"
 	DenyCodePathEscape         DenyCode = "path_escape"
 	DenyCodeHostExec           DenyCode = "host_exec"
+	// DenyCodeSandboxUnavailable marks a check that could not run because the
+	// container sandbox did not start (Docker not running, the image not
+	// pullable). It is an environment problem, not a security refusal:
+	// nothing was run on the host, and starting Docker and giving the task
+	// another round is the fix. It was reported as host_exec, which read as a
+	// policy deny.
+	DenyCodeSandboxUnavailable DenyCode = "sandbox_unavailable"
 	DenyCodeBlobDigestMismatch DenyCode = "blob_digest_mismatch"
 	DenyCodeTrustDeny          DenyCode = "trust_deny"
 	DenyCodeReviewOpenBlocking DenyCode = "review_open_blocking"
@@ -632,7 +639,7 @@ const (
 
 func (d DenyCode) Valid() bool {
 	switch d {
-	case DenyCodeSecretSweep, DenyCodePII, DenyCodePathEscape, DenyCodeHostExec,
+	case DenyCodeSecretSweep, DenyCodePII, DenyCodePathEscape, DenyCodeHostExec, DenyCodeSandboxUnavailable,
 		DenyCodeBlobDigestMismatch, DenyCodeTrustDeny, DenyCodeReviewOpenBlocking,
 		DenyCodeBlastRadius:
 		return true

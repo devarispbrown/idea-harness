@@ -2652,15 +2652,23 @@ func (e *Engine) checkCommand(ctx context.Context, cs *domain.ChangeSet, workRoo
 	if cmdNote != "" {
 		imagePrefix += cmdNote + "\n"
 	}
-	if runErr != nil {
-		// Docker unavailable or launch failed → fail closed, never host-exec.
+	if runErr != nil && checkCtx.Err() != context.DeadlineExceeded {
+		// Docker unavailable or launch failed → fail closed (the check never
+		// runs on the host). That is an environment problem, not the
+		// host_exec security deny it used to be reported as: say Docker is
+		// not running when it is, and what to do about it.
 		base.Severity = domain.SeverityHigh
-		base.Code = domain.DenyCodeHostExec
-		base.Finding = description + " — FAIL (sandbox unavailable)"
+		base.Code = domain.DenyCodeSandboxUnavailable
 		base.Disposition = domain.DispositionRejected
 		base.Evidence = imagePrefix + fmt.Sprintf("sandbox launch failed: %v\n%s", runErr, truncateOutput(stderr))
 		base.Impact = "deterministic check could not run safely"
-		base.Recommendation = "ensure Docker is available and " + image + " is pullable"
+		if dockerNotRunning(runErr, stderr) {
+			base.Finding = description + " — FAIL (Docker is not running)"
+			base.Recommendation = "start Docker, then give the task another round"
+		} else {
+			base.Finding = description + " — FAIL (sandbox unavailable)"
+			base.Recommendation = "ensure Docker is running and " + image + " is pullable, then give the task another round"
+		}
 		return base
 	}
 	out := stdout + stderr
@@ -4572,4 +4580,23 @@ func emptyRunImpact(carried *carryResult) string {
 			"If its findings were not already fixed, the agent's model call most likely failed."
 	}
 	return "This change set is empty. If the task was not already done, the agent's model call most likely failed."
+}
+
+// dockerNotRunning reports whether a sandbox launch failure means the Docker
+// daemon is not reachable (or the docker CLI is missing), as opposed to an
+// image that cannot be pulled or a container that would not start.
+func dockerNotRunning(err error, stderr string) bool {
+	msg := strings.ToLower(err.Error() + " " + stderr)
+	for _, s := range []string{
+		"cannot connect to the docker daemon",
+		"is the docker daemon running",
+		"error during connect",
+		"docker daemon is not running",
+		`exec: "docker": executable file not found`, // the docker CLI itself; an image with no sh is not this
+	} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
 }

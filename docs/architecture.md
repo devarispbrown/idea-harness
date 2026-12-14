@@ -129,7 +129,7 @@ The pieces, all in `internal/workflow` unless noted:
   resumable: its state is a journal of `autopilot.*` events in the event log, folded on read.
 - **The decision point** (`autopilot.go`): `CanAutoApprove` is the single place that says whether a
   change set is clean. A hard stop (`secret_sweep`, `path_escape`, `host_exec`,
-  `blob_digest_mismatch`) parks the task; anything else wrong goes back to the agent as a fix round,
+  `sandbox_unavailable`, `blob_digest_mismatch`) parks the task; anything else wrong goes back to the agent as a fix round,
   until `max_rounds_per_task`, a round that made no progress, or a release cap parks it.
 - **Executable acceptance criteria** (`acverify.go`, `acverify_tamper.go`): a criterion's `verify`
   command runs in the no-network check sandbox and its result is stored as per-criterion evidence;
