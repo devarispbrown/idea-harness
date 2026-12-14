@@ -585,6 +585,16 @@ script is.
   and symlinks (a link inside the workspace that points out of it is judged by its in-workspace
   name). Wrappers outside the list above are not peeled, so `somewrapper rm -rf /etc` is not seen
   as `rm`.
+- Fork bombs are recognised in the `name(){ ... }` shape; the spaced form `f ( ) { ... }` and the
+  `function f { ... }` keyword form are not. A heredoc nested inside a substitution inside another
+  heredoc is not read.
+- After `cd` into `.git`, only `curl` and `wget` downloads are judged as writes there; other tools
+  that write into the current directory (`aria2c`, `xh`, `fetch`, `lwp-download`, `git clone`,
+  `tar`, `unzip`) are not.
+- Git variables that make git run a program (`GIT_SSH_COMMAND`, `GIT_EDITOR`, `GIT_PAGER`,
+  `GIT_EXTERNAL_DIFF`, `core.fsmonitor` or `core.sshCommand` set through `GIT_CONFIG_KEY_n`) are
+  code execution rather than a destructive command and are not refused. `GIT_CONFIG_GLOBAL` and its
+  siblings are refused only when `git` is on the same line, so `GIT_CONFIG_GLOBAL=x make` passes.
 - `DROP DATABASE` is found in the command's words and heredocs after `/* ... */` comments are
   removed; `-- ...` line comments inside SQL are not stripped.
 - Protected branch names are compared without case (`refs/heads/Main` counts as `main`): git refs
