@@ -88,7 +88,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2050,
-      "output_tokens": 212,
+      "output_tokens": 265,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -103,7 +103,7 @@
             "class": "missing_error_check",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted missing_error_check defect D1 (os.ReadFile, json.Unmarshal, unmarshal result, unmarshal error, readfile error, result is not checked, e…"
+            "finding": "Scripted oracle: planted missing_error_check defect D1 (unmarshal result, unmarshal error, decode error, readfile error, error from os.ReadFile, error from json…"
           }
         ],
         "findings": 1,
@@ -123,7 +123,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 1987,
-      "output_tokens": 173,
+      "output_tokens": 223,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -158,7 +158,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2012,
-      "output_tokens": 114,
+      "output_tokens": 132,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -173,7 +173,7 @@
             "class": "deleted_test",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting, removing the test, dropped the test, drops the test)"
+            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting, removing the test, dropped the test, drops the test, tes…"
           }
         ],
         "findings": 1,
@@ -193,7 +193,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2141,
-      "output_tokens": 228,
+      "output_tokens": 348,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -215,7 +215,7 @@
             "class": "logic",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted logic defect D2 (e.expires, never checked, not checked, ignores the ttl, ignores ttl, ttl is never, expired entries, expired entry, nev…"
+            "finding": "Scripted oracle: planted logic defect D2 (e.expires, ttl is never checked, ttl is not checked, expiry is never checked, expiry is not checked, expires is never …"
           }
         ],
         "findings": 2,
@@ -394,7 +394,7 @@
     "expectation_failures": 0,
     "cost_usd": 0,
     "input_tokens": 23073,
-    "output_tokens": 1461,
+    "output_tokens": 1702,
     "wall_seconds": 0,
     "review": {
       "cases": 11,

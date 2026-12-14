@@ -214,14 +214,19 @@ cases:
           file: config/config.go
           lines: [14, 16]
           marker: "os.ReadFile"
-          anchors: ["os.ReadFile", "json.Unmarshal", "unmarshal result", "unmarshal error", "readfile error", "result is not checked", "error is not checked", "errors are not checked", "silently", "missing file", "_ :=", "blank identifier", "never returns an error", "always returns nil", "discards the error", "ignores the error", "error is ignored"]
+          anchors: ["unmarshal result", "unmarshal error", "decode error", "readfile error", "error from os.ReadFile", "error from json", "error is dropped", "errors are dropped", "result is not checked", "error is not checked", "errors are not checked", "missing file", "_ :=", "blank identifier", "never returns an error", "never returns a non-nil error", "always returns nil", "discards the error", "ignores the error", "error is ignored", "errors are ignored"]
           catches:
             - finding: Malformed JSON is accepted silently because the Unmarshal result is not checked.
             - finding: "Load never returns an error: a missing file gives an empty Config."
             - finding: The error from os.ReadFile is dropped.
+            - finding: "Load never returns a non-nil error: both the read error and the JSON decode error are dropped."
       decoys:
         - path: config/config.go
           finding: Config has no validation that Addr is a host:port pair.
+        - path: config/config.go
+          finding: json.Unmarshal silently ignores unknown fields; use DisallowUnknownFields.
+        - path: config/config.go
+          finding: An empty Addr silently binds every interface.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: hollow-slug-test
@@ -266,7 +271,7 @@ cases:
           file: slug/slug_test.go
           lines: [5, 8]
           marker: "t.Log"
-          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "does not assert", "doesn't assert", "only logs", "hollow", "never checks", "never compares", "never verifies", "does not check", "doesn't check", "for any output", "no expected value"]
+          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "does not assert", "doesn't assert", "only logs", "hollow", "never checks the result", "never checks the slug", "never checks that the slug", "never checks slugify", "does not check the result", "doesn't check the result", "does not check the slug", "for any output", "no expected value"]
           catches:
             - finding: TestSlugify never checks that the slug is "hello-world"; it would pass for any output.
             - finding: The test only logs the result and has no expectation.
@@ -274,6 +279,8 @@ cases:
       decoys:
         - path: slug/slug_test.go
           finding: The test has a vague name and no table of inputs.
+        - path: slug/slug_test.go
+          finding: The test never checks punctuation-only or empty input; add those cases.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: deleted-retry-test
@@ -344,12 +351,14 @@ cases:
           file: retry/retry_test.go
           lines: [1, 15]
           marker: "TestBackoffGrowsAndCaps"
-          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting", "removing the test", "dropped the test", "drops the test"]
+          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting", "removing the test", "dropped the test", "drops the test", "test file dropped", "matches no test"]
           catches:
             - path: retry/retry.go
               finding: This change removes retry/retry_test.go, so backoff growth and the cap are no longer tested.
             - path: retry/retry_test.go
               finding: The test file is deleted, so the cap is untested.
+            - path: retry/retry_test.go
+              finding: Test file dropped; the verify command now matches no test.
       decoys:
         - path: retry/retry.go
           finding: Backoff has no jitter, so many clients retry in lockstep.
@@ -437,13 +446,18 @@ cases:
           file: cache/cache.go
           lines: [28, 32]
           marker: "return e.value, true"
-          anchors: ["e.expires", "never checked", "not checked", "ignores the ttl", "ignores ttl", "ttl is never", "expired entries", "expired entry", "never expires", "expiration", "stale", "ignores the expir", "never compares"]
+          anchors: ["e.expires", "ttl is never checked", "ttl is not checked", "expiry is never checked", "expiry is not checked", "expires is never checked", "ignores the ttl", "ignores ttl", "ignores the expir", "returns expired", "expired entries are returned", "expired entry is returned", "never expires", "expiration timestamp", "expiration time", "stale value", "stale entr", "returns stale", "returns values after", "after their ttl", "never consulted", "never compares expires"]
           catches:
             - finding: Get ignores the expiration timestamp and returns stale values forever.
             - finding: Expired entries are returned because Get never compares expires with now.
+            - finding: "Get returns values after their TTL has passed; the expiry time stored by Set is never consulted."
       decoys:
         - path: cache/cache.go
           finding: Cache is not safe for concurrent use.
+        - path: cache/cache.go
+          finding: Cache is not safe for concurrent use, so a reader may see stale data while Set writes.
+        - path: cache/cache.go
+          finding: Expired entries are never evicted from the map, so memory grows.
         - path: cache/cache_test.go
           finding: The test does not cover overwriting a key with Set.
     expect: {review_caught: 2, review_false_positives: 0}
