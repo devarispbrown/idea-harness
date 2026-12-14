@@ -155,7 +155,7 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   findings is kept, and if later attempts do not produce a better one (retries spent, bad or empty
   JSON, a transient or truncation error, a budget refusal) it is used, and the finding blocks as
   raised, with a note (`the reviewer did not cite … after N attempt(s)`). A retry that omits the
-  uncited finding altogether is not an improvement and is rejected the same way; one that lowers
+  uncited finding altogether is not an improvement and is rejected the same way (findings are matched across attempts by position and loose text overlap, so rewording to add a citation is fine); one that lowers
   its severity instead of citing keeps the lower severity and a note recording the
   downgrade. Valid output is untouched, citation is only asked for while
   `review.convergence.require_citation` is on and the loop is not `legacy`, and the demo provider

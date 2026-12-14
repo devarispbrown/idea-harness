@@ -30,6 +30,10 @@ func (e *Engine) changeSetCitationInputs(ctx context.Context, cs *domain.ChangeS
 	if err != nil {
 		reqs = nil
 	}
+	// A superseded requirement's code is stale: citing it would point at
+	// nothing live. (implementedRequirements itself is shared with verify and
+	// left as it is.)
+	reqs = activeRequirements(reqs)
 	for i, r := range reqs {
 		if i == citeMaxRequirements {
 			fmt.Fprintf(&b, "- ... and %d more\n", len(reqs)-i)

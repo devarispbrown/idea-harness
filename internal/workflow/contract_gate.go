@@ -3,6 +3,8 @@ package workflow
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/devarispbrown/idea-harness/internal/config"
@@ -68,22 +70,138 @@ type contractOutcome struct {
 	downgraded map[int]string // finding index -> severity it was raised at before the retry lowered it
 }
 
-// droppedOf lists the earlier uncited blocking findings that the output no
-// longer contains at any severity: a retry that omits a blocker instead of
-// citing it.
-func droppedOf(prior []roles.Uncited, obj map[string]any) []roles.Uncited {
-	var out []roles.Uncited
+// Pairing earlier findings with a retry's. A retry that adds a citation
+// rewords as it goes ("handler.go: the handler panics on an empty body" for
+// "The handler panics when the request body is empty"), so exact or
+// near-exact text cannot say whether a finding survived.
+const (
+	pairThreshold = 0.4  // token Jaccard needed to pair two findings by text
+	pairCategory  = 0.15 // bonus when the category matches too
+)
+
+type findingView struct {
+	sev, category string
+	toks          map[string]bool
+}
+
+var (
+	pairWord   = regexp.MustCompile(`[a-z][a-z0-9_]*`)
+	pairPath   = regexp.MustCompile(`[\w-]+(?:/[\w.-]+)+|\b[\w-]+\.[a-z]{1,5}\b`)
+	pairCode   = regexp.MustCompile(`(?i)\b(?:REQ|TASK|OBJ|MET)[- ]?\d+\b`)
+	pairNoise  = map[string]bool{"line": true, "file": true}
+	severities = map[string]int{"critical": 2, "high": 1}
+)
+
+// findingTokens normalises a finding's text: lowercase, with file paths, line
+// numbers and requirement codes -- the things a citation adds -- removed.
+func findingTokens(text string) map[string]bool {
+	text = strings.ToLower(text)
+	text = pairPath.ReplaceAllString(text, " ")
+	text = pairCode.ReplaceAllString(text, " ")
+	out := map[string]bool{}
+	for _, w := range pairWord.FindAllString(text, -1) {
+		if !pairNoise[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+func findingViews(obj map[string]any) []findingView {
 	items, _ := obj["findings"].([]any)
-	for _, p := range prior {
-		found := false
-		for _, it := range items {
-			m, _ := it.(map[string]any)
-			if text, _ := m["finding"].(string); strings.TrimSpace(text) != "" && similarJudgment(text, p.Finding) {
-				found = true
-				break
+	out := make([]findingView, len(items))
+	for i, it := range items {
+		m, _ := it.(map[string]any)
+		text, _ := m["finding"].(string)
+		out[i].toks = findingTokens(text)
+		out[i].sev, _ = m["severity"].(string)
+		out[i].category, _ = m["category"].(string)
+		out[i].category = strings.ToLower(strings.TrimSpace(out[i].category))
+	}
+	return out
+}
+
+func tokenJaccard(a, b map[string]bool) float64 {
+	if len(a) == 0 || len(b) == 0 {
+		return 0
+	}
+	inter := 0
+	for t := range a {
+		if b[t] {
+			inter++
+		}
+	}
+	return float64(inter) / float64(len(a)+len(b)-inter)
+}
+
+// pairFindings maps each earlier finding's index to its counterpart in the
+// retry: greedily by best text score (so a reorder pairs correctly), then, if
+// both lists are the same length, whatever is left by position.
+func pairFindings(prior, next []findingView) map[int]int {
+	type cand struct {
+		i, j  int
+		score float64
+	}
+	var cands []cand
+	for i := range prior {
+		for j := range next {
+			sc := tokenJaccard(prior[i].toks, next[j].toks)
+			if prior[i].category != "" && prior[i].category == next[j].category {
+				sc += pairCategory
+			}
+			if sc >= pairThreshold {
+				cands = append(cands, cand{i, j, sc})
 			}
 		}
-		if !found {
+	}
+	sort.SliceStable(cands, func(x, y int) bool { return cands[x].score > cands[y].score })
+	pairs := map[int]int{}
+	usedNext := map[int]bool{}
+	for _, c := range cands {
+		if _, ok := pairs[c.i]; ok || usedNext[c.j] {
+			continue
+		}
+		pairs[c.i], usedNext[c.j] = c.j, true
+	}
+	if len(prior) == len(next) {
+		j := 0
+		for i := range prior {
+			if _, ok := pairs[i]; ok {
+				continue
+			}
+			for usedNext[j] {
+				j++
+			}
+			pairs[i], usedNext[j] = j, true
+		}
+	}
+	return pairs
+}
+
+// atLeast counts findings at or above a blocking severity.
+func atLeast(vs []findingView, sev string) int {
+	n := 0
+	for _, v := range vs {
+		if severities[v.sev] >= severities[sev] && severities[v.sev] > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// droppedOf lists the earlier uncited blocking findings that a retry's output
+// no longer carries: with no counterpart in it, and with fewer findings at
+// that severity or higher than before. A retry that omits a blocker instead
+// of citing it has not fixed it.
+func droppedOf(prior []roles.Uncited, priorObj, obj map[string]any) []roles.Uncited {
+	pv, nv := findingViews(priorObj), findingViews(obj)
+	pairs := pairFindings(pv, nv)
+	var out []roles.Uncited
+	for _, p := range prior {
+		if _, ok := pairs[p.Index]; ok {
+			continue
+		}
+		if atLeast(nv, p.Severity) < atLeast(pv, p.Severity) {
 			out = append(out, p)
 		}
 	}
@@ -91,26 +209,17 @@ func droppedOf(prior []roles.Uncited, obj map[string]any) []roles.Uncited {
 }
 
 // downgradesOf finds findings in the accepted output that a retry lowered
-// from a blocking severity after the gate asked for a citation: the same
-// finding text, now not critical/high.
-func downgradesOf(prior []roles.Uncited, obj map[string]any) map[int]string {
-	if len(prior) == 0 {
+// from a blocking severity after the gate asked for a citation.
+func downgradesOf(prior []roles.Uncited, priorObj, obj map[string]any) map[int]string {
+	if len(prior) == 0 || priorObj == nil {
 		return nil
 	}
+	pv, nv := findingViews(priorObj), findingViews(obj)
+	pairs := pairFindings(pv, nv)
 	out := map[int]string{}
-	items, _ := obj["findings"].([]any)
-	for i, it := range items {
-		m, _ := it.(map[string]any)
-		sev, _ := m["severity"].(string)
-		if sev == "critical" || sev == "high" {
-			continue
-		}
-		text, _ := m["finding"].(string)
-		for _, p := range prior {
-			if strings.TrimSpace(text) != "" && similarJudgment(text, p.Finding) {
-				out[i] = p.Severity
-				break
-			}
+	for _, p := range prior {
+		if j, ok := pairs[p.Index]; ok && severities[nv[j].sev] == 0 {
+			out[j] = p.Severity
 		}
 	}
 	return out

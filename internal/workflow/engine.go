@@ -697,7 +697,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 			// improvement, so it is treated like any other unusable attempt.
 			var dropped []string
 			if len(res.Missing) == 0 && fallback != nil {
-				for _, d := range droppedOf(priorUncited, decoded.Valid) {
+				for _, d := range droppedOf(priorUncited, fallback.Valid, decoded.Valid) {
 					dropped = append(dropped, fmt.Sprintf("an earlier finding (%s: %q) is missing from your reply: keep it, and cite a file or requirement for it", d.Severity, d.Finding))
 				}
 			}
@@ -709,7 +709,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 					// Usable but for uncited blocking findings: remember it
 					// as the fallback, and ask again while attempts remain.
 					fallback, fallbackResp, fallbackRes = decoded, resp, res
-					priorUncited = append(priorUncited, res.Uncited...)
+					priorUncited = res.Uncited // the newest usable output is what a retry is compared to
 				}
 				if attempt < maxAttempts {
 					decoded = nil
@@ -769,7 +769,10 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	resultDigest := e.storeBlob(string(decoded.Raw))
 
 	if sink := contractOutcomeFrom(ctx); sink != nil {
-		down := downgradesOf(priorUncited, decoded.Valid)
+		var down map[int]string
+		if fallback != nil {
+			down = downgradesOf(priorUncited, fallback.Valid, decoded.Valid)
+		}
 		if len(acceptedRes.Uncited) > 0 || len(down) > 0 {
 			*sink = contractOutcome{attempts: attemptsMade, uncited: map[int]bool{}, downgraded: down}
 			for _, u := range acceptedRes.Uncited {

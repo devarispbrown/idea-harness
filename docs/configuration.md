@@ -1520,7 +1520,7 @@ budget check before each). What happens when they run out depends on the rule:
   is remembered, and if the retries do not produce a better one -- they run out, return bad or empty
   JSON, hit a transient or truncation error, or a budget refusal stops them -- that output is
   accepted and the uncited critical/high finding blocks as raised. A note on the finding says the
-  reviewer did not cite it after N attempt(s). A retry that omits the finding altogether is not an
+  reviewer did not cite it after N attempt(s). A retry that omits the finding altogether (findings are matched across attempts by position and loose text overlap, so rewording is fine) is not an
   improvement and is treated the same way. The correction asks only for a citation; if the reviewer
   lowers the severity instead, the finding keeps the lower severity and carries a note recording
   the downgrade.

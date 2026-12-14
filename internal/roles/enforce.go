@@ -78,6 +78,7 @@ type Uncited struct {
 	Index    int    // position in the findings array
 	Severity string // the severity it was raised at
 	Finding  string // its text, to recognise it in a retry
+	Category string // its category, a weaker hint for the same
 	Message  string // corrective instruction naming the finding
 }
 
@@ -121,7 +122,8 @@ func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) 
 			}
 			if !cited(m, rule) {
 				text, _ := m["finding"].(string)
-				res.Uncited = append(res.Uncited, Uncited{Index: i, Severity: sev, Finding: text, Message: fmt.Sprintf(
+				cat, _ := m["category"].(string)
+				res.Uncited = append(res.Uncited, Uncited{Index: i, Severity: sev, Finding: text, Category: cat, Message: fmt.Sprintf(
 					"finding %d (%s: %q) cites nothing usable: %s",
 					i+1, sev, snippet(text), citeHint(rule))})
 			}
