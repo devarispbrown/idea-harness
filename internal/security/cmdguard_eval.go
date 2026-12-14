@@ -73,7 +73,7 @@ func (c *guardRun) command(s string, depth int) {
 		first = false
 
 		c.envRepo = false
-		c.checkGitEnv(seg.words)
+		c.checkGitEnv(seg.words, hasGitWord(seg.words))
 		for _, w := range seg.words {
 			if !assignRe.MatchString(w.text) {
 				break
@@ -124,6 +124,9 @@ func (c *guardRun) command(s string, depth int) {
 			for _, sub := range r.subs {
 				c.sub(sub, depth+1)
 			}
+		}
+		for _, sub := range seg.bodySubs {
+			c.sub(sub, depth+1)
 		}
 		if name == "" {
 			continue
@@ -194,11 +197,11 @@ var assignRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
 // checkGitEnv refuses the environment forms of core.hooksPath:
 // GIT_CONFIG_KEY_n=core.hooksPath (with GIT_CONFIG_COUNT/VALUE_n) and
 // GIT_CONFIG_PARAMETERS. Leading assignments and export arguments are read.
-func (c *guardRun) checkGitEnv(ws []gword) {
+func (c *guardRun) checkGitEnv(ws []gword, gitCtx bool) {
 	for _, w := range ws {
 		if !assignRe.MatchString(w.text) {
-			if base(w.text) == "export" || w.text == "-x" {
-				continue
+			if gitCtx || base(w.text) == "export" || w.text == "-x" {
+				continue // a wrapper (env, sudo) or option between assignments
 			}
 			break
 		}
@@ -209,7 +212,22 @@ func (c *guardRun) checkGitEnv(ws []gword) {
 			c.block(RuleGitInternals, "setting core.hooksPath through the environment redirects git hooks to arbitrary code")
 			return
 		}
+		// A config file git is pointed at can set core.hooksPath or an alias;
+		// /dev/null (the usual way to ignore the user's config) is fine.
+		if gitCtx && (k == "GIT_CONFIG_GLOBAL" || k == "GIT_CONFIG_SYSTEM" || k == "GIT_CONFIG") && v != "" && v != "/dev/null" {
+			c.block(RuleGitInternals, k+" points git at a config file, which can redirect its hooks; use -c for a setting, or /dev/null to ignore the user's config")
+			return
+		}
 	}
+}
+
+func hasGitWord(ws []gword) bool {
+	for _, w := range ws {
+		if base(w.text) == "git" {
+			return true
+		}
+	}
+	return false
 }
 
 // sub judges a command string that runs in its own process or subshell
@@ -249,7 +267,11 @@ func maskData(s string) string {
 			atWord = false
 		case ch == '\'':
 			j := i + 1
+			ansi := i > 0 && b[i-1] == '$' // $'...' honours backslash escapes
 			for j < n && b[j] != '\'' {
+				if ansi && b[j] == '\\' {
+					j++
+				}
 				j++
 			}
 			blank(i, j+1)
@@ -621,7 +643,7 @@ func (c *guardRun) simple(name string, args []gword, seg gsegment, depth int) {
 		c.cd(name, args)
 		return
 	case "export", "declare", "typeset":
-		c.checkGitEnv(args)
+		c.checkGitEnv(args, true)
 		return
 	case "eval":
 		var parts []string
@@ -708,9 +730,20 @@ func (c *guardRun) simple(name string, args []gword, seg gsegment, depth int) {
 // downloader checks where curl and wget write: curl -o/--output, wget
 // -O/--output-document and -P/--directory-prefix.
 func (c *guardRun) downloader(name string, args []gword) {
-	shorts, longs, known := "o", []string{"output", "output-dir"}, curlLong
+	shorts, longs, known := "oDc", []string{"output", "output-dir", "dump-header", "trace", "trace-ascii", "cookie-jar", "stderr", "etag-save", "libcurl"}, curlLong
 	if name == "wget" {
-		shorts, longs, known = "OP", []string{"output-document", "directory-prefix"}, wgetLong
+		shorts, longs, known = "OPoa", []string{"output-document", "directory-prefix", "output-file", "append-output", "save-cookies"}, wgetLong
+	}
+	// curl -O/--remote-name and a plain wget save into the current
+	// directory, which may be .git/hooks after a cd.
+	var intoCwd bool
+	if name == "curl" {
+		intoCwd = hasShort(args, "O") || hasLong(args, "remote-name", curlLong) || hasLong(args, "remote-name-all", curlLong)
+	} else {
+		intoCwd = !(hasShort(args, "OP") || hasLong(args, "output-document", wgetLong) || hasLong(args, "directory-prefix", wgetLong))
+	}
+	if intoCwd && c.cwd != "" {
+		c.checkWriteTarget(gword{text: c.cwd}, name+" saving into the current directory")
 	}
 	for k, a := range args {
 		t := a.text
@@ -1012,8 +1045,8 @@ var (
 	resetLong    = []string{"hard", "soft", "mixed", "merge", "keep", "patch", "quiet", "no-quiet", "recurse-submodules", "no-recurse-submodules", "pathspec-from-file", "pathspec-file-nul"}
 	cleanLong    = []string{"force", "dry-run", "interactive", "quiet"}
 	branchLong   = []string{"delete", "force", "move", "copy", "list", "show-current", "verbose", "quiet", "track", "no-track", "set-upstream-to", "unset-upstream", "edit-description", "contains", "no-contains", "merged", "no-merged", "sort", "format", "points-at", "all", "remotes", "create-reflog", "color", "no-color", "column", "no-column", "ignore-case", "omit-empty", "abbrev", "no-abbrev"}
-	curlLong     = []string{"output", "output-dir", "remote-name", "remote-name-all", "silent", "show-error", "fail", "location", "header", "data", "user", "request", "insecure", "verbose", "head", "include", "max-time", "retry", "proxy", "cookie", "cookie-jar", "upload-file", "form", "get", "compressed", "create-dirs", "connect-timeout"}
-	wgetLong     = []string{"output-document", "directory-prefix", "output-file", "quiet", "verbose", "continue", "timestamping", "no-clobber", "tries", "timeout", "user", "password", "header", "no-check-certificate", "recursive", "mirror", "spider"}
+	curlLong     = []string{"output", "output-dir", "dump-header", "trace", "trace-ascii", "cookie-jar", "stderr", "etag-save", "libcurl", "remote-name", "remote-name-all", "silent", "show-error", "fail", "location", "header", "data", "user", "request", "insecure", "verbose", "head", "include", "max-time", "retry", "proxy", "cookie", "cookie-jar", "upload-file", "form", "get", "compressed", "create-dirs", "connect-timeout"}
+	wgetLong     = []string{"output-document", "directory-prefix", "output-file", "append-output", "save-cookies", "save-headers", "quiet", "verbose", "continue", "timestamping", "no-clobber", "tries", "timeout", "user", "password", "header", "no-check-certificate", "recursive", "mirror", "spider"}
 	configLong   = []string{"get", "get-all", "get-regexp", "unset", "unset-all", "add", "replace-all", "list", "global", "system", "local", "worktree", "file", "bool", "int", "null", "edit"}
 	checkoutLong = []string{"force", "ours", "theirs", "merge", "quiet", "progress", "no-progress", "detach", "patch", "orphan", "track", "no-track", "guess", "no-guess", "overwrite-ignore", "recurse-submodules", "conflict", "ignore-skip-worktree-bits", "pathspec-from-file", "force-create", "create", "discard-changes"}
 )
@@ -1411,37 +1444,74 @@ loop:
 // judged again after the tokenizer has removed them, and the loop form
 // (while true; do :& done) is recognised on the tokenized command line.
 func forkBomb(s string) bool {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if !isGuardSpace(s[i]) && s[i] != '\n' {
-			b.WriteByte(s[i])
-		}
-	}
-	t := b.String()
+	t := collapseSpace(s)
 	for from := 0; ; {
-		i := strings.Index(t[from:], "(){")
+		i := strings.Index(t[from:], "()")
 		if i < 0 {
 			return false
 		}
 		i += from
-		j := i
-		for j > 0 && (isIdentStart(t[j-1]) || t[j-1] == ':' || (t[j-1] >= '0' && t[j-1] <= '9')) {
-			j--
+		from = i + 2
+		j := i + 2
+		for j < len(t) && t[j] == ' ' {
+			j++
 		}
-		name := t[j:i]
-		if name != "" {
-			body := t[i+3:]
-			if end := strings.Index(body, "}"); end >= 0 {
-				body = body[:end]
-			}
-			// The body re-invokes the function in the background, directly
-			// (f&) or through a pipe (f|f&).
-			if callsInBackground(body, name) {
-				return true
-			}
+		if j >= len(t) || t[j] != '{' {
+			continue
 		}
-		from = i + 3
+		// The function name is the word right before ().
+		k := i
+		for k > 0 && isForkNameChar(t[k-1]) {
+			k--
+		}
+		name := t[k:i]
+		if name == "" {
+			continue
+		}
+		// Its body, to the matching brace.
+		depth, end := 0, j
+		for end < len(t) {
+			if t[end] == '{' {
+				depth++
+			} else if t[end] == '}' {
+				depth--
+				if depth == 0 {
+					break
+				}
+			}
+			end++
+		}
+		body := t[j+1 : min(end, len(t))]
+		body = forkOpSpace.ReplaceAllString(body, "$1")
+		if callsInBackground(body, name) {
+			return true
+		}
 	}
+}
+
+var forkOpSpace = regexp.MustCompile(` ?([|&]) ?`)
+
+func isForkNameChar(b byte) bool {
+	return isIdentStart(b) || b == ':' || b == '.' || b == '-' || (b >= '0' && b <= '9')
+}
+
+// collapseSpace turns every run of blanks and newlines into one space, so the
+// word before a function definition is not glued to the token before it.
+func collapseSpace(s string) string {
+	var b strings.Builder
+	space := false
+	for i := 0; i < len(s); i++ {
+		if isGuardSpace(s[i]) || s[i] == '\n' {
+			space = true
+			continue
+		}
+		if space && b.Len() > 0 {
+			b.WriteByte(' ')
+		}
+		space = false
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
 
 // String lets a verdict print as its reason.
@@ -1463,7 +1533,7 @@ func callsInBackground(body, name string) bool {
 		}
 		i += from
 		from = i + 1
-		if i > 0 && (isIdentStart(body[i-1]) || body[i-1] == ':' || (body[i-1] >= '0' && body[i-1] <= '9')) {
+		if i > 0 && isForkNameChar(body[i-1]) {
 			continue
 		}
 		after := body[i+len(name):]

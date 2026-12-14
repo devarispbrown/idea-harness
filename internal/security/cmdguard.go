@@ -142,6 +142,10 @@ type gsegment struct {
 	words    []gword
 	redirOut []gword // targets of > >> >| &>
 	heredocs []string
+	// bodySubs are the $(...) and `...` substitutions in the bodies of
+	// unquoted heredocs: the shell runs them whatever program reads the
+	// heredoc.
+	bodySubs []string
 }
 
 func isGuardSpace(r byte) bool { return r == ' ' || r == '\t' || r == '\r' }
@@ -159,9 +163,10 @@ func tokenize(s string) []gsegment {
 	have := false // a word is in progress (so "" counts as a word)
 	var pendingRedir bool
 	type heredoc struct {
-		delim string
-		strip bool
-		seg   int
+		delim  string
+		strip  bool
+		quoted bool // <<'EOF' or <<\EOF: the body is data, nothing expands
+		seg    int
 	}
 	var pending []heredoc
 	n := len(s)
@@ -382,6 +387,9 @@ func tokenize(s string) []gsegment {
 					}
 					if h.seg < len(segs) {
 						segs[h.seg].heredocs = append(segs[h.seg].heredocs, body.String())
+						if !h.quoted {
+							segs[h.seg].bodySubs = append(segs[h.seg].bodySubs, extractSubs(body.String())...)
+						}
 					}
 				}
 				pending = nil
@@ -458,15 +466,18 @@ func tokenize(s string) []gsegment {
 						i++
 					}
 					var d strings.Builder
+					quoted := false
 					for i < n && !isGuardSpace(s[i]) && !strings.ContainsRune("\n;|&()<>", rune(s[i])) {
 						if s[i] != '\'' && s[i] != '"' && s[i] != '\\' {
 							d.WriteByte(s[i])
+						} else {
+							quoted = true
 						}
 						i++
 					}
 					// The heredoc attaches to the segment being built, which
 					// is appended on the next endSeg; its index is len(segs).
-					pending = append(pending, heredoc{delim: d.String(), strip: strip, seg: len(segs)})
+					pending = append(pending, heredoc{delim: d.String(), strip: strip, quoted: quoted, seg: len(segs)})
 					cur.heredocs = append(cur.heredocs, "")
 				default:
 					i++
@@ -523,6 +534,57 @@ func tokenize(s string) []gsegment {
 		segs[k].heredocs = keep
 	}
 	return segs
+}
+
+// extractSubs returns the text of the $(...) and backtick substitutions in
+// an unquoted heredoc body.
+func extractSubs(body string) []string {
+	var out []string
+	n := len(body)
+	for i := 0; i < n; i++ {
+		switch body[i] {
+		case '\\':
+			i++
+		case '$':
+			if i+1 < n && body[i+1] == '(' {
+				depth, j := 1, i+2
+				for j < n && depth > 0 {
+					switch body[j] {
+					case '(':
+						depth++
+					case ')':
+						depth--
+					case '\\':
+						j++
+					}
+					j++
+				}
+				end := j
+				if depth == 0 {
+					end = j - 1
+				}
+				if end > n {
+					end = n
+				}
+				out = append(out, body[i+2:end])
+				i = j - 1
+			}
+		case '`':
+			j := i + 1
+			for j < n && body[j] != '`' {
+				if body[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j > n {
+				j = n
+			}
+			out = append(out, body[i+1:j])
+			i = j
+		}
+	}
+	return out
 }
 
 // ansiEscape decodes the escape after a backslash in $'...' and reports how

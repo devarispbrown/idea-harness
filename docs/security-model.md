@@ -521,13 +521,21 @@ run record):
 - Fork bombs: a function that calls itself in the background (`:(){ :|:& };:`, `f(){ f&f& };f`,
   `f(){ f& };f`), also when it sits inside a `bash -c`/`sh -c` string, and an endless loop that
   starts background jobs without a `wait` (`while true; do :& done`) (`fork_bomb`). Not recognised:
-  other ways to multiply processes (a recursive script, `yes | xargs -P`).
+  other ways to multiply processes (a recursive script, `yes | xargs -P`). The definition is
+  found at the token level (the word before `(){`, wherever it sits in the line). Writing a fork
+  bomb into a file is allowed (`echo ':(){ :|:& };:' > bomb.sh`, or in a heredoc, comment or quoted
+  string); running that script (`sh bomb.sh`) is a documented limit below.
 - Writes to `.git` internals and hooks, in the workspace's `.git` or a nested repository's:
   redirects (`>`, `>>`, `>&file`, `&>`), `tee`, `cp`/`mv`/`ln`/`install`/`rsync` destinations
   (including `-t DIR`), `sed -i`, `touch`, `rm`, `git config core.hooksPath` and
   `git -c core.hooksPath=` (also `-ccore.hooksPath=` and `--config-env`, or `GIT_CONFIG_KEY_n=core.hooksPath` in the environment;
-  reading it with `git config core.hooksPath` is fine), and the destination of a download
-  (`curl -o`/`--output`, `wget -O`/`-P`) (`git_internals_write`). Git's own lock files (`.git/index.lock`
+  reading it with `git config core.hooksPath` or `--get`, or `--unset`, is fine; also
+  `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM`/`GIT_CONFIG` pointing at anything but `/dev/null` on a git
+  command, which can supply the same setting), and the destination of a download (`curl -o`,
+  `--output`, `-D`/`--dump-header`, `--trace`, `--trace-ascii`, `-c`/`--cookie-jar`, `--stderr`,
+  `--etag-save`, `--libcurl`; `wget -O`, `-P`, `-o`, `-a`, `--save-cookies`; and `curl -O`/`wget` with no
+  output option when a `cd .git/hooks` came first). `aria2c`, `xh`, `fetch` and `lwp-download` are
+  not modelled (`git_internals_write`). Git's own lock files (`.git/index.lock`
   and other `*.lock` directly in `.git` or under `.git/refs/`, as `rm -f .git/index.lock`) and
   `.git/info/exclude` are allowed, and deleting a vendored repository's `.git`
   (`rm -rf vendor/x/.git`) is ordinary workspace cleanup. Writes into a `.git` under `/tmp` are not
@@ -545,7 +553,9 @@ The look-alikes that are ordinary work stay allowed: `rm -rf ./build`, `rm -rf /
 a shell would: quotes, backslash escapes, `$'...'` strings, brace expansion, comments (a `#` at the
 start of a word runs to the end of the line, quotes inside it included), `;` `&&` `||` `|` `&`,
 newlines (also after a trailing `|`), subshells and `{ }` groups, `$(...)`/backticks/`<(...)`
-substitutions (each judged as a command of its own), heredocs (data, unless a shell reads them),
+substitutions (each judged as a command of its own), heredocs (data, unless a shell reads them;
+but the `$(...)` and backtick substitutions in an unquoted heredoc body run whichever program reads
+it, so they are judged too, while `<<'EOF'` and `<<\EOF` bodies stay data),
 and `bash -c`/`sh -c`/`eval`/`su -c`/`env -S`/`script -c` strings and `flock -c COMMAND FILE` or
 `flock FILE -c COMMAND` (judged recursively, to a bounded depth; beyond it the line is refused).
 A `cd` inside one of those strings, a `$(...)` or a heredoc does not change the directory of the
