@@ -472,8 +472,20 @@ with no file (missing code) is found by its anchors alone. Rules that keep the s
   is critical or high. On a control, every non-advisory medium-or-worse finding is a **false
   positive**; on a case with defects, one that matches nothing is *unexplained* (it may be a real
   defect the case did not plant) and is not scored against.
-- Each case's anchors are kept specific by `decoys` in the suite: plausible findings about the same
-  files that are not about the planted defect, which a test requires *not* to match.
+- A finding is "about" a file when its `path` is that file **or its text names the file's full path**
+  (a finding filed under `retry/retry.go` that says "this change removes `retry/retry_test.go`" is
+  about the deleted test). Anchors are compared with whitespace around operators removed
+  (`i <= start + size` matches `i<=start+size`).
+- The rendered diff carries no line numbers, so a finding often has none. Each defect therefore
+  lists `catches` (several natural, line-less phrasings that a test requires to be credited) next to
+  `decoys` (plausible findings about the same files that are not about the defect, which a test
+  requires *not* to match). Together they keep the anchors as wide as is fair and no wider.
+- A finding about a missed defect's file that does not locate it (no line near it, no anchor) is not
+  credited, but is reported as *missed (right file, not located)*, so a reviewer that is looking in
+  the right place is distinguishable from one that is not. If a real model's finding lands there,
+  read it: it may only be phrased in words no anchor covers.
+- When a finding matches several defects equally it goes to one no other finding has been credited
+  to yet, so two tied findings catch two defects.
 - A case whose review errors is scored as having caught nothing, so an unreliable model cannot look
   better by failing on the hard ones; an errored *control* is **unscored** (no findings is not
   evidence of no false positives) and is left out of the control counts.
@@ -490,9 +502,13 @@ The report adds, to the usual aggregate and per-case tables, recall per defect c
 would-block), one row per case with its false positives and cost, one row per planted defect with
 the finding that caught it (or **missed**), and any control false positives verbatim. A saved
 baseline regresses when a case catches fewer defects (`review_caught`), blocks fewer
-(`review_blocked`), or draws more false positives (`review_false_positives`). Comparing against a
-baseline that shares no case with the run is an error, not a pass. The CLI progress line and the
-scheduled eval's summary report recall too.
+(`review_blocked`), draws more false positives on a control (`review_false_positives`) or more
+unexplained findings on a planted case (`review_unexplained`). A `--baseline` of the wrong kind
+(scripted against `--model`) or sharing no case with the run is refused **before** the run starts,
+so a paid run is never wasted on it; and if the comparison fails after a run anyway, the
+`--json-out`/`--md-out` reports are written first and the error returned after. The scheduled
+eval's summary says "baseline not compared" rather than reading as no regressions. The CLI progress
+line and the scheduled summary report recall too.
 
 ```bash
 # Scripted (no model): checks the scoring and the review pipeline around the model, not the model.

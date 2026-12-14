@@ -119,16 +119,28 @@ func cmdEval(a cmdArgs, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stderr, muted("no --model: running the scripted provider (deterministic, no model calls); pass --model provider/model to measure a real one"))
 	}
 
+	// A baseline that cannot be compared with this run (a scripted one against
+	// a real model, or one that shares no case) is refused before anything is
+	// spent, not discovered after a paid run.
+	if base != nil {
+		if err := eval.CheckBaseline(base, suite, opts.Model); err != nil {
+			return fmt.Errorf("--baseline: %w", err)
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	rep, err := eval.Run(ctx, opts)
 	if err != nil {
 		return err
 	}
+	// The reports are written even when the comparison fails: the run is the
+	// expensive part and must never be lost to a bookkeeping error.
+	var compareErr error
 	if base != nil {
 		rep.Baseline = a.flags.value("--baseline")
-		if rep.Regressions, err = eval.Compare(base, rep); err != nil {
-			return err
+		if rep.Regressions, compareErr = eval.Compare(base, rep); compareErr != nil {
+			fmt.Fprintln(stderr, warn("could not compare with the baseline: "+compareErr.Error()))
 		}
 	}
 
@@ -144,6 +156,9 @@ func cmdEval(a cmdArgs, stdout, stderr io.Writer) error {
 	}
 	if err := rep.WriteMarkdown(stdout); err != nil {
 		return err
+	}
+	if compareErr != nil {
+		return compareErr
 	}
 	if rep.Failed() {
 		return errors.New(failureSummary(rep))

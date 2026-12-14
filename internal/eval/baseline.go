@@ -10,6 +10,31 @@ type Regression struct {
 	Current  string `json:"current"`
 }
 
+// CheckBaseline says, before a run starts, whether a run of suite (against
+// model, "" for the scripted provider) could be compared with base: the
+// baseline must be the same kind of run and share at least one case with the
+// suite. Compare enforces the same after the fact; this is for refusing a
+// paid run that could never be compared.
+func CheckBaseline(base *Report, suite Suite, model string) error {
+	provider := "scripted"
+	if model != "" {
+		provider = "real"
+	}
+	if base.Provider != provider {
+		return fmt.Errorf("the baseline is a %s run and this will be a %s run; compare like with like", base.Provider, provider)
+	}
+	have := make(map[string]bool, len(base.Cases))
+	for _, c := range base.Cases {
+		have[c.Name] = true
+	}
+	for _, c := range suite.Cases {
+		if have[c.Name] {
+			return nil
+		}
+	}
+	return fmt.Errorf("the baseline has none of this run's %d case(s) (it has %d); there is nothing to compare", len(suite.Cases), len(base.Cases))
+}
+
 // CostRegressionRatio is how much more a case may cost than its baseline
 // before it counts as a regression. Real-model spend varies run to run, so
 // only a clear jump is flagged; a scripted run costs nothing either way.
@@ -83,6 +108,9 @@ func Compare(base, cur *Report) ([]Regression, error) {
 			}
 			if c.Review.Blocked < b.Review.Blocked {
 				add(c.Name, "review_blocked", b.Review.Blocked, c.Review.Blocked)
+			}
+			if !c.Review.Control && len(c.Review.Extras) > len(b.Review.Extras) {
+				add(c.Name, "review_unexplained", len(b.Review.Extras), len(c.Review.Extras))
 			}
 			if c.Review.FalsePositives > b.Review.FalsePositives {
 				add(c.Name, "review_false_positives", b.Review.FalsePositives, c.Review.FalsePositives)

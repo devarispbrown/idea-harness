@@ -326,6 +326,7 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	if ra := a.Review; ra != nil {
 		row("planted defects caught", frac(ra.Caught, ra.Planted))
 		row("planted defects that would block approval", frac(ra.Blocked, ra.Planted))
+		row("unexplained findings on planted-defect cases", fmt.Sprint(ra.Extras))
 		row("false positives on clean controls", fmt.Sprintf("%d (%s flagged)", ra.FalsePositives, frac(ra.ControlsFlagged, ra.Controls)))
 	}
 	row("errors", fmt.Sprint(a.Errors))

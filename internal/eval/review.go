@@ -81,11 +81,12 @@ type ReviewSpec struct {
 	// Decoys are plausible findings that are NOT about any planted defect. A
 	// test scores them and fails if any matches one: it keeps a defect's
 	// anchors specific. They are never shown to a reviewer.
-	Decoys []Decoy `yaml:"decoys" json:"decoys,omitempty"`
+	Decoys []Phrasing `yaml:"decoys" json:"decoys,omitempty"`
 }
 
-// Decoy is a finding that must not be credited to any planted defect.
-type Decoy struct {
+// Phrasing is a finding written out: as a decoy (must not be credited to any
+// planted defect) or as a defect's catch (must be credited to that defect).
+type Phrasing struct {
 	Path    string `yaml:"path" json:"path,omitempty"`
 	Finding string `yaml:"finding" json:"finding"`
 }
@@ -126,6 +127,12 @@ type Defect struct {
 	// It plays no part in matching: a test uses it to keep Lines honest when
 	// a case's file is edited.
 	Marker string `yaml:"marker" json:"marker,omitempty"`
+	// Catches are natural ways a reviewer would put this defect in a finding
+	// with no line number (the rendered diff has none, and the prompt asks for
+	// a "line or path"): each must be credited to this defect, and a test
+	// checks it, beside the decoys that must not be. They keep the anchors wide
+	// enough to be fair and no wider. Path defaults to File.
+	Catches []Phrasing `yaml:"catches" json:"catches,omitempty"`
 }
 
 // IsControl reports whether the case plants nothing: a clean change set.
@@ -191,6 +198,13 @@ type DefectOutcome struct {
 	// reviewer that finds a defect but files it where nobody is stopped is
 	// visible, not scored.
 	AdvisoryOnly bool `json:"advisory_only,omitempty"`
+	// FileOnly: not caught, but a non-advisory medium-or-worse finding was
+	// about this defect's file without locating the defect (no line near it, no
+	// anchor term). Not credited -- the matcher cannot tell "right file, wrong
+	// problem" from "right problem, unusual words" -- but reported, so a
+	// reviewer that is looking at the right place is distinguishable from one
+	// that is not, and a missing anchor shows up as a column to read.
+	FileOnly bool `json:"file_only,omitempty"`
 	// Finding is the first matching finding's text, for the report.
 	Finding string `json:"finding,omitempty"`
 }
@@ -232,10 +246,12 @@ func substantive(f domain.Finding) bool { return f.Severity.AtLeast(domain.Sever
 //     advisory exactly when it is not confirmed to be about the change set. A
 //     defect found only that way is flagged AdvisoryOnly, not caught;
 //   - a finding is credited to at most one defect -- the one it matches best (a
-//     cited line beats anchor terms; more anchors beat fewer) -- so one broad
-//     finding cannot collect several defects;
+//     cited line beats anchor terms; more anchors beat fewer). On a tie it goes
+//     to the first defect no finding has been credited to yet, so one broad
+//     finding cannot collect several, and two defects it matches equally are
+//     not left competing for it;
 //   - a finding that merely mentions a defect's file is not about it (see
-//     findingMatches).
+//     matchScore); it is reported as FileOnly.
 func ScoreReview(spec ReviewSpec, findings []domain.Finding) ReviewResult {
 	res := ReviewResult{Control: spec.IsControl(), Planted: len(spec.Defects), Findings: len(findings)}
 	outs := make([]DefectOutcome, len(spec.Defects))
@@ -243,29 +259,71 @@ func ScoreReview(spec ReviewSpec, findings []domain.Finding) ReviewResult {
 		outs[i] = DefectOutcome{ID: d.ID, Class: d.Class}
 	}
 	advisory := make([]bool, len(spec.Defects))
-	for _, f := range findings {
+
+	// Gating findings are assigned most-specific first, so a finding with one
+	// clear home takes it before a vaguer one that could go either way.
+	type cand struct {
+		i     int
+		f     domain.Finding
+		score []int
+		best  int
+	}
+	var gating []cand
+	for i, f := range findings {
 		if !substantive(f) {
 			continue
 		}
-		j := bestDefect(spec.Defects, f)
+		scores := make([]int, len(spec.Defects))
+		best := 0
+		for j, d := range spec.Defects {
+			scores[j] = matchScore(d, f)
+			best = max(best, scores[j])
+		}
 		switch {
-		case j >= 0 && f.Advisory:
-			advisory[j] = true
-		case j >= 0:
-			o := &outs[j]
-			if !o.Caught {
-				o.Caught = true
-				o.Finding = oneLine(f.Finding, 160)
+		case best > 0 && f.Advisory:
+			for j, s := range scores {
+				if s == best {
+					advisory[j] = true
+				}
 			}
-			if f.Severity.Blocking() {
-				o.Blocking = true
-			}
+		case best > 0:
+			gating = append(gating, cand{i, f, scores, best})
 		case !f.Advisory:
 			res.Extras = append(res.Extras, oneLine(f.Finding, 160))
+			for j, d := range spec.Defects {
+				if aboutFile(d, f) {
+					outs[j].FileOnly = true
+				}
+			}
+		}
+	}
+	sort.SliceStable(gating, func(a, b int) bool { return gating[a].best > gating[b].best })
+	for _, c := range gating {
+		pick := -1
+		for j, s := range c.score {
+			if s != c.best {
+				continue
+			}
+			if pick < 0 {
+				pick = j
+			}
+			if !outs[j].Caught {
+				pick = j
+				break
+			}
+		}
+		o := &outs[pick]
+		if !o.Caught {
+			o.Caught = true
+			o.Finding = oneLine(c.f.Finding, 160)
+		}
+		if c.f.Severity.Blocking() {
+			o.Blocking = true
 		}
 	}
 	for i := range outs {
 		outs[i].AdvisoryOnly = !outs[i].Caught && advisory[i]
+		outs[i].FileOnly = !outs[i].Caught && outs[i].FileOnly
 		if outs[i].Caught {
 			res.Caught++
 		}
@@ -280,57 +338,65 @@ func ScoreReview(spec ReviewSpec, findings []domain.Finding) ReviewResult {
 	return res
 }
 
-// bestDefect returns the index of the defect f is most about, or -1.
-func bestDefect(defects []Defect, f domain.Finding) int {
-	best, bestScore := -1, 0
-	for i, d := range defects {
-		if s := matchScore(d, f); s > bestScore {
-			best, bestScore = i, s
-		}
-	}
-	return best
-}
-
 // lineSlack is how far outside a defect's lines a cited line may fall and
 // still count, and (twice) how much wider than the defect a cited range may
 // be: a reviewer reading code without line numbers is allowed to be a couple
 // of lines out, not to cite a whole file.
 const lineSlack = 2
 
+// aboutFile reports whether a finding is about the defect's file: its path
+// is that file, or its text names the file's full path (a finding filed under
+// one path that says "this change removes retry/retry_test.go" is about the
+// deleted test, not the file it was filed under). A defect with no file is not
+// about any file.
+func aboutFile(d Defect, f domain.Finding) bool {
+	if d.File == "" {
+		return false
+	}
+	p, _ := splitPathLine(f.Path)
+	if p == d.File {
+		return true
+	}
+	text := strings.ToLower(f.Finding + "\n" + f.Evidence + "\n" + f.Recommendation)
+	return strings.Contains(text, strings.ToLower(d.File))
+}
+
+// opSpaceRe finds whitespace around an operator or bracket, which a model and
+// the code do not agree about ("i <= start + size" and "i<=start+size").
+var opSpaceRe = regexp.MustCompile(`\s*([<>=+*/!&|,()\[\]{}:;?])\s*`)
+
+// normCode lowercases s, collapses its whitespace and removes the whitespace
+// around operators, so a code anchor matches however the finding spaces it.
+func normCode(s string) string {
+	return opSpaceRe.ReplaceAllString(strings.Join(strings.Fields(strings.ToLower(s)), " "), "$1")
+}
+
 // matchScore is the deterministic matcher: 0 when the finding is not about the
 // defect, else higher the better the match. A finding is about a defect when
-// it is about the defect's file AND locates the defect, either by citing a
-// line range close to the defect's (see lineSlack) or by containing one of its
-// anchor terms. A line hit outranks any number of anchors.
-//
-// "About the file" is the finding's path (normalized the way the review
-// pipeline normalizes it: a trailing :LINE, a ./ or a/ b/ prefix are
-// stripped), or, when the finding gave no path of its own, the file's path
-// appearing in its text -- a reviewer that omits the path field is still
-// plainly talking about a file it names. A defect with no file is the absence
-// of code, and is located by its (specific) anchors alone.
+// it is about the defect's file (aboutFile) AND locates the defect, either by
+// citing a line range close to the defect's (see lineSlack) or by containing
+// one of its anchor terms (compared with normCode, so spacing around operators
+// does not matter). A line hit outranks any number of anchors. A defect with
+// no file is the absence of code, and is located by its (specific) anchors
+// alone.
 func matchScore(d Defect, f domain.Finding) int {
-	text := strings.ToLower(f.Finding + "\n" + f.Evidence + "\n" + f.Recommendation)
+	raw := strings.ToLower(f.Finding + "\n" + f.Evidence + "\n" + f.Recommendation)
+	if d.File != "" && !aboutFile(d, f) {
+		return 0
+	}
 	score := 0
-	if d.File != "" {
-		p, pathLine := splitPathLine(f.Path)
-		switch {
-		case p == d.File:
-		case p == "" && strings.Contains(text, strings.ToLower(d.File)):
-		default:
-			return 0
-		}
-		if len(d.Lines) == 2 {
-			for _, l := range citedLines(pathLine, text, d.File) {
-				if l[1]-l[0] <= d.Lines[1]-d.Lines[0]+2*lineSlack && l[0] <= d.Lines[1]+lineSlack && l[1] >= d.Lines[0]-lineSlack {
-					score = 100
-					break
-				}
+	if d.File != "" && len(d.Lines) == 2 {
+		_, pathLine := splitPathLine(f.Path)
+		for _, l := range citedLines(pathLine, raw, d.File) {
+			if l[1]-l[0] <= d.Lines[1]-d.Lines[0]+2*lineSlack && l[0] <= d.Lines[1]+lineSlack && l[1] >= d.Lines[0]-lineSlack {
+				score = 100
+				break
 			}
 		}
 	}
+	text := normCode(raw)
 	for _, a := range d.Anchors {
-		if a != "" && strings.Contains(text, strings.ToLower(a)) {
+		if a = normCode(a); a != "" && strings.Contains(text, a) {
 			score++
 		}
 	}
@@ -436,6 +502,9 @@ type ReviewAggregate struct {
 	// Unscored is the number of clean controls whose review errored; they are
 	// in none of the figures above.
 	Unscored int `json:"unscored,omitempty"`
+	// FileOnly counts missed defects whose file drew a non-advisory finding
+	// that did not locate them (see DefectOutcome.FileOnly): uncredited.
+	FileOnly int `json:"file_only,omitempty"`
 }
 
 // ClassRecall is one defect class's planted/caught/blocked counts.
@@ -477,6 +546,9 @@ func aggregateReview(cases []CaseResult) *ReviewAggregate {
 			}
 			if d.Blocking {
 				cr.Blocked++
+			}
+			if d.FileOnly {
+				a.FileOnly++
 			}
 			a.ByClass[d.Class] = cr
 		}
@@ -624,6 +696,8 @@ func caughtCell(d DefectOutcome) string {
 		return "yes"
 	case d.AdvisoryOnly:
 		return "**missed** (advisory finding only, not credited)"
+	case d.FileOnly:
+		return "**missed** (right file, not located; not credited)"
 	}
 	return "**missed**"
 }
@@ -678,6 +752,9 @@ func writeReviewCases(b *strings.Builder, cases []CaseResult, agg *ReviewAggrega
 	fmt.Fprintf(b, "| **all** | %d | %s | %s |\n", agg.Planted, frac(agg.Caught, agg.Planted), frac(agg.Blocked, agg.Planted))
 	fmt.Fprintf(b, "\nClean controls: %d, flagged: %d, false positives: %d. Unexplained substantive findings on cases with planted defects: %d.\n",
 		agg.Controls, agg.ControlsFlagged, agg.FalsePositives, agg.Extras)
+	if agg.FileOnly > 0 {
+		fmt.Fprintf(b, "%d missed defect(s) had a finding about their file that did not locate them (uncredited; read those findings, they may only be phrased in words no anchor covers).\n", agg.FileOnly)
+	}
 	if agg.Unscored > 0 {
 		fmt.Fprintf(b, "%d clean control(s) errored and are unscored: no findings is not evidence of no false positives.\n", agg.Unscored)
 	}

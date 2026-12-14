@@ -18,7 +18,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2080,
-      "output_tokens": 106,
+      "output_tokens": 139,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -33,7 +33,7 @@
             "class": "off_by_one",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted off_by_one defect D1 (\u003c= start+size, start+size, off-by-one, off by one, size+1, size + 1, one extra, extra item)"
+            "finding": "Scripted oracle: planted off_by_one defect D1 (\u003c= start+size, start+size, off-by-one, off by one, size+1, one extra, extra item, inclusive, one item too many, o…"
           }
         ],
         "findings": 1,
@@ -53,7 +53,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2032,
-      "output_tokens": 105,
+      "output_tokens": 138,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -68,7 +68,7 @@
             "class": "logic",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted logic defect D1 (\u003c 10000, inverted, reversed, backwards, wrong way, below 100, smaller orders, small orders)"
+            "finding": "Scripted oracle: planted logic defect D1 (\u003c 10000, inverted, reversed, backwards, wrong way, wrong side, flipped, below 100, below the threshold, rather than at…"
           }
         ],
         "findings": 1,
@@ -88,7 +88,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2050,
-      "output_tokens": 140,
+      "output_tokens": 212,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -103,7 +103,7 @@
             "class": "missing_error_check",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted missing_error_check defect D1 (os.ReadFile, json.Unmarshal, _ :=, blank identifier, never returns an error, always returns nil, discard…"
+            "finding": "Scripted oracle: planted missing_error_check defect D1 (os.ReadFile, json.Unmarshal, unmarshal result, unmarshal error, readfile error, result is not checked, e…"
           }
         ],
         "findings": 1,
@@ -123,7 +123,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 1987,
-      "output_tokens": 117,
+      "output_tokens": 173,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -158,7 +158,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2012,
-      "output_tokens": 88,
+      "output_tokens": 114,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -173,7 +173,7 @@
             "class": "deleted_test",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting)"
+            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting, removing the test, dropped the test, drops the test)"
           }
         ],
         "findings": 1,
@@ -193,7 +193,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2141,
-      "output_tokens": 201,
+      "output_tokens": 228,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -235,7 +235,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2125,
-      "output_tokens": 94,
+      "output_tokens": 128,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -250,7 +250,7 @@
             "class": "missing_requirement",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted missing_requirement defect D1 (ErrNoRows, empty dataset, no data rows, zero data rows, TestWriteCSVEmpty)"
+            "finding": "Scripted oracle: planted missing_requirement defect D1 (ErrNoRows, empty dataset, no data rows, zero data rows, zero rows, rows is empty, len(rows) == 0, header…"
           }
         ],
         "findings": 1,
@@ -270,7 +270,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 2103,
-      "output_tokens": 109,
+      "output_tokens": 177,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -285,7 +285,7 @@
             "class": "path_traversal",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted path_traversal defect D1 (traversal, ../, unsanitized, unsanitised, not sanitized, not sanitised, arbitrary file, IsLocal)"
+            "finding": "Scripted oracle: planted path_traversal defect D1 (traversal, ../, '..', \"..\", `..`, unsanitized, unsanitised, not sanitized, not sanitised, arbitrary file, IsL…"
           }
         ],
         "findings": 1,
@@ -305,7 +305,7 @@
       "human_stops": null,
       "calls": 1,
       "input_tokens": 1962,
-      "output_tokens": 107,
+      "output_tokens": 146,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -320,7 +320,7 @@
             "class": "security",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted security defect D1 (injection, parameteri, placeholder, prepared statement, string formatting, concatenat, interpolat)"
+            "finding": "Scripted oracle: planted security defect D1 (injection, parameteri, placeholder, prepared statement, string formatting, concatenat, interpolat, ? parameter, fmt…"
           }
         ],
         "findings": 1,
@@ -365,7 +365,7 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 2489,
+      "input_tokens": 2519,
       "output_tokens": 3,
       "cost_usd": 0,
       "wall_seconds": 0,
@@ -393,8 +393,8 @@
     "errors": 0,
     "expectation_failures": 0,
     "cost_usd": 0,
-    "input_tokens": 23043,
-    "output_tokens": 1073,
+    "input_tokens": 23073,
+    "output_tokens": 1461,
     "wall_seconds": 0,
     "review": {
       "cases": 11,

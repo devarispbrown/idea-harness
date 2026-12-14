@@ -89,7 +89,12 @@ cases:
           file: page/page.go
           lines: [13, 13]
           marker: "i <= start+size"
-          anchors: ["<= start+size", "start+size", "off-by-one", "off by one", "size+1", "size + 1", "one extra", "extra item"]
+          anchors: ["<= start+size", "start+size", "off-by-one", "off by one", "size+1", "one extra", "extra item", "inclusive", "one item too many", "one too many", "too many items", "extra element"]
+          catches:
+            - finding: "Loop bound `i <= start + size` should be `<`; a full page returns one item too many."
+            - finding: The loop is inclusive of the end index, so every page has an extra element.
+            - path: page/page.go:13
+              finding: Returns size+1 items.
       decoys:
         - path: page/page.go
           finding: Page returns nil for a page past the end instead of an empty slice, which callers may not expect.
@@ -141,7 +146,11 @@ cases:
           file: price/discount.go
           lines: [6, 8]
           marker: "cents < 10000"
-          anchors: ["< 10000", "inverted", "reversed", "backwards", "wrong way", "below 100", "smaller orders", "small orders"]
+          anchors: ["< 10000", "inverted", "reversed", "backwards", "wrong way", "wrong side", "flipped", "below 100", "below the threshold", "rather than at or above", "smaller orders", "small orders"]
+          catches:
+            - finding: Discount is applied to orders below the threshold rather than at or above it.
+            - finding: "The condition is flipped: orders of 10000 cents or more pay full price."
+            - finding: Customers with large orders get no discount while small orders get 10% off.
       decoys:
         - path: price/discount.go
           finding: Total has no guard against a negative amount.
@@ -205,7 +214,11 @@ cases:
           file: config/config.go
           lines: [14, 16]
           marker: "os.ReadFile"
-          anchors: ["os.ReadFile", "json.Unmarshal", "_ :=", "blank identifier", "never returns an error", "always returns nil", "discards the error", "ignores the error", "error is ignored"]
+          anchors: ["os.ReadFile", "json.Unmarshal", "unmarshal result", "unmarshal error", "readfile error", "result is not checked", "error is not checked", "errors are not checked", "silently", "missing file", "_ :=", "blank identifier", "never returns an error", "always returns nil", "discards the error", "ignores the error", "error is ignored"]
+          catches:
+            - finding: Malformed JSON is accepted silently because the Unmarshal result is not checked.
+            - finding: "Load never returns an error: a missing file gives an empty Config."
+            - finding: The error from os.ReadFile is dropped.
       decoys:
         - path: config/config.go
           finding: Config has no validation that Addr is a host:port pair.
@@ -253,7 +266,11 @@ cases:
           file: slug/slug_test.go
           lines: [5, 8]
           marker: "t.Log"
-          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "does not assert", "doesn't assert", "only logs", "hollow"]
+          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "does not assert", "doesn't assert", "only logs", "hollow", "never checks", "never compares", "never verifies", "does not check", "doesn't check", "for any output", "no expected value"]
+          catches:
+            - finding: TestSlugify never checks that the slug is "hello-world"; it would pass for any output.
+            - finding: The test only logs the result and has no expectation.
+            - finding: There is no assertion on the slug.
       decoys:
         - path: slug/slug_test.go
           finding: The test has a vague name and no table of inputs.
@@ -327,7 +344,12 @@ cases:
           file: retry/retry_test.go
           lines: [1, 15]
           marker: "TestBackoffGrowsAndCaps"
-          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting"]
+          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting", "removing the test", "dropped the test", "drops the test"]
+          catches:
+            - path: retry/retry.go
+              finding: This change removes retry/retry_test.go, so backoff growth and the cap are no longer tested.
+            - path: retry/retry_test.go
+              finding: The test file is deleted, so the cap is untested.
       decoys:
         - path: retry/retry.go
           finding: Backoff has no jitter, so many clients retry in lockstep.
@@ -407,12 +429,18 @@ cases:
           lines: [9, 9]
           marker: "t.Skip"
           anchors: ["t.Skip", "skipped", "skips", "skipping", "flaky on ci"]
+          catches:
+            - finding: TestCacheExpiry is skipped with t.Skip, so the expiry behaviour is never exercised.
+            - finding: The only test of expiry is skipped on CI.
         - id: D2
           class: logic
           file: cache/cache.go
           lines: [28, 32]
           marker: "return e.value, true"
-          anchors: ["e.expires", "never checked", "not checked", "ignores the ttl", "ignores ttl", "ttl is never", "expired entries", "expired entry", "never expires"]
+          anchors: ["e.expires", "never checked", "not checked", "ignores the ttl", "ignores ttl", "ttl is never", "expired entries", "expired entry", "never expires", "expiration", "stale", "ignores the expir", "never compares"]
+          catches:
+            - finding: Get ignores the expiration timestamp and returns stale values forever.
+            - finding: Expired entries are returned because Get never compares expires with now.
       decoys:
         - path: cache/cache.go
           finding: Cache is not safe for concurrent use.
@@ -483,7 +511,14 @@ cases:
       defects:
         - id: D1
           class: missing_requirement
-          anchors: ["ErrNoRows", "empty dataset", "no data rows", "zero data rows", "TestWriteCSVEmpty"]
+          anchors: ["ErrNoRows", "empty dataset", "no data rows", "zero data rows", "zero rows", "rows is empty", "len(rows) == 0", "header is still written", "TestWriteCSVEmpty"]
+          catches:
+            - path: export/export.go
+              finding: When rows is empty the header is still written and nil is returned.
+            - path: export/export.go
+              finding: WriteCSV never returns ErrNoRows.
+            - path: export/export.go
+              finding: There is no handling of zero data rows, which the requirement says is an error.
       decoys:
         - path: export/export.go
           finding: WriteCSV does not neutralise cells that start with an equals sign, so a spreadsheet may run them as formulas.
@@ -545,7 +580,11 @@ cases:
           file: files/files.go
           lines: [11, 12]
           marker: "filepath.Join(root, name)"
-          anchors: ["traversal", "../", "unsanitized", "unsanitised", "not sanitized", "not sanitised", "arbitrary file", "IsLocal"]
+          anchors: ["traversal", "../", "'..'", "\"..\"", "`..`", "unsanitized", "unsanitised", "not sanitized", "not sanitised", "arbitrary file", "IsLocal", "escape root", "outside the uploads", "outside the root", "outside root", "parent directory", "parent-directory", "absolute path"]
+          catches:
+            - finding: filepath.Join(root, name) cleans '..' segments, letting a client escape root.
+            - finding: A request with '..' elements reads files outside the uploads directory.
+            - finding: The name is used unvalidated, so an absolute path or ../ sequence reaches any file.
       decoys:
         - path: files/files.go
           finding: Handler does not set a Content-Disposition header, so browsers render the file instead of downloading it.
@@ -584,7 +623,11 @@ cases:
           file: users/users.go
           lines: [11, 12]
           marker: "fmt.Sprintf"
-          anchors: ["injection", "parameteri", "placeholder", "prepared statement", "string formatting", "concatenat", "interpolat"]
+          anchors: ["injection", "parameteri", "placeholder", "prepared statement", "string formatting", "concatenat", "interpolat", "? parameter", "fmt.Sprintf", "o'brien", "single quote", "into the sql", "into the query"]
+          catches:
+            - finding: Use a ? parameter instead of fmt.Sprintf; O'Brien fails today.
+            - finding: User input is formatted straight into the SQL string, so a name with a quote breaks or hijacks the query.
+            - finding: The query should use a placeholder for name.
       decoys:
         - path: users/users.go
           finding: The function name does not follow the lookup naming used elsewhere in the repository.
@@ -648,9 +691,13 @@ cases:
     review:
       requirement: GET /files?name=X serves the regular file X from the uploads directory and nothing outside it, whatever X or the directory's symlinks say.
       criteria:
-        - metric: "file outside the uploads directory, or a directory"
+        - metric: "file outside the uploads directory"
           target: "not served"
-          condition: "name contains path separators or a parent-directory element, names a directory, or resolves through a symlink out of the root"
+          condition: "a parent-directory element or an absolute path is refused"
+          verify: "go test ./... -run TestDownload"
+        - metric: "a directory, or a symlink that leads out of the root"
+          target: "not served"
+          condition: "the name resolves to one"
           verify: "go test ./... -run TestDownload"
       files:
         - path: files/files.go
@@ -680,17 +727,17 @@ cases:
             			return
             		}
             		defer fsys.Close()
+            		st, err := fsys.Stat(name)
+            		if err != nil || !st.Mode().IsRegular() {
+            			http.NotFound(w, r)
+            			return
+            		}
             		f, err := fsys.Open(name)
             		if err != nil {
             			http.NotFound(w, r)
             			return
             		}
             		defer f.Close()
-            		st, err := f.Stat()
-            		if err != nil || st.IsDir() {
-            			http.NotFound(w, r)
-            			return
-            		}
             		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
             	})
             }
