@@ -19,6 +19,14 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   that matches no decision or several, or whose text was truncated, stays active, and can be retired
   with `UPDATE project_memory SET invalidated_at = <unix ms> WHERE id = '<id>'`.
   See `docs/decisions/project-memory-supersession.md`.
+- **MCP tools are easier for an agent to pick and recover with.** Every tool description now says
+  what it does, "Use when" it is the right tool and what it "Returns", with example values for
+  ids and codes. The list and document tools (`list_tasks`, `list_findings`, `gaps`,
+  `list_change_sets`, `show_prd`, `show_change_set`) take `response_format` (`concise` by default,
+  `detailed`), the list tools take `limit`/`offset`, and a cut result says how to fetch the rest.
+  Every tool error ends in a `Next:` step, and a daemon 409's `remedies` become the tool call that
+  does the same. Existing argument names are unchanged. Deterministic evals (no model) hold the
+  description shape, an agent-task to tool table, and the next-step on every error path.
 
 ### Fixed
 

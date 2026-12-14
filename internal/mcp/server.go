@@ -523,6 +523,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (map[stri
 		msg := "Unknown tool: " + p.Name
 		if why, ok := s.Withheld[p.Name]; ok {
 			msg += " (" + why + ")"
+		} else {
+			msg += " (call tools/list for the tools this server offers)"
 		}
 		return nil, &rpcError{Code: codeInvalidParams, Message: msg}
 	}
@@ -544,7 +546,8 @@ func (s *Server) callTool(ctx context.Context, params json.RawMessage) (map[stri
 	if err := s.compiled[t.Name].Validate(inst); err != nil {
 		// An input validation error is a tool execution error by the spec's
 		// own example: the model chose the value and can choose again.
-		return toolError("invalid arguments for " + t.Name + ": " + validationMessage(err)), nil
+		return toolError("invalid arguments for " + t.Name + ": " + validationMessage(err) +
+			"\nNext: call " + t.Name + " again with the argument(s) named above corrected; tools/list shows each argument's type, allowed values and an example."), nil
 	}
 	r, err := t.Handler(ctx, args)
 	if err != nil {

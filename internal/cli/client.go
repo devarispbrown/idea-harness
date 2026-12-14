@@ -181,13 +181,18 @@ func (c *client) send(req *http.Request, out any) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 300 {
-		var e map[string]string
+		var e struct {
+			Error string `json:"error"`
+			// Remedies rides on a 409: the commands the message names, each
+			// paired with the HTTP call that does the same (daemon/remedies.go).
+			Remedies []httpRemedy `json:"remedies"`
+		}
 		_ = json.NewDecoder(resp.Body).Decode(&e)
-		msg := e["error"]
+		msg := e.Error
 		if msg == "" {
 			msg = resp.Status
 		}
-		return &httpError{Status: resp.StatusCode, Message: msg}
+		return &httpError{Status: resp.StatusCode, Message: msg, Remedies: e.Remedies}
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -584,8 +589,16 @@ func samePath(a, b string) bool {
 // tell a mistake that will never succeed (404) from one that might (503 during
 // a restart). watch needs that distinction to know when to stop polling.
 type httpError struct {
-	Status  int
-	Message string
+	Status   int
+	Message  string
+	Remedies []httpRemedy
+}
+
+// httpRemedy mirrors a daemon 409 "remedies" entry: the CLI command that gets
+// out of the refusal. The paired HTTP call (daemon/remedies.go) is not needed
+// by any CLI caller, so only the command is kept.
+type httpRemedy struct {
+	CLI string `json:"cli"`
 }
 
 func (e *httpError) Error() string { return e.Message }
