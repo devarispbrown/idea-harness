@@ -53,18 +53,18 @@ func TestValidateBlockingFindingsMustCite(t *testing.T) {
 		opt                Options
 		bad                bool
 	}{
-		{"uncited high", "review", `{"findings":[{"severity":"high","finding":"bad"}]}`, on, true},
-		{"uncited critical", "plan_review", `{"findings":[{"severity":"critical","finding":"bad"}]}`, on, true},
-		{"requirement field", "review", `{"findings":[{"severity":"high","finding":"bad","requirement":"REQ-2"}]}`, on, false},
-		{"code in text", "review", `{"findings":[{"severity":"high","finding":"REQ-2 has no metric"}]}`, on, false},
-		{"code in evidence", "review", `{"findings":[{"severity":"high","finding":"bad","evidence":"see obj-1"}]}`, on, false},
-		{"uncited medium is advisory", "review", `{"findings":[{"severity":"medium","finding":"bad"}]}`, on, false},
-		{"path does not cite a PRD review", "review", `{"findings":[{"severity":"high","finding":"bad","path":"a.go"}]}`, on, true},
+		{"uncited high", "change_set_review", `{"findings":[{"severity":"high","finding":"bad"}]}`, on, true},
+		{"uncited critical", "change_set_review", `{"findings":[{"severity":"critical","finding":"bad"}]}`, on, true},
+		{"requirement field", "change_set_review", `{"findings":[{"severity":"high","finding":"bad","requirement":"REQ-2"}]}`, on, false},
+		{"code in text", "change_set_review", `{"findings":[{"severity":"high","finding":"REQ-2 has no metric"}]}`, on, false},
+		{"code in evidence", "change_set_review", `{"findings":[{"severity":"high","finding":"bad","evidence":"see obj-1"}]}`, on, false},
+		{"uncited medium is advisory", "change_set_review", `{"findings":[{"severity":"medium","finding":"bad"}]}`, on, false},
+		{"PRD review is left to the convergence classifier", "review", `{"findings":[{"severity":"high","finding":"bad","path":"a.go"}]}`, on, false},
 		{"path cites a change set", "change_set_review", `{"findings":[{"severity":"high","finding":"bad","path":"a.go"}]}`, on, false},
-		{"citation switched off", "review", `{"findings":[{"severity":"high","finding":"bad"}]}`, Options{}, false},
-		{"high below a critical-only gate", "review", `{"findings":[{"severity":"high","finding":"bad"}]}`, critOnly, false},
-		{"critical under a critical-only gate", "review", `{"findings":[{"severity":"critical","finding":"bad"}]}`, critOnly, true},
-		{"no findings", "review", `{"findings":[]}`, on, false},
+		{"citation switched off", "change_set_review", `{"findings":[{"severity":"high","finding":"bad"}]}`, Options{}, false},
+		{"high below a critical-only gate", "change_set_review", `{"findings":[{"severity":"high","finding":"bad"}]}`, critOnly, false},
+		{"critical under a critical-only gate", "change_set_review", `{"findings":[{"severity":"critical","finding":"bad"}]}`, critOnly, true},
+		{"no findings", "change_set_review", `{"findings":[]}`, on, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

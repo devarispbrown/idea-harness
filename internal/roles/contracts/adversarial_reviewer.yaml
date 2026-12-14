@@ -32,10 +32,6 @@ checks:
   - "verify_weak_command: when the criterion's frozen verify command itself does not check what the criterion says, even with good tests, report category verify_weak_command, not verify_hollow; it is advisory because only a PRD change can fix it"
 tools: []
 outputs:
-  - schema: review
-    cite_blocking: true
-  - schema: plan_review
-    cite_blocking: true
   - schema: change_set_review
     cite_blocking: true
     cite_path: true

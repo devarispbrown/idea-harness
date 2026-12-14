@@ -141,12 +141,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   naming exactly what is missing (inside the existing 3 attempts). Rules: the PRD needs
   requirements, the architecture components, the product design flows, the execution plan tasks,
   the verification plan hooks, the answers answers, the idea brief a title and summary; and a
-  reviewer's critical/high finding must cite a requirement/task/objective/metric code (or `idea`;
-  a `path` counts on the change-set review). When attempts run out the run fails with `the <schema>
-  output did not meet the <role> role contract after every attempt: …` instead of passing or, for
-  an uncited finding, being quietly downgraded to advisory. Valid output is untouched, citation is
-  only required while `review.convergence.require_citation` is on and the loop is not `legacy`, and
-  the demo provider satisfies every rule. Role versions bumped.
+  change-set reviewer's critical/high finding must carry a `path` or a requirement/task/objective/
+  metric code (or `idea`), as its prompt already demanded. When attempts run out the step fails
+  with `the <schema> output did not meet the <role> role contract after every attempt: …` rather
+  than passing. Valid output is untouched, citation is only required while
+  `review.convergence.require_citation` is on and the loop is not `legacy`, and the demo provider
+  satisfies every rule. The PRD and plan reviews are not gated: the convergence classifier already
+  records their uncited blocking findings as advisory, visibly. Role versions bumped.
 - **A Go toolchain for the coding agent, opt-in.** The pinned Hermes image has no Go, so a local-model
   run wrote code it could not test. `scripts/autopilot-real.sh --agent-toolchain go` builds a local
   image `FROM` the pinned one with Go added (`idea-local/hermes-go:<ver>`) and uses it as

@@ -1500,8 +1500,9 @@ The contracts are embedded in the binary; `competencies`, `behaviors`, `artifact
 outputs:
   - schema: prd            # the structured output this rule covers
     non_empty: [requirements]   # present, and a non-blank string / non-empty array
-  - schema: review
+  - schema: change_set_review
     cite_blocking: true    # every critical/high finding must cite a code, "idea", or (cite_path) a path
+    cite_path: true
 ```
 
 An output that breaks its rule is rejected and the model is asked again with a message naming each
@@ -1511,5 +1512,7 @@ budget check before each); when they run out the step fails with
 `idea status` and the inbox show as the failure reason. A rule checks presence and shape only, never
 quality. Citation is checked by shape (a `requirement` value, a `REQ-`/`TASK-`/`OBJ-`/`MET-` code in
 the finding text, or `idea`); whether it names a live requirement is still the convergence
-classifier's job. `cite_blocking` is skipped when `review.convergence.require_citation` is `false`
+classifier's job. Only the change-set review is gated: on the PRD and plan reviews that classifier
+already records an uncited blocking finding as advisory, with a note, so they keep that behaviour.
+`cite_blocking` is skipped when `review.convergence.require_citation` is `false`
 or `mode` is `legacy`, and honours `gate_severity: critical`.

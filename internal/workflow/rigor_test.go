@@ -210,7 +210,7 @@ func TestQuickRigorConvergesInOnePassWithAdvisories(t *testing.T) {
 	fp := scriptedProvider()
 	fp.SetResponse("review", `{"findings":[{`+
 		`"severity":"high","confidence":"high","category":"x",`+
-		`"finding":"a real problem","recommendation":"fix it","requirement":"REQ-1"`+
+		`"finding":"a real problem","recommendation":"fix it"`+
 		`}]}`)
 	eng, db := newTestEngine(t, fp, config.HarnessConfig{
 		Network: config.NetworkDisabled,
@@ -334,7 +334,7 @@ func TestQuickRigorPlanReviewConvergesWithAdvisories(t *testing.T) {
 	fp := scriptedProvider()
 	fp.SetResponse("plan_review", `{"findings":[{`+
 		`"severity":"high","confidence":"high","category":"x",`+
-		`"finding":"a plan problem","recommendation":"fix it","requirement":"REQ-1"`+
+		`"finding":"a plan problem","recommendation":"fix it"`+
 		`}]}`)
 	eng, db := newTestEngine(t, fp, config.HarnessConfig{
 		Network: config.NetworkDisabled,
@@ -460,7 +460,7 @@ func TestPRDCalibrationIgnoresItsOwnRequirementCount(t *testing.T) {
 	fp.SetResponse("prd", reqs.String())
 	fp.SetResponse("review", `{"findings":[{`+
 		`"severity":"high","confidence":"high","category":"x",`+
-		`"finding":"a real problem","recommendation":"fix it","requirement":"REQ-1"`+
+		`"finding":"a real problem","recommendation":"fix it"`+
 		`}]}`)
 
 	eng, db := newTestEngine(t, fp, config.HarnessConfig{Network: config.NetworkDisabled, Review: config.ReviewConfig{MaxCycles: 3}})

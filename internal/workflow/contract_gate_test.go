@@ -11,6 +11,7 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/model"
 	"github.com/devarispbrown/idea-harness/internal/roles"
+	"github.com/devarispbrown/idea-harness/internal/schema"
 )
 
 const emptyPRD = `{"summary":"PRD","requirements":[],"decisions":[],"open_questions":[],"risks":[]}`
@@ -63,23 +64,56 @@ func TestMissingArtifactRejectedThenAcceptedOnRetry(t *testing.T) {
 	}
 }
 
-// An uncited critical/high finding cannot block (convergence demotes it), so
-// it is sent back for a citation instead of being quietly downgraded.
+const (
+	uncitedBlocking = `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"it breaks","recommendation":"fix it"}]}`
+	citedBlocking   = `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"it breaks","recommendation":"fix it","path":"main.go"}]}`
+)
+
+func runChangeSetReview(eng *Engine, id string) (map[string]any, error) {
+	_, obj, err := eng.runModel(context.Background(), id, StageReview, RoleAdversarialReviewer,
+		ChangeSetReviewSchemaName, schema.Review, nil, "Adversarial review of change set.")
+	return obj, err
+}
+
+// A change-set reviewer's critical/high finding must cite a path or a
+// requirement code. Convergence has no demotion for an uncited change-set
+// finding (it blocks), so the gate sends it back for a citation.
 func TestUncitedBlockingFindingRejectedThenAcceptedOnRetry(t *testing.T) {
 	fp := scriptedProvider()
-	fp.EnqueueResponse("review", `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"no metric","recommendation":"add one"}]}`)
-	fp.EnqueueResponse("review", `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"no metric","recommendation":"add one","requirement":"REQ-1"}]}`)
-	eng, id := newGateInitiative(t, fp, config.HarnessConfig{Review: config.ReviewConfig{MaxCycles: 1}})
+	fp.EnqueueResponse(ChangeSetReviewSchemaName, uncitedBlocking)
+	fp.EnqueueResponse(ChangeSetReviewSchemaName, citedBlocking)
+	eng, id := newGateInitiative(t, fp, config.HarnessConfig{})
 
-	if _, err := eng.Run(context.Background(), id, "x"); err != nil {
+	obj, err := runChangeSetReview(eng, id)
+	if err != nil {
 		t.Fatal(err)
 	}
-	rev := callsFor(fp, "review")
-	if len(rev) < 2 {
-		t.Fatalf("review calls = %d, want the uncited one retried", len(rev))
+	if got := objSlice(obj["findings"]); len(got) != 1 || str(got[0]["path"]) != "main.go" {
+		t.Fatalf("the retried, cited output must be the one accepted: %v", obj)
 	}
-	if !strings.Contains(rev[1].System, "finding 1 (high") || !strings.Contains(rev[1].System, "cites nothing") {
-		t.Fatalf("retry prompt does not name the uncited finding:\n%s", rev[1].System)
+	calls := callsFor(fp, ChangeSetReviewSchemaName)
+	if len(calls) != 2 {
+		t.Fatalf("calls = %d, want 2", len(calls))
+	}
+	if !strings.Contains(calls[1].System, "finding 1 (high") || !strings.Contains(calls[1].System, "cites nothing") {
+		t.Fatalf("retry prompt does not name the uncited finding:\n%s", calls[1].System)
+	}
+}
+
+// Exhausted retries on an uncited blocking finding fail the step with the
+// reason; they never pass the finding through.
+func TestUncitedBlockingFindingExhaustsRetriesAndFails(t *testing.T) {
+	fp := scriptedProvider()
+	fp.SetResponse(ChangeSetReviewSchemaName, uncitedBlocking)
+	eng, id := newGateInitiative(t, fp, config.HarnessConfig{})
+
+	_, err := runChangeSetReview(eng, id)
+	var cv *ContractViolationError
+	if !errors.As(err, &cv) || !strings.Contains(err.Error(), "cites nothing") {
+		t.Fatalf("err = %v, want a ContractViolationError naming the uncited finding", err)
+	}
+	if n := len(callsFor(fp, ChangeSetReviewSchemaName)); n != 3 {
+		t.Fatalf("calls = %d, want the existing bound of 3", n)
 	}
 }
 
@@ -87,16 +121,33 @@ func TestUncitedBlockingFindingRejectedThenAcceptedOnRetry(t *testing.T) {
 // gate must not second-guess the project's own convergence rules.
 func TestUncitedBlockingFindingAllowedWhenCitationNotRequired(t *testing.T) {
 	fp := scriptedProvider()
-	fp.SetResponse("review", `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"no metric","recommendation":"add one"}]}`)
+	fp.SetResponse(ChangeSetReviewSchemaName, uncitedBlocking)
 	off := false
 	eng, id := newGateInitiative(t, fp, config.HarnessConfig{Review: config.ReviewConfig{
-		MaxCycles: 1, Convergence: config.ConvergenceConfig{RequireCitation: &off}}})
+		Convergence: config.ConvergenceConfig{RequireCitation: &off}}})
 
-	if _, err := eng.Run(context.Background(), id, "x"); err != nil {
+	if _, err := runChangeSetReview(eng, id); err != nil {
 		t.Fatal(err)
 	}
+	if n := len(callsFor(fp, ChangeSetReviewSchemaName)); n != 1 {
+		t.Fatalf("calls = %d, want 1 (nothing to reject)", n)
+	}
+}
+
+// PRD and plan reviews are deliberately not gated: the convergence classifier
+// already records an uncited blocking finding there as advisory, with a note
+// and telemetry (see the eval suite's scope_creep scenario).
+func TestPRDReviewUncitedFindingStillDemotedNotRejected(t *testing.T) {
+	fp := scriptedProvider()
+	fp.SetResponse("review", `{"findings":[{"severity":"high","confidence":"high","category":"x","finding":"scope creep","recommendation":"add SSO"}]}`)
+	eng, id := newGateInitiative(t, fp, config.HarnessConfig{Review: config.ReviewConfig{MaxCycles: 3}})
+
+	status, err := eng.Run(context.Background(), id, "x")
+	if err != nil || status != domain.InitiativeApproved {
+		t.Fatalf("status=%q err=%v, want approved with the finding advisory", status, err)
+	}
 	if n := len(callsFor(fp, "review")); n != 1 {
-		t.Fatalf("review calls = %d, want 1 (nothing to reject)", n)
+		t.Fatalf("review calls = %d, want 1", n)
 	}
 }
 
