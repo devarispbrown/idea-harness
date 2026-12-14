@@ -166,6 +166,27 @@ func TestACPGuardCancelAnswerStillDeliversTheRefusal(t *testing.T) {
 	}
 }
 
+// An agent that can only be answered "cancelled" and keeps asking is not looped
+// forever: after the refusal cap the run ends, failed, with the guard's reason.
+func TestACPGuardCancelOnlyAgentEndsAfterTheCap(t *testing.T) {
+	e := newTestACP(t, "guard-cap", ACPOptions{}, AgentProvider{Name: "ollama"}, nil)
+	work := workRootFor(t)
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	att, err := e.Start(context.Background(), Request{TaskTitle: "t", Brief: "b", WorkRoot: work})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := waitACP(t, e, att.ID, 30*time.Second)
+	if st.Status != "failed" || !strings.Contains(st.Action, "command guard refused more than") {
+		t.Fatalf("status = %+v, want failed with the guard's reason", st)
+	}
+	if n := len(e.PermissionLog(att.ID)); n != acpGuardRefusalCap+1 {
+		t.Errorf("permission log has %d entries, want %d (the cap, plus the one refused past it)", n, acpGuardRefusalCap+1)
+	}
+}
+
 // allow_always would blind the guard to every later command, so it is never
 // chosen when allow_once exists, and a command that offers only allow_always
 // is refused; an edit that offers only allow_always is allowed.

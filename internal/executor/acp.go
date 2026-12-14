@@ -195,6 +195,7 @@ type acpAttempt struct {
 	guardOn      bool
 	refusals     []string
 	refusalCount int
+	guardCancel  bool // a guard refusal was answered "cancelled"
 	calls        map[string]acpCallInfo
 	asked        map[string]bool
 	noted        map[string]bool
@@ -215,6 +216,9 @@ func (a *acpAttempt) takeNotes() (notes, refusals []string) {
 	defer a.mu.Unlock()
 	notes, refusals = a.notes, a.refusals
 	a.notes, a.refusals = nil, nil
+	if len(refusals) > 0 {
+		a.guardCancel = false // delivered: a later cancel is not the cap's doing
+	}
 	if len(notes) == 0 && len(refusals) == 0 {
 		a.steerClosed = true
 	}
@@ -517,6 +521,12 @@ func (e *ACPExecutor) session(ctx context.Context, conn *acpConn, a *acpAttempt,
 		notes, refusals := a.takeNotes()
 		if len(notes) == 0 && len(refusals) == 0 {
 			if stop == "cancelled" {
+				a.mu.Lock()
+				byGuard := a.guardCancel
+				a.mu.Unlock()
+				if byGuard {
+					return stop, fmt.Sprintf("the agent stopped after the command guard refused more than %d of its commands and its agent offers no reject option to say so", acpGuardRefusalCap)
+				}
 				return stop, "the agent stopped: " + stop
 			}
 			return "end_turn", ""

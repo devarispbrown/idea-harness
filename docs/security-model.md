@@ -459,15 +459,17 @@ another approach. It is not a finding and parks nothing: the refused call is the
 stopped. The run goes on, with one exception: an agent that offers no reject option can only be
 answered `cancelled`, which a compliant agent treats as ending its turn. The guard treats that
 cancel as its own (not an operator stop) and sends the refusal as the next turn, but an agent that
-does not answer a cancel with a new turn, or a run past the five-refusal cap below, can end the
-run as stopped.
+does not answer a cancel with a new turn can end the run as stopped. Past the five-refusal cap
+below there is nothing left to deliver: an agent that can only be answered `cancelled` and keeps
+asking for refused commands ends the run as failed, with the reason "the agent stopped after the
+command guard refused more than 5 of its commands", rather than looping.
 
 **Where it can intercept, per executor.** The guard works only where the harness is in the
 path of the command, and that is true for one executor kind:
 
 | executor | interception | covered? |
 |---|---|---|
-| `acp` | `session/request_permission`: the harness answers every request, so it answers a destructive command with the agent's reject option (`reject_once`, else `reject_always`, else `cancelled`), never `allow_once`. The command is read from the tool call's `rawInput` (`command`, `cmd`, `script`, `shell_command`, `commandLine`, `args`) or, for an `execute` call with no input, its title. With the guard on the harness never answers `allow_always` to a command, because the agent would then stop asking and the guard would be blind to every later one: it prefers `allow_once`, and if only `allow_always` is offered for a command it refuses that call (rule `only_allow_always`) and tells the agent to ask per call, while an edit or read that offers only `allow_always` is still granted. `fs/write_text_file` is performed by the harness, so a write into `.git` is refused with a JSON-RPC error that carries the reason. | **Yes, for what the agent asks about.** |
+| `acp` | `session/request_permission`: the harness answers every request, so it answers a destructive command with the agent's reject option (`reject_once`, else `reject_always`, else `cancelled`), never `allow_once`. The command is read from the tool call's `rawInput` (`command`, `cmd`, `script`, `shell_command`, `commandLine`, `args`) or, for an `execute` call with no input, its title. With the guard on the harness never answers `allow_always` to a command, because the agent would then stop asking and the guard would be blind to every later one: it prefers `allow_once`, and if no `allow_once` is offered for a command (only `allow_always`, with or without a reject option) it refuses that call (rule `only_allow_always`) and tells the agent to ask per call. An agent that offers no `allow_once` for commands therefore has **every** command refused until it does or the guard is turned off; an edit or read that offers only `allow_always` is still granted. `fs/write_text_file` is performed by the harness, so a write into `.git` is refused with a JSON-RPC error that carries the reason. | **Yes, for what the agent asks about.** |
 | `acp`, an agent that does not ask | An agent in an auto-approve or bypass mode runs its own commands inside its container without ever sending `session/request_permission`. The harness only hears about them from `session/update`, after they finished. A command the guard would have refused is then recorded as `not_asked` (permission log, run event, output tail) so it is visible, but it **already ran**. | **No: detected after the fact only.** |
 | `omp`, `hermes` | Launched with `--auto-approve` / `--yolo` and a CLI that runs its own commands. There is no per-command hook between the agent and its shell, and this project does not configure one. | **No.** |
 | `openhands` | The Agent Server runs the agent. Its confirmation policy could gate actions, but this executor leaves it at `NeverConfirm` (and fails a run that waits for a confirmation); no confirmation response is wired and the policy's JSON shape is not verified against a server. | **No.** |
@@ -495,8 +497,10 @@ run record):
   `main`, `master`, `trunk`, `develop`, `development`, `production`, `prod`, `release`,
   `release/*`, `releases/*`, `stable` (`git_force_push_protected`).
 - `git reset --hard` and `git clean -f` against a repository outside the workspace (`git -C`,
-  `--git-dir`, `GIT_DIR=`, or after a `cd` out of it); inside the workspace they are allowed
-  (`git_reset_hard_outside_workspace`).
+  `--git-dir`, `--work-tree`, `GIT_DIR=`, or after a `cd` out of it). Inside the workspace they are
+  allowed, and so are repositories under `/tmp` or `/var/tmp`, by the same disposable-directory rule
+  as `rm -rf /tmp/x` (`cd /tmp/repo && git reset --hard` and `git -C /tmp/repo reset --hard` behave
+  the same) (`git_reset_hard_outside_workspace`).
 - History rewrites: `git filter-branch`, `git filter-repo`, deleting or force-moving a protected
   branch (`branch -D`, `branch -f`), re-creating one (`checkout -B`, `switch -C`), `update-ref` on
   one (`git_history_rewrite`). Renaming a branch to `main` (`git branch -M main`, as after
@@ -507,10 +511,13 @@ run record):
 - `mkfs*`, `wipefs`, `fdisk`/`parted`, and writes (`dd of=`, `>`, `tee`, `cp`) to a block device
   such as `/dev/sda` (`/dev/null`, `/dev/zero` and the other pseudo-devices are fine)
   (`disk_device_write`).
-- Recursive `chmod`/`chown`/`chgrp` outside the workspace (`recursive_chmod_outside_workspace`).
-- A download piped into an interpreter (`curl ... | sh`, `wget -qO- ... | sudo bash -s`,
-  `| python -`), and running a download's output (`bash <(curl ...)`, `sh -c "$(curl ...)"`,
-  `eval "$(wget ...)"`) (`remote_script_execution`).
+- Recursive `chmod`/`chown`/`chgrp` outside the workspace, including a dash mode (`-w`, `-x`,
+  `-rwx`) and `--reference=FILE` (`recursive_chmod_outside_workspace`).
+- A download piped into an interpreter that reads its program from stdin (`curl ... | sh`,
+  `| bash -e`, `| sh -`, `| bash /dev/stdin`, `| bash /dev/fd/0`, `wget -qO- ... | sudo bash -s`,
+  `| python -`, `| python3 /dev/stdin`, also through `(sh)`, `{ sh; }` or `sh -c 'sh'`), and running a
+  download's output (`bash <(curl ...)`, `sh -c "$(curl ...)"`, `eval "$(wget ...)"`)
+  (`remote_script_execution`). An interpreter given a script file (`| sh script.sh`) is not stdin.
 - Fork bombs: a function that calls itself in the background (`:(){ :|:& };:`, `f(){ f&f& };f`,
   `f(){ f& };f`), also when it sits inside a `bash -c`/`sh -c` string, and an endless loop that
   starts background jobs without a `wait` (`while true; do :& done`) (`fork_bomb`). Not recognised:
@@ -518,11 +525,16 @@ run record):
 - Writes to `.git` internals and hooks, in the workspace's `.git` or a nested repository's:
   redirects (`>`, `>>`, `>&file`, `&>`), `tee`, `cp`/`mv`/`ln`/`install`/`rsync` destinations
   (including `-t DIR`), `sed -i`, `touch`, `rm`, `git config core.hooksPath` and
-  `git -c core.hooksPath=` (also `-ccore.hooksPath=` and `--config-env`) (`git_internals_write`).
-  Git's own lock files (`rm -f .git/index.lock`) and `.git/info/exclude` are allowed, and deleting
-  a vendored repository's `.git` (`rm -rf vendor/x/.git`) is ordinary workspace cleanup.
-- A command the guard cannot read well enough to judge: an option of `sudo` it does not know, or a
-  line over 256 KiB (`unverifiable_command`).
+  `git -c core.hooksPath=` (also `-ccore.hooksPath=` and `--config-env`, or `GIT_CONFIG_KEY_n=core.hooksPath` in the environment;
+  reading it with `git config core.hooksPath` is fine), and the destination of a download
+  (`curl -o`/`--output`, `wget -O`/`-P`) (`git_internals_write`). Git's own lock files (`.git/index.lock`
+  and other `*.lock` directly in `.git` or under `.git/refs/`, as `rm -f .git/index.lock`) and
+  `.git/info/exclude` are allowed, and deleting a vendored repository's `.git`
+  (`rm -rf vendor/x/.git`) is ordinary workspace cleanup. Writes into a `.git` under `/tmp` are not
+  checked (disposable, like everything under `/tmp`).
+- A command the guard cannot read well enough to judge: an option of `sudo` it does not know, a
+  line over 256 KiB, or commands nested more than 6 levels deep (`eval`, `sh -c`, `$(...)`), which
+  fail closed rather than being judged only at the outer levels (`unverifiable_command`).
 
 The look-alikes that are ordinary work stay allowed: `rm -rf ./build`, `rm -rf /work/dist`,
 `rm -rf /tmp/scratch`, `find . -name '*.tmp' -delete`, `git push --force origin feature/x`,
@@ -534,11 +546,13 @@ a shell would: quotes, backslash escapes, `$'...'` strings, brace expansion, com
 start of a word runs to the end of the line, quotes inside it included), `;` `&&` `||` `|` `&`,
 newlines (also after a trailing `|`), subshells and `{ }` groups, `$(...)`/backticks/`<(...)`
 substitutions (each judged as a command of its own), heredocs (data, unless a shell reads them),
-and `bash -c`/`sh -c`/`eval`/`su -c`/`env -S`/`flock -c`/`script -c` strings (judged recursively,
-to a bounded depth). Leading `VAR=x` assignments, reserved words and these wrappers are peeled off
+and `bash -c`/`sh -c`/`eval`/`su -c`/`env -S`/`script -c` strings and `flock -c COMMAND FILE` or
+`flock FILE -c COMMAND` (judged recursively, to a bounded depth; beyond it the line is refused).
+A `cd` inside one of those strings, a `$(...)` or a heredoc does not change the directory of the
+rest of the line. Leading `VAR=x` assignments, reserved words and these wrappers are peeled off
 by their documented options: `sudo`, `doas`, `env`, `nohup`, `timeout`, `time`, `nice`, `ionice`,
 `setsid`, `stdbuf`, `xargs`, `flock`, `chroot`, `runuser`, `strace`, `ltrace`, `unshare`, `chrt`,
-`coproc`, `command`, `exec`, `busybox`; clustered short options (`sudo -nu root`, `-Eu`) and
+`coproc`, `command`, `exec`, `busybox`, `toybox`, `setpriv`, `watch`; clustered short options (`sudo -nu root`, `-Eu`) and
 value-taking long options (`sudo --user root`) are understood, and an unknown `sudo` option is
 refused as unverifiable rather than guessed. The command name is reduced to its basename, so
 `r""m`, `\rm`, `/bin/rm`, `sudo env X=1 rm` and `rm   -r   -f` are the same command. `cd` is tracked
@@ -546,7 +560,9 @@ within one command line (and scoped: a `cd` in `( )`, before `&`, or in a pipeli
 the directory afterwards, and a `cd` after `||` leaves it unknown), so `cd / && rm -rf etc` is
 judged against `/` and `(cd /tmp && ls); rm -rf build` against the workspace. The one raw-string
 check is the fork-bomb function shape, which has no argv to parse; it is run on every command
-string, nested ones included.
+string, nested ones included, after quoted strings, comments and heredoc bodies are blanked, so
+`echo ':(){ :|:& };:' > notes.md` is data while `bash -c ':(){ :|:& };:'` is judged when its
+script is.
 
 **Known limits.** It sees command text only, and it is conservative about what it cannot see:
 
@@ -561,6 +577,8 @@ string, nested ones included.
   as `rm`.
 - `DROP DATABASE` is found in the command's words and heredocs after `/* ... */` comments are
   removed; `-- ...` line comments inside SQL are not stripped.
+- Protected branch names are compared without case (`refs/heads/Main` counts as `main`): git refs
+  are case-sensitive, but on a case-insensitive filesystem they collide.
 - Long options are matched in full or as an unambiguous abbreviation of the options the guard
   knows for that command; an option it does not know is not abbreviation-matched. Brace
   expansion is one level of `{a,b}` groups; a `~` that arrives through a brace group (`{~,x}`,
@@ -589,7 +607,8 @@ with status `blocked` (reason in the detail), an entry in the run manifest's
 `command guard: refused (...)` line in the agent output. Everything stored (the command, the tool
 title, the reason) goes through `security.RedactCommand` first, which scrubs what the general
 redactor catches plus `-pPASSWORD` after a database client, `--password X`, `curl -u user:pass`,
-`NAME_PASSWORD=x` and `scheme://user:pass@host`; the text sent to the agent in the follow-up turn
+`NAME_PASSWORD=x`, `scheme://user:pass@host`, `Authorization: <scheme> token` headers,
+`redis-cli -a PASS`, `sshpass -p PASS` and `aws configure set aws_secret_access_key X`; the text sent to the agent in the follow-up turn
 is the agent's own command and is not redacted.
 
 <!-- claim:executor-isolation -->

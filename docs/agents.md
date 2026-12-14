@@ -308,7 +308,9 @@ While the turn runs:
   is recorded on the run manifest (`executor.permissions`), so nothing approved on your behalf is
   invisible. With the command guard on, `allow_always` is never chosen for a command (the agent
   would stop asking, and the guard would stop seeing its commands): `allow_once` is preferred, and a
-  command offering only `allow_always` is refused so the agent asks per call.
+  command with no `allow_once` offered is refused so the agent asks per call. An agent that never
+  offers `allow_once` for commands has all of them refused; set `executor.acp.disable_command_guard`
+  for such an agent.
 - **The one exception is the command guard.** A request for a clearly destructive shell command
   (`rm -rf` outside `/work`, a force push to `main`, `curl ... | sh`, `DROP DATABASE`, a write
   into `.git`, ...) is answered with the agent's reject option instead (or `cancelled`, when it

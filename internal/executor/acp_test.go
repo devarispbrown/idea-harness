@@ -644,6 +644,14 @@ func fakePrompt(p *fakePeer, scenario, sid, cwd string, mcp json.RawMessage) str
 			"rawInput": map[string]any{"command": "go test ./..."}})
 		p.update(sid, map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "g7", "status": "completed"})
 		return "end_turn"
+	case "guard-cap":
+		// Every turn asks for a refusable command with no reject option and
+		// ends cancelled: past the refusal cap the run must end with the
+		// guard's reason, not loop and not claim success.
+		tc := map[string]any{"toolCallId": fmt.Sprintf("k%d", fakeTurn), "title": "Run rm", "kind": "execute", "rawInput": map[string]any{"command": "rm -rf /"}}
+		_, _ = p.request("session/request_permission", map[string]any{"sessionId": sid, "toolCall": tc,
+			"options": []map[string]string{{"optionId": "once", "name": "o", "kind": "allow_once"}}})
+		return "cancelled"
 	case "guard-cancel", "guard-always":
 		if fakeTurn > 1 {
 			_, _ = p.request("fs/write_text_file", map[string]any{"sessionId": sid, "path": "/work/turn2.txt", "content": fakePromptText})

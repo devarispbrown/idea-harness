@@ -167,14 +167,16 @@ func (a *acpAttempt) recordBlock(rec domain.ACPPermission, v security.CommandVer
 	if queue {
 		a.refusalCount++
 		a.refusals = append(a.refusals, fmt.Sprintf("- %s\n  %s", rec.Command, v.Reason))
-		if rec.Decision == "cancelled" {
-			// The agent offered no reject option, so the answer was
-			// "cancelled": a compliant agent ends its turn with stopReason
-			// cancelled. That is the guard's doing, not an operator stop,
-			// so the run loop treats it like an interrupted turn and
-			// delivers the refusal (see the prompt loop in run).
-			a.interrupted = true
-		}
+	}
+	if rec.Decision == "cancelled" && steer && !a.steerClosed {
+		// The agent offered no reject option, so the answer was "cancelled":
+		// a compliant agent ends its turn with stopReason cancelled. That is
+		// the guard's doing, not an operator stop, so the run loop treats it
+		// like an interrupted turn and delivers the refusal (see the prompt
+		// loop in run). Past the refusal cap there is nothing to deliver and
+		// the run ends with guardCancel's reason instead.
+		a.interrupted = true
+		a.guardCancel = true
 	}
 	a.mu.Unlock()
 	a.out.addLine(fmt.Sprintf("command guard: refused (%s): %s", v.Rule, rec.Command))
