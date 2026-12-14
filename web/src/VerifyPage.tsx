@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { get, post, resource } from "./api";
+import { announce } from "./announce";
 import PhaseHeader from "./PhaseHeader";
 import { CommitList } from "./AutopilotBuild";
 import type { AutopilotStatus } from "./autopilotApi";
@@ -67,6 +68,7 @@ export default function VerifyPage({
   const [changeSets, setChangeSets] = useState<ChangeSetStatus[]>([]);
   const [note, setNote] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const [taskNote, setTaskNote] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
   // Nothing about "built" is known before the first load; without this the
   // gate note flashed on a page whose change set had long been applied.
@@ -140,11 +142,16 @@ export default function VerifyPage({
 
   const generateTask = async (r: Requirement) => {
     setError("");
+    setTaskNote("");
     try {
-      await post(
+      const task = await post<{ code?: string }>(
         `/projects/${projectId}/initiatives/${initiativeId}/requirements/${r.id}/verification-task`,
         {},
       );
+      // The button used to do nothing visible: say what was added and where.
+      const msg = `Added verify task${task?.code ? ` ${task.code}` : ""} for ${r.code}. It is on Plan and Build.`;
+      setTaskNote(msg);
+      announce(msg);
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -327,6 +334,7 @@ export default function VerifyPage({
       </div>
       {reqs.length === 0 && <p className="muted">No requirements to verify yet.</p>}
       {driven && <CommitList commits={autopilot?.report?.commits ?? []} />}
+      {taskNote && <p className="muted" role="status" style={{ marginTop: 12 }}>{taskNote}</p>}
       {error && <p className="error" style={{ marginTop: 12 }}>{error}</p>}
     </div>
   );

@@ -814,10 +814,18 @@ switching; the one-liner is `idea setup executor --kind hermes|omp --image <img>
 
 ### Apply
 
-A single **git commit on apply** checkbox — the `git_commit: true` option in
-`.idea-harness/harness.yaml`. When enabled, each applied change set also creates a git commit
-staging only the patch's files. The resulting commit SHA is not surfaced anywhere in the UI; revert
-remains a byte-for-byte file restore, not git history.
+Three cards, in this order:
+
+- **Git** — three opt-in checkboxes: **Commit on apply** (`git_commit: true`; each applied change set
+  also creates a git commit staging only the patch's files), **Allow committing on the default
+  branch** (the guard that refuses a commit straight onto `main` unless you allow it) and **Branch
+  per initiative** (`idea/<name>`, checked out the first time the initiative applies; refused if the
+  workspace has unrelated uncommitted changes). Agent commits always run with git hooks disabled.
+  The resulting commit SHA is not surfaced anywhere in the UI; revert remains a byte-for-byte file restore,
+  not git history.
+- **Review rigor** — `auto` (the default), `quick`, `standard` or `thorough`, with one line of explanation per level.
+- **Secret exemptions** — every finding marked "not a secret", as a fingerprint (never the value)
+  plus path, actor and time, each with **Revoke**. Revoking makes the sweep deny that value again.
 
 ### Budget
 

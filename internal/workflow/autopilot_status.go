@@ -407,7 +407,17 @@ func (e *Engine) ApproveRelease(ctx context.Context, initiativeID string, pr boo
 		return nil, ErrNothingToMerge
 	}
 	if merged && !e.hasReleaseWorktree(initiativeID) {
-		return &ReleaseApproval{ReleaseMerge: ReleaseMerge{Merged: true}}, nil
+		// Already merged: answer with the commit the merge recorded, so a
+		// second approval does not look like a merge with no commit.
+		sha := ""
+		if entries, err := e.apJournal(ctx, initiativeID); err == nil {
+			for _, en := range entries {
+				if en.Type == apEvMerged && en.Rec.MergeSHA != "" {
+					sha = en.Rec.MergeSHA
+				}
+			}
+		}
+		return &ReleaseApproval{ReleaseMerge: ReleaseMerge{Merged: true, MergeSHA: sha}}, nil
 	}
 	out, err := e.RetryAutopilotMerge(ctx, initiativeID)
 	if err != nil {

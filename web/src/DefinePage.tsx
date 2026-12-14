@@ -17,7 +17,7 @@ import {
   type QuestionItem,
 } from "./JudgmentCard";
 import { blockingFindingsFirst, decisionsForDefine, decisionTypeLabel, findingsForDefine, otherOpenFindings, sortFindingsBlockingFirst } from "./judgmentScope";
-import { openItemsNote, showsRevisePrd } from "./judgmentCopy";
+import { openItemsNote, reviseExplanation, showsRevisePrd } from "./judgmentCopy";
 import { optionalLabel, partitionByTriage, type TriageItemLike } from "./triage";
 
 interface Artifact {
@@ -278,9 +278,12 @@ export default function DefinePage({
     // here at all, because "Revise PRD" would not be the right action.
     commit = {
       explanation:
-        openCount > 0
-          ? `${openCount} unresolved will use the recommendation.`
-          : "All resolved — regenerate the PRD.",
+        (clarifications > 0
+          ? `Approving is held until the ${clarifications} [NEEDS CLARIFICATION] question${clarifications === 1 ? "" : "s"} below ${clarifications === 1 ? "is" : "are"} answered. `
+          : "") +
+        (openCount > 0
+          ? reviseExplanation(openDecisions.filter((d) => d.recommendation).length, openCount)
+          : "All resolved — regenerate the PRD."),
       actionLabel: `Revise PRD to v${nextVersion} →`,
       onAction: revise,
       // P1.4: "accept the reviewed PRD as it stands" (idea approve). The

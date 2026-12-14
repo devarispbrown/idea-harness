@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"regexp"
 	"strings"
 	"time"
 
@@ -2957,6 +2958,35 @@ func (s *Server) ingestImageDoc(r *http.Request, pr *projectRuntime, ini domain.
 	return doc, nil
 }
 
+var atxHeading = regexp.MustCompile(`^#{1,6}[ \t]+(.*\S)`)
+
+// firstHeading returns the text of the first Markdown ATX heading in content
+// ("# Title" through "###### Title", with the space the syntax requires), or ""
+// when there is none. A "#hashtag", a shell "#!/bin/sh" line and anything in a
+// fenced code block is not a heading.
+func firstHeading(content string) string {
+	fence := ""
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimRight(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:3]
+			continue
+		}
+		if m := atxHeading.FindStringSubmatch(trimmed); m != nil {
+			// A closing run of #s ("# Title #") is not part of the title.
+			return strings.TrimSpace(strings.TrimRight(m[1], "# \t"))
+		}
+	}
+	return ""
+}
+
 // ingestDoc applies the shared ingest pipeline (cap check + ingestTextDoc) for
 // the /docs handler. It returns an ingestError for user rejections and a plain
 // error for internal failures.
@@ -2989,6 +3019,11 @@ func (pr *projectRuntime) ingestTextDoc(ctx context.Context, iniID, content, kin
 	kind = truncateRunes(pr.redactor.RedactString(strings.TrimSpace(kind)), 64)
 	if kind == "" {
 		kind = "other"
+	}
+	if strings.TrimSpace(title) == "" {
+		// A paste carries no filename; its own first heading is the title
+		// (it was "untitled" despite a "# heading").
+		title = firstHeading(content)
 	}
 	title = truncateRunes(pr.redactor.RedactString(strings.TrimSpace(title)), 200)
 	if title == "" {

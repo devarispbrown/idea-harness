@@ -112,27 +112,7 @@ func autopilotDetailText(ev integrations.Event) string {
 }
 
 // judgmentReasonText explains a JudgmentReason in one line.
-func judgmentReasonText(reason string) string {
-	switch domain.JudgmentReason(reason) {
-	case domain.JudgmentPRDReview:
-		return "the PRD review did not converge"
-	case domain.JudgmentPlanReview:
-		return "the execution-plan review raised blocking findings"
-	case domain.JudgmentPlanDependencies:
-		return "the execution plan has unresolved task dependencies"
-	case domain.JudgmentPRDGate:
-		return "the PRD passed its review and waits for approval (autopilot.prd_gate)"
-	case domain.JudgmentPlanGate:
-		return "the plan passed its review and waits for approval (autopilot.plan_gate)"
-	case domain.JudgmentVerification:
-		return "a requirement failed verification after completion"
-	case domain.JudgmentBudget:
-		return "it reached its spending cap"
-	case "":
-		return "a human decision is needed"
-	}
-	return reason
-}
+func judgmentReasonText(reason string) string { return integrations.JudgmentReasonText(reason) }
 
 // headline renders the one-line summary of ev used both as the notification
 // text (what a push notification or screen reader shows) and as the first

@@ -265,6 +265,9 @@ func TestAutopilotStatus(t *testing.T) {
 	if err != nil || !again.Merged {
 		t.Fatalf("second approval = %+v, %v", again, err)
 	}
+	if again.MergeSHA != out.MergeSHA {
+		t.Fatalf("second approval merge_sha = %q, want the recorded %q", again.MergeSHA, out.MergeSHA)
+	}
 }
 
 // TestAutopilotStatusOff: with autopilot off the same read works, with `off`.

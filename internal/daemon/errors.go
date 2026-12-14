@@ -61,7 +61,13 @@ func (s *Server) writeErr(w http.ResponseWriter, status int, err error) {
 	// case so a genuine driver fault still masks itself.
 	var pre *PreconditionError
 	if errors.As(err, &pre) {
-		writeError(w, http.StatusConflict, pre.Error())
+		// The prose names CLI commands; "remedies" pairs each with the HTTP call
+		// that does the same, for clients that cannot run the CLI.
+		body := map[string]any{"error": pre.Error()}
+		if r := remediesIn(pre.Error()); len(r) > 0 {
+			body["remedies"] = r
+		}
+		writeJSON(w, http.StatusConflict, body)
 		return
 	}
 	// A malformed harness.yaml is the caller's file, not the daemon's fault.

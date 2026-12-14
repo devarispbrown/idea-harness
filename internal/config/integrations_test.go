@@ -104,3 +104,24 @@ func TestWriteHarnessKeepsIntegrations(t *testing.T) {
 		t.Fatalf("empty integrations serialized:\n%s", data)
 	}
 }
+
+// A harness.yaml written before the channel and address checks (a "#name", a
+// malformed address) must still load, so `idea channel slack --channel C...` can
+// repair it; only a NEW write is refused (Validate), and the status reports it.
+func TestOldChannelAndAddressStillLoadButNewWritesAreRefused(t *testing.T) {
+	cfg, err := loadHarness(t, "integrations:\n  slack:\n    channel: \"#general\"\n  email:\n    to: not-an-email\n    from: a@b.co\n    smtp_host: h\n")
+	if err != nil {
+		t.Fatalf("an existing config must still load: %v", err)
+	}
+	ic := cfg.Harness.Integrations
+	if ic.Slack.ChannelProblem() == "" || ic.Email.AddressProblem() == "" {
+		t.Fatal("the problems must be reported")
+	}
+	if err := ic.Validate(); err == nil || !strings.Contains(err.Error(), "channel ID") {
+		t.Fatalf("Validate (new writes) = %v, want a refusal naming a channel ID", err)
+	}
+	ic.Slack.Channel = "C0123456"
+	if err := ic.Validate(); err == nil || !strings.Contains(err.Error(), "plain email address") {
+		t.Fatalf("Validate = %v, want the address refusal", err)
+	}
+}

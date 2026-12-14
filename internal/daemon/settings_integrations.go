@@ -75,6 +75,20 @@ func (s *Server) handleUpdateIntegration(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	// A new write is held to more than Load is (a stored "#name" must stay
+	// loadable so it can be repaired); see IntegrationsConfig.Validate.
+	if slackCfg != nil {
+		if p := slackCfg.ChannelProblem(); p != "" {
+			writeError(w, http.StatusBadRequest, "integrations.slack.channel "+p)
+			return
+		}
+	}
+	if emailCfg != nil {
+		if p := emailCfg.AddressProblem(); p != "" {
+			writeError(w, http.StatusBadRequest, "integrations.email."+p)
+			return
+		}
+	}
 	if !s.writeHarness(w, r, pr, func(h *config.HarnessConfig) error {
 		switch name {
 		case "slack":

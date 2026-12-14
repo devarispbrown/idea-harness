@@ -275,6 +275,7 @@ idea integrations               # per integration: running?, tokens present, pro
 idea integrations --json
 idea integrations test slack    # posts a test message
 idea integrations test linear   # validates key/team/states/label; writes nothing
+idea integrations test email    # sends one test message to the `to` address
 idea doctor                     # includes a one-line integrations summary
 ```
 

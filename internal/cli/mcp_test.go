@@ -242,6 +242,17 @@ func TestMCPReadTools(t *testing.T) {
 		t.Errorf("show_prd did not read the LATEST prd; requests: %v", f.requests)
 	}
 
+	// An unknown kind is a typo, not "run idea new first"; a real kind with no
+	// artifact yet points at status.
+	text, _, isErr = s.callTool("show_prd", map[string]any{"kind": "prdd"})
+	if !isErr || !strings.Contains(text, "unknown artifact kind") || strings.Contains(text, "idea new") {
+		t.Errorf("show_prd unknown kind = %q (isError %v)", text, isErr)
+	}
+	text, _, isErr = s.callTool("show_prd", map[string]any{"kind": "threat_model"})
+	if !isErr || !strings.Contains(text, "no \"threat_model\" artifact yet") || strings.Contains(text, "idea new") {
+		t.Errorf("show_prd missing kind = %q (isError %v)", text, isErr)
+	}
+
 	text, st, _ = s.callTool("trace", map[string]any{"type": "requirement", "ref": "REQ-1"})
 	if !strings.Contains(text, "EV-1 —derives_from→ REQ-1") || !strings.Contains(text, "[fresh] via depends_on") {
 		t.Errorf("trace text = %q", text)

@@ -197,12 +197,18 @@ func (r *Runtime) configureIntegrations(projectID string, pr *projectRuntime) {
 				hub.sockets.Register(slackApp, slack.Route{ProjectID: projectID, Cfg: *s, Bot: bot, Actions: actions})
 			}
 		}
+		if p := s.ChannelProblem(); p != "" {
+			pi.problems["slack"] = append(pi.problems["slack"], "channel "+p+" (notifications will not post)")
+		}
 		if len(s.AllowedUsers) == 0 {
 			pi.problems["slack"] = append(pi.problems["slack"], "allowed_users is empty: Slack is notify-only (buttons and /idea are refused)")
 		}
 	}
 
 	if e := cfg.Email; e != nil {
+		if p := e.AddressProblem(); p != "" {
+			pi.problems["email"] = append(pi.problems["email"], p)
+		}
 		if e.SMTPHost == "" || e.To == "" || e.From == "" {
 			pi.problems["email"] = append(pi.problems["email"], "smtp_host, to and from are all required: email is off")
 		} else {
@@ -665,8 +671,33 @@ func (s *Server) handleIntegrationTest(w http.ResponseWriter, r *http.Request) {
 		}
 		syncer := &linear.Syncer{Cfg: *lc, Client: &linear.Client{Endpoint: hub.linearEndpoint, APIKey: key, HTTP: hub.httpClient}}
 		result, testErr = syncer.Check(ctx)
+	case "email":
+		ec := cfg.Email
+		if ec == nil {
+			writeError(w, http.StatusBadRequest, "integrations.email is not configured in harness.yaml")
+			return
+		}
+		if ec.SMTPHost == "" || ec.To == "" || ec.From == "" {
+			writeError(w, http.StatusBadRequest, "integrations.email needs smtp_host, to and from before it can be tested")
+			return
+		}
+		n := &email.Notifier{Cfg: *ec, Password: lookupEnv(ec.SMTPPasswordEnvName(), pr.dotEnv)}
+		// One test at a time per project: each opens a connection to a mail
+		// server and sends a message, and a double click must not send two.
+		if _, busy := s.emailTesting.LoadOrStore(projectID, true); busy {
+			writeError(w, http.StatusConflict, "an email test is already running for this project; wait for it to finish")
+			return
+		}
+		defer s.emailTesting.Delete(projectID)
+		testErr = n.SendTest(ctx)
+		result = map[string]any{"to": ec.To, "smtp_host": ec.SMTPHost}
+	case "telegram":
+		// Telegram only delivers captures to the daemon; the daemon never
+		// sends to it, so there is no connection for a test to exercise.
+		writeError(w, http.StatusBadRequest, "telegram has no connection test: it only delivers captures to the daemon, and the daemon sends nothing to it (testable: slack, linear, email)")
+		return
 	default:
-		writeError(w, http.StatusNotFound, fmt.Sprintf("no integration matching %q (use slack or linear)", name))
+		writeError(w, http.StatusNotFound, fmt.Sprintf("no integration matching %q (use slack, linear, email or telegram)", name))
 		return
 	}
 	resp := map[string]any{"name": name, "ok": testErr == nil, "result": result}

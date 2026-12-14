@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+
+	"github.com/devarispbrown/idea-harness/internal/domain"
 )
 
 // cliExplainUnderstanding mirrors the projection response for `idea explain`.
@@ -126,6 +128,10 @@ func resolveArtifact(c *client, projectID, iniID, kind string) (*cliArtifact, er
 		}
 	}
 	if target == nil {
+		// A kind that does not exist is a typo, not a missing first step.
+		if !domain.ArtifactKind(kind).Valid() {
+			return nil, errorf(kindNotFound, "unknown artifact kind %q; one of idea_brief, research_brief, prd, technical_design, design_spec, verification_plan, threat_model, execution_plan, operational_readiness, verification_report", kind)
+		}
 		return nil, errorf(kindNotFound, "no %q artifact yet; the run has not produced it (`idea run` continues the initiative, `idea status` says where it is)", kind)
 	}
 	return target, nil

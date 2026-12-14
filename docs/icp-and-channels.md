@@ -56,23 +56,25 @@ notifications-only, never a capture channel.
 Capture and operate from a channel are **unauthenticated write paths into a
 local-first daemon** — a security-model change, not just a feature. Rules:
 
-1. **Capability tokens, tiered by blast radius.**
-   - *Capture token* — creates a draft only. It can never start the pipeline,
-     spend budget, or touch the executor.
-   - *Operate token* — per channel (Slack), for the judgment actions. Each
-     operation carries its own context (options + tradeoffs, the diff, the
-     findings) and is refused otherwise.
-   - Both follow the push renewal token precedent: SHA-256 hashed, never listed,
-     constant-time compared, one identical 401 on refusal.
+1. **Two different gates, not one token scheme.**
+   - *Capture token* — creates a draft only. It can never start the pipeline, spend budget, or
+     touch the executor. SHA-256 hashed, never listed, constant-time compared, one identical 401
+     on refusal (the push renewal token precedent).
+   - *Slack actions* — there is no operate token. Acting from Slack is gated by
+     `integrations.slack.allowed_users` (empty means notify-only) over a Socket Mode connection
+     opened with your app-level token; see
+     [integrations.md](integrations.md#security-trade-offs) for what a listed user can do.
 2. **Capture = draft only.** A captured idea creates a draft initiative (brief
    saved, pipeline **not** started). Grounding docs and Start happen from the real
    UI.
-3. **Operate = context-before-action.** Approve/advance/review/apply from Slack
-   render what is being judged before the button; what cannot fit inline deep-links.
+3. **A Slack message names what needs judging** (the headline and the reason, with the open
+   items listed for a judgment park) and links to **Open in idea-harness** for the full context.
+   The buttons call the same actions the CLI and the API do, so every gate those enforce applies;
+   a button is not a cheaper way to a judgment.
 4. **Who runs the relay.** Slack and Telegram host the bots (the always-on relay).
-   A compromised relay can at worst inject drafts under a capture token; an
-   operate token is channel-scoped and never permits a blind judgment. No secrets
-   in; everything is redacted on ingest and in notifications.
+   A compromised relay can at worst inject drafts under a capture token; an allowlisted
+   Slack identity can do what `allowed_users` grants and no more. No secrets in; everything is
+   redacted on ingest and in notifications.
 
 ## Always-on: a self-hosted box is the recommended setup
 

@@ -20,8 +20,8 @@ features:
     always_online: false
   slash_commands:
     - command: /idea
-      description: Start an initiative or list this project's initiatives
-      usage_hint: new <your idea> | status
+      description: Start, review and move initiatives from Slack
+      usage_hint: new <idea> | status | approve <id> | advance <id> | execute <id> | review <CHG-n> approve|reject | apply <CHG-n>
       should_escape: false
 oauth_config:
   scopes:

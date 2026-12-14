@@ -10,7 +10,7 @@ import {
 } from "./autopilotApi";
 import { errMessage } from "./buildLogic";
 import PhaseHeader from "./PhaseHeader";
-import { INBOX_EMPTY, itemActions, kindLabel, sortInbox } from "./inbox";
+import { INBOX_EMPTY, itemActions, itemHint, kindLabel, sortInbox } from "./inbox";
 import { phaseHref } from "./router";
 import type { InboxState } from "./useAutopilotData";
 
@@ -197,6 +197,7 @@ export default function InboxPage({
                     <span className="inbox-title">{item.title}</span>
                   </div>
                   {item.detail && <p className="inbox-detail">{item.detail}</p>}
+                  {itemHint(item) && <p className="inbox-hint">{itemHint(item)}</p>}
                   {item.reason && (
                     <p className="inbox-reason muted">
                       Reason: <code>{item.reason}</code>

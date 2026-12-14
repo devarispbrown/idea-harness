@@ -62,3 +62,16 @@ export function inboxCountText(n: number): string {
 export function itemActions(item: InboxItem): NonNullable<InboxItem["actions"]> {
   return item.actions ?? [];
 }
+
+// itemHint is a one-line fix for a parked task whose only action ("Give it one
+// more round") cannot help on its own. It is only for a hard stop whose reason
+// says a check could not run on the host (`host_exec on CHG-n: ...`: no sandbox
+// image, Docker unavailable): a setup problem, not the code's, so another round
+// fails the same way. The daemon's own text already carries a "Fix:" when the
+// finding had a recommendation; the hint is not added on top of that.
+export function itemHint(item: InboxItem): string {
+  if (item.kind !== "parked_task" || item.reason !== "hard_stop") return "";
+  const detail = item.detail ?? "";
+  if (!/^(\S+: )?host_exec on /.test(detail) || /\bFix:/.test(detail)) return "";
+  return "This is a setup problem, not the code: the checks cannot run. Pin check.image in harness.yaml to a toolchain image (for example golang:1.25 or node:22) and make sure Docker is running, then give it one more round.";
+}

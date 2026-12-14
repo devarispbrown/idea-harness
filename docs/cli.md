@@ -152,7 +152,7 @@ Hidden from `idea help` and not replaced: plan-editing commands, daemon plumbing
 | `idea review <id> <verdict> [--note <text>] [--no-wait]` | approve, reject, request changes on, or rerun a change-set review; --accept-findings signs off findings | `--accept-findings`, `--no-wait`, `--note` | no |
 | `idea executors` | list executors + capabilities | `--json`, `setup --acp-command`, `setup --acp-key-env`, `setup --agent`, `setup --api-key-env`, `setup --image`, `setup --kind`, `setup --model`, `setup --smoke`, `setup --url`, `setup --yes` | yes |
 | `idea integrations [status]` | show Slack/Linear integration health: tokens present, deliveries, socket and poll state | `--json`, `status --json`, `test --json` | yes |
-| `idea integrations test slack\|linear` | post a Slack test message or validate the Linear setup | — | — |
+| `idea integrations test slack\|linear\|email` | post a Slack test message, validate the Linear setup or send a test email | — | — |
 | `idea docs` | list uploaded context docs | `--json`, `add --kind`, `add --title` | yes |
 | `idea docs add <path>` | upload a context doc (--kind, --title) | — | — |
 | `idea daemon [--listen <ip:port>] [--tls-cert <file> --tls-key <file>] [--allowed-hosts <h,...>]` | run the daemon in the foreground (loopback is always served) | `--allowed-hosts`, `--listen`, `--tls-cert`, `--tls-key`, `status`, `stop` | no |

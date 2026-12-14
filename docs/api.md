@@ -155,6 +155,22 @@ Preconditions carry their own error type inside the daemon, so a handler cannot 
 one as a `500` — which `advance` and `revise` both did while four sibling endpoints returned `409`
 for the identical condition.
 
+A `409` message often names the `idea` command that resolves it. The body then also carries
+`remedies`, so a client that cannot run the CLI knows what to call:
+
+```json
+{"error": "... `idea review CHG-3 rerun` ...",
+ "remedies": [{"cli": "idea review CHG-3 rerun",
+               "api": {"method": "POST",
+                       "path": "/api/v1/projects/{projectId}/change-sets/CHG-3/review",
+                       "body": {"verdict": "rerun"}}}]}
+```
+
+`api` is the call to make, followed literally (`{projectId}` is your project, `{initiativeId}` the
+initiative). It is left out when the command cannot be turned into one call exactly, such as one
+with a flag the table does not know (`idea approve CHG-3 --accept-findings`): the CLI text is then
+all there is.
+
 ## Conventions
 
 **Project scoping.** Almost every route is nested under `/projects/{projectId}`. A project id comes
@@ -323,7 +339,7 @@ behind the daemon again -- it went ten endpoints stale under a hand-counted tota
 | GET | `/projects/{projectId}/initiatives/{id}/next` | Machine-executable next command token (see above). |
 | GET | `/projects/{projectId}/initiatives/{id}/autopilot` | What the autopilot run is doing: `enabled` (project switch), `driven` (this initiative is run by autopilot), `state`, `why`, `driver_running`, the release `branch`, `merge` outcome, the `tasks` by wave with round counters, and the run `report` (requirements and criteria with command and exit code, commits, hotspots, spend, `inbox_count`, `demo`). Works with autopilot off (`state: off`). |
 | POST | `/projects/{projectId}/initiatives/{id}/autopilot/resume` | Give parked tasks one more round (`{"task": "TASK-2"}` for one) and start the driver; `{"start_driver_only": true}` only (re)starts the driver and unparks nothing, which is all `idea run` and `idea watch` send. `409` when autopilot is off or the run is parked on the PRD/plan review or the dollar budget. |
-| POST | `/projects/{projectId}/initiatives/{id}/release/approve` | `{"pr": false}` merges `idea/<slug>` into the start branch (`--no-ff`, never forced); `{"pr": true}` opens a pull request. Answers `{merged, skipped_reason, merge_sha, pr_url}`. |
+| POST | `/projects/{projectId}/initiatives/{id}/release/approve` | `{"pr": false}` merges `idea/<slug>` into the start branch (`--no-ff`, never forced); `{"pr": true}` opens a pull request. Answers `{merged, skipped_reason, merge_sha, pr_url}`; approving a release that is already merged answers `merged: true` with the `merge_sha` the first merge recorded. |
 | POST | `/projects/{projectId}/initiatives/{id}/release/discard` | Remove the release worktree and delete its branch without force; `409` with the reason while the branch is not merged. `204` on success. |
 | GET | `/projects/{projectId}/inbox?initiative=` | Every open item that needs a person (decisions, questions, blocking findings, parked tasks, manual criteria, a waiting release, change sets awaiting review), each with the `actions` that resolve it. Item ids are unique in the project: `<initiative id>:<kind>:<ref>` (e.g. `…:decision:DEC-1`, `…:parked:TASK-2`, `…:manual:REQ-1#0`, `…:release`). A failed initiative lists nothing; a complete one only criteria that need a person and a waiting release. |
 | GET | `/projects/{projectId}/initiatives/{id}/impact-counts?nodes=` | Dependent counts per graph node, for badging the UI without a query per node. `nodes` is **required**: a comma-separated list of `type:id` pairs, where `id` is the graph node id the read endpoints return, not the human code — `decision:<id>,requirement:<id>`. Missing, malformed, or more than 200 entries is `400`. |
@@ -461,7 +477,7 @@ human-added objective is never rewritten by a later PRD revision.
 | PUT | `/projects/{projectId}/executors` | Field-level merge of `{kind, image, model}` (and `acp_*` / `openhands_*` for those kinds) into `harness.yaml`, validated, then reload. An `openhands_url` that is plain http to a non-loopback host is refused. |
 | POST | `/projects/{projectId}/executors/smoke` | Run the coding agent's smoke test with the daemon's own config and keys; one small real model call. **202** |
 | GET | `/projects/{projectId}/integrations` | Slack and Linear health: configured/running, which token env vars are set (never values), problems, outbox counts, Socket Mode and poll state. See [integrations.md](integrations.md). |
-| POST | `/projects/{projectId}/integrations/{name}/test` | `slack`: `auth.test`, a test message to the channel, and a Socket Mode token check. `linear`: key, team, state names, project and label. `200` with `ok: false` when the service answered with a failure; `400` when not configured or the token is unset. |
+| POST | `/projects/{projectId}/integrations/{name}/test` | `slack`: `auth.test`, a test message to the channel, and a Socket Mode token check. `linear`: key, team, state names, project and label. `email`: sends one test message to `to` through the SMTP server. `telegram`: always `400` (it only delivers captures, so there is nothing to test). One email test at a time per project (`409` for a second); the SMTP conversation times out after 30 seconds. `200` with `ok: false` when the service answered with a failure; `400` when not configured or the token is unset. |
 | PUT | `/projects/{projectId}/integrations/{name}` | `{config: {...}\|null}`: replace (or, with `null`, remove) `integrations.slack`/`.linear` in `harness.yaml`, validated like a hand edit, comments kept, applied without a restart. Token *names* only; a value that looks like a credential is refused. Closed body. |
 | GET | `/projects/{projectId}/executors/config` | The executor block as `harness.yaml` holds it (`acp`, `openhands`, `mcp_servers` included), which referenced env vars are set, its config problems, and the executor/model compatibility advisory for `?kind=&model=`. |
 | GET | `/projects/{projectId}/experimental` | Which deferred features the UI lists: the `experimental.*` switches from `harness.yaml`, the features on only because the project already uses them, and the effective answer. The features' own endpoints work whatever it says. |
@@ -533,7 +549,7 @@ Sign-in for browsers on another device, and Web Push. See
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| POST | `/capture` | **Unauthenticated.** A channel presents its capture token (`{"token","brief"}`) to create a draft initiative in the token's project; the pipeline does not start. Every refusal is the same 401, so the route reveals nothing about which tokens or projects exist. |
+| POST | `/capture` | **Unauthenticated.** A channel presents its capture token (`{"token","brief"}`) to create a draft initiative in the token's project; the pipeline does not start. Every refusal of a token, brief or project is the same 401, so the route reveals nothing about which tokens or projects exist. The one exception is a request without a `Content-Type: application/json` header, which is a `403` ("capture requires a JSON body") before the token is read; it keeps a browser form post from reaching the route and reveals nothing about tokens. |
 | GET | `/projects/{projectId}/capture-tokens` | List the project's capture tokens as metadata (id, label, created/last-used) — never the secret or its hash. |
 | POST | `/projects/{projectId}/capture-tokens` | Mint a capture token and return it once (`{"label"}` optional). **201.** |
 | POST | `/projects/{projectId}/initiatives/{id}/start` | Run the pipeline on a captured draft (`draft` → `running`). **202** |

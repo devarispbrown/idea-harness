@@ -671,14 +671,28 @@ export default function App() {
   // on the home/settings screens). attentionCount excludes a COMPLETE
   // initiative's open items -- once shipped they're optional cleanup, not
   // something waiting on the person (see phases.ts).
+  // With an Inbox the count is that Inbox's own (it also holds parked tasks,
+  // manual criteria and a release), so the sidebar and the Inbox page agree;
+  // the attention rollup undercounts those (UX pass: "Needs you elsewhere"
+  // differed from the Inbox).
   const inbox = currentInitiativeId
-    ? attention
-        .filter((r) => r.id !== currentInitiativeId)
-        .map((r) => ({
-          initiativeId: r.id,
-          count: attentionCount(r),
-        }))
-        .filter((i) => i.count > 0)
+    ? inboxItems
+      ? Object.entries(
+          inboxItems
+            .filter((i) => i.initiative_id !== currentInitiativeId)
+            .reduce<Record<string, number>>((acc, i) => {
+              const k = i.initiative_id ?? "";
+              acc[k] = (acc[k] ?? 0) + 1;
+              return acc;
+            }, {}),
+        ).map(([initiativeId, count]) => ({ initiativeId, count }))
+      : attention
+          .filter((r) => r.id !== currentInitiativeId)
+          .map((r) => ({
+            initiativeId: r.id,
+            count: attentionCount(r),
+          }))
+          .filter((i) => i.count > 0)
     : [];
   // Everything waiting on the person across the project: the way into the
   // queue from Home and Settings, and from the top bar on a phone.

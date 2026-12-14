@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { InboxItem } from "./autopilotApi";
 import { inboxActionError, inboxActionPath, needsAnswer, withAnswer } from "./autopilotApi";
-import { INBOX_EMPTY, inboxCountText, itemActions, kindLabel, sortInbox } from "./inbox";
+import { INBOX_EMPTY, inboxCountText, itemActions, itemHint, kindLabel, sortInbox } from "./inbox";
 
 const item = (over: Partial<InboxItem> = {}): InboxItem => ({
   id: "decision:DEC-1",
@@ -115,5 +115,22 @@ describe("inbox", () => {
   it("accepts an action path with or without the /api/v1 prefix", () => {
     expect(inboxActionPath("/api/v1/projects/p/initiatives/i/autopilot/resume")).toBe("/projects/p/initiatives/i/autopilot/resume");
     expect(inboxActionPath("/projects/p/initiatives/i/autopilot/resume")).toBe("/projects/p/initiatives/i/autopilot/resume");
+  });
+});
+
+describe("itemHint", () => {
+  const stuck = (over: Partial<InboxItem> = {}) =>
+    item({ kind: "parked_task", reason: "hard_stop", title: "T1 is parked: hard_stop", detail: "T1: host_exec on CHG-1: build — FAIL (no sandbox image)", ...over });
+
+  it("explains a hard stop for a check that could not run", () => {
+    expect(itemHint(stuck())).toContain("check.image");
+  });
+
+  it("stays silent for anything else, and when the daemon already says how to fix it", () => {
+    expect(itemHint(stuck({ detail: "T1: secret_sweep on CHG-1: key in src/a.go" }))).toBe("");
+    expect(itemHint(stuck({ reason: "fix_rounds_exhausted" }))).toBe("");
+    expect(itemHint(stuck({ detail: "T1: host_exec on CHG-1: no image. Fix: set check.image" }))).toBe("");
+    expect(itemHint(stuck({ detail: "T1 mentioned host_exec in passing, check.image too" }))).toBe("");
+    expect(itemHint(item())).toBe("");
   });
 });
