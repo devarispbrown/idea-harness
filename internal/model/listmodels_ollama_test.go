@@ -107,26 +107,34 @@ func TestOllamaShowCallsRunConcurrentlyAndBounded(t *testing.T) {
 // TestOllamaPartialListIsFlagged: when the deadline ends mid-filter the list
 // comes back with ErrPartialList, which callers must not cache.
 func TestOllamaPartialListIsFlagged(t *testing.T) {
+	// One server per context: each cancels only its own, so no goroutine
+	// reads a cancel func the test swaps under it (that race made the
+	// Registry half flaky under load).
+	cancellingServer := func(cancel context.CancelFunc) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/tags":
+				_, _ = w.Write([]byte(`{"models":[{"name":"a"},{"name":"b"}]}`))
+			case "/api/show":
+				cancel() // the deadline fires while filtering
+				http.Error(w, "gone", http.StatusInternalServerError)
+			}
+		}))
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/tags":
-			_, _ = w.Write([]byte(`{"models":[{"name":"a"},{"name":"b"}]}`))
-		case "/api/show":
-			cancel() // the deadline fires while filtering
-			http.Error(w, "gone", http.StatusInternalServerError)
-		}
-	}))
+	srv := cancellingServer(cancel)
 	defer srv.Close()
-	p := NewOllama(srv.URL + "/v1")
-	got, err := p.ListModels(ctx)
+	got, err := NewOllama(srv.URL + "/v1").ListModels(ctx)
 	if !errors.Is(err, ErrPartialList) || len(got) != 2 {
 		t.Fatalf("got %v, %v; want both models and ErrPartialList", got, err)
 	}
-	r := NewRegistry("ollama")
-	r.Add("ollama", p)
+
 	ctx2, cancel2 := context.WithCancel(context.Background())
-	cancel = cancel2
+	srv2 := cancellingServer(cancel2)
+	defer srv2.Close()
+	r := NewRegistry("ollama")
+	r.Add("ollama", NewOllama(srv2.URL+"/v1"))
 	if _, err := r.ListModels(ctx2, "ollama"); !errors.Is(err, ErrPartialList) {
 		t.Fatalf("Registry.ListModels err = %v, want ErrPartialList", err)
 	}
