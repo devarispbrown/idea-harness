@@ -52,6 +52,10 @@ func RunScheduled(ctx context.Context, req daemon.EvalRequest) (daemon.EvalResul
 	}
 	out.Summary = fmt.Sprintf("%d case(s): %d complete, %d human stop(s), %d error(s); $%.4f",
 		rep.Aggregate.Cases, rep.Aggregate.Completed, rep.Aggregate.HumanStops, rep.Aggregate.Errors, rep.Aggregate.CostUSD)
+	if ra := rep.Aggregate.Review; ra != nil {
+		out.Summary += fmt.Sprintf("; reviewer caught %d/%d planted defect(s), %d false positive(s) on %d control(s)",
+			ra.Caught, ra.Planted, ra.FalsePositives, ra.Controls)
+	}
 	if n := len(rep.Regressions); n > 0 {
 		out.Summary += fmt.Sprintf("; %d regression(s)", n)
 	}

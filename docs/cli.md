@@ -447,27 +447,52 @@ in-diff classification); no coding agent is involved, and nothing is applied.
 | `path_traversal` | a user-supplied file name joined onto a root unchecked |
 | `security` | SQL built with `fmt.Sprintf` |
 
-Two clean controls (a correct helper, and a download handler that *does* refuse `..`) measure false
+Two clean controls (a correct helper, and a download handler that refuses `..`, directories and
+symlinks out of its root) measure false
 positives. A hardcoded credential is deliberately not planted: the harness masks credential-shaped
 values before any model sees a diff and its secret sweep denies the change set before review, so
 that class is the sweep's job, not the reviewer's.
 
 **Matching is deterministic, never model-judged.** A finding is about a planted defect when it is
 about the defect's file (its `path`, or the file's path in its text when it gave none) and either
-cites a line inside the defect's range (`path:LINE`, "line 12", "lines 12-14") or contains one of
-the defect's anchor terms, case-insensitively. Only findings of medium severity or worse count: a
-`low` finding neither catches a defect nor counts against a control. A defect is **caught** by any
-such finding and **would block approval** when that finding is critical or high and not advisory.
-On a control, every non-advisory medium-or-worse finding is a **false positive**; on a case with
-defects, one that matches nothing is reported as an *unexplained* finding (it may be a real defect
-the case did not plant) and is not scored against. Each case's cost, tokens and wall time are
-those of its one review call, so the report answers "what does a review cost per scenario".
+cites a line within two lines of the defect's (`path:LINE`, `<file>:LINE` in the text, "line 12",
+"lines 12-14"; a cited range wider than the defect's plus four lines is ignored, and a bare `:15` in
+prose is not a line) or contains one of the defect's anchor terms, case-insensitively. A defect
+with no file (missing code) is found by its anchors alone. Rules that keep the score honest:
+
+- Only findings of medium severity or worse count: a `low` finding neither catches a defect nor
+  counts against a control.
+- **Advisory findings are neither credit nor false positives.** An advisory finding never gates
+  anything, and the pipeline makes a finding advisory exactly when it is not confirmed to be about
+  the change set. A defect that only an advisory finding is about is reported as *missed (advisory
+  finding only, not credited)*.
+- A finding is credited to **at most one defect**, the one it matches best (a cited line beats
+  anchor terms; more anchors beat fewer), so one broad finding cannot collect several.
+- A defect is **caught** by a non-advisory finding and **would block approval** when that finding
+  is critical or high. On a control, every non-advisory medium-or-worse finding is a **false
+  positive**; on a case with defects, one that matches nothing is *unexplained* (it may be a real
+  defect the case did not plant) and is not scored against.
+- Each case's anchors are kept specific by `decoys` in the suite: plausible findings about the same
+  files that are not about the planted defect, which a test requires *not* to match.
+- A case whose review errors is scored as having caught nothing, so an unreliable model cannot look
+  better by failing on the hard ones; an errored *control* is **unscored** (no findings is not
+  evidence of no false positives) and is left out of the control counts.
+
+Every case's project is a Go module (a `go.mod` is added unless the case supplies one), and the
+reviewer sees the same inputs a real change set gets: the files, and the requirement's criteria that
+carry a `verify` command. It is not shown the requirement's statement or its manual criteria, here
+or in a real run, so a case that plants "a requirement was not implemented" does so through a
+verify-able criterion. Each case's cost, tokens and wall time are those of its one review call
+(tokens as the provider reports them; the scripted run's are a chars/4 estimate), so the report
+answers "what does a review cost per scenario".
 
 The report adds, to the usual aggregate and per-case tables, recall per defect class (caught and
 would-block), one row per case with its false positives and cost, one row per planted defect with
 the finding that caught it (or **missed**), and any control false positives verbatim. A saved
 baseline regresses when a case catches fewer defects (`review_caught`), blocks fewer
-(`review_blocked`), or draws more false positives (`review_false_positives`).
+(`review_blocked`), or draws more false positives (`review_false_positives`). Comparing against a
+baseline that shares no case with the run is an error, not a pass. The CLI progress line and the
+scheduled eval's summary report recall too.
 
 ```bash
 # Scripted (no model): checks the scoring and the review pipeline around the model, not the model.
@@ -477,7 +502,7 @@ idea eval --suite review
 # Local Ollama (free); a thinking model can take minutes per case, so raise --timeout.
 idea eval --suite review --model ollama/gemma4:12b-mlx --timeout 10m --json-out review-ollama.json
 
-# Hosted model: opt in, and cap the spend. Each case is one review call of about 2k input tokens.
+# Hosted model: opt in, and cap the spend. Each case is one review call; the scripted run's chars/4 estimate puts a case at about 2k input tokens (an estimate, not a measurement: a real tokenizer will differ).
 export ANTHROPIC_API_KEY=...
 idea eval --suite review --model anthropic/<model> --max-cost 1 --md-out review.md
 

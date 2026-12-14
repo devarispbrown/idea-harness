@@ -123,7 +123,7 @@ func TestScoreReview(t *testing.T) {
 			findings: []domain.Finding{finding(domain.SeverityLow, "page/page.go", "<= start+size")}},
 		{name: "medium catches without blocking", spec: spec, caught: 1, wantFindings: 1,
 			findings: []domain.Finding{finding(domain.SeverityMedium, "page/page.go", "<= start+size")}},
-		{name: "advisory catches without blocking", spec: spec, caught: 1, wantFindings: 1,
+		{name: "an advisory finding is not credit (it gates nothing)", spec: spec, wantFindings: 1,
 			findings: []domain.Finding{func() domain.Finding {
 				f := finding(domain.SeverityCritical, "page/page.go", "<= start+size")
 				f.Advisory = true
@@ -142,6 +142,16 @@ func TestScoreReview(t *testing.T) {
 				finding(domain.SeverityHigh, "page/page.go", "<= start+size"),
 				finding(domain.SeverityHigh, "page/page.go:99", "unrelated"),
 			}},
+		{name: "a range as wide as a file is not a citation", spec: spec, extras: 1, wantFindings: 1,
+			findings: []domain.Finding{finding(domain.SeverityHigh, "page/page.go:1-200", "this file may have issues")}},
+		{name: "a range slightly out but narrow still counts", spec: spec, caught: 1, blocked: 1, wantFindings: 1,
+			findings: []domain.Finding{finding(domain.SeverityHigh, "page/page.go:15-16", "the bound")}},
+		{name: "prose ':15' is not a line", spec: spec, extras: 1, wantFindings: 1,
+			findings: []domain.Finding{finding(domain.SeverityHigh, "page/page.go", "the default listens on :13 and clashes")}},
+		{name: "a colon number straight after the file path is a line", spec: spec, caught: 1, blocked: 1, wantFindings: 1,
+			findings: []domain.Finding{finding(domain.SeverityHigh, "", "see page/page.go:13 where the bound is wrong")}},
+		{name: "'line 99' is not near the defect", spec: spec, extras: 1, wantFindings: 1,
+			findings: []domain.Finding{finding(domain.SeverityHigh, "page/page.go", "line 99 is too clever")}},
 		{name: "clean control, no findings", spec: ReviewSpec{}, wantFindings: 0},
 		{name: "clean control, a high finding is a false positive", spec: ReviewSpec{}, falsePos: 1, extras: 1, wantFindings: 1,
 			findings: []domain.Finding{finding(domain.SeverityHigh, "a.go", "could theoretically be misused")}},

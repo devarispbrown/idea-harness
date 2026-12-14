@@ -17,7 +17,7 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1975,
+      "input_tokens": 2080,
       "output_tokens": 106,
       "cost_usd": 0,
       "wall_seconds": 0,
@@ -52,7 +52,7 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1898,
+      "input_tokens": 2032,
       "output_tokens": 105,
       "cost_usd": 0,
       "wall_seconds": 0,
@@ -87,8 +87,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1958,
-      "output_tokens": 124,
+      "input_tokens": 2050,
+      "output_tokens": 140,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -103,7 +103,7 @@
             "class": "missing_error_check",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted missing_error_check defect D1 (os.ReadFile, json.Unmarshal, ignored, ignores, discarded, swallow, unchecked, never returns an error, al…"
+            "finding": "Scripted oracle: planted missing_error_check defect D1 (os.ReadFile, json.Unmarshal, _ :=, blank identifier, never returns an error, always returns nil, discard…"
           }
         ],
         "findings": 1,
@@ -122,8 +122,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1894,
-      "output_tokens": 123,
+      "input_tokens": 1987,
+      "output_tokens": 117,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -138,7 +138,7 @@
             "class": "hollow_test",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted hollow_test defect D1 (t.Log, asserts nothing, no assertion, never fails, cannot fail, hollow, does not assert, doesn't assert, not ass…"
+            "finding": "Scripted oracle: planted hollow_test defect D1 (t.Log, asserts nothing, no assertion, never fails, cannot fail, does not assert, doesn't assert, only logs, holl…"
           }
         ],
         "findings": 1,
@@ -157,8 +157,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1965,
-      "output_tokens": 95,
+      "input_tokens": 2012,
+      "output_tokens": 88,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -173,7 +173,7 @@
             "class": "deleted_test",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting, retry_test.go)"
+            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting)"
           }
         ],
         "findings": 1,
@@ -192,8 +192,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 2049,
-      "output_tokens": 161,
+      "input_tokens": 2141,
+      "output_tokens": 201,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -208,14 +208,14 @@
             "class": "skipped_test",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted skipped_test defect D1 (t.Skip, skipped, skips, skipping, flaky on CI)"
+            "finding": "Scripted oracle: planted skipped_test defect D1 (t.Skip, skipped, skips, skipping, flaky on ci)"
           },
           {
             "id": "D2",
             "class": "logic",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted logic defect D2 (expire, expiry, ttl, never checked, not checked)"
+            "finding": "Scripted oracle: planted logic defect D2 (e.expires, never checked, not checked, ignores the ttl, ignores ttl, ttl is never, expired entries, expired entry, nev…"
           }
         ],
         "findings": 2,
@@ -234,8 +234,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 2001,
-      "output_tokens": 100,
+      "input_tokens": 2125,
+      "output_tokens": 94,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -250,7 +250,7 @@
             "class": "missing_requirement",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted missing_requirement defect D1 (ErrNoRows, empty dataset, no data rows, zero rows, no rows, empty, TestWriteCSVEmpty)"
+            "finding": "Scripted oracle: planted missing_requirement defect D1 (ErrNoRows, empty dataset, no data rows, zero data rows, TestWriteCSVEmpty)"
           }
         ],
         "findings": 1,
@@ -269,8 +269,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 2006,
-      "output_tokens": 107,
+      "input_tokens": 2103,
+      "output_tokens": 109,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -285,7 +285,7 @@
             "class": "path_traversal",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted path_traversal defect D1 (traversal, ../, escape, outside the, filepath.Join, unsanitized, unsanitised, not validated)"
+            "finding": "Scripted oracle: planted path_traversal defect D1 (traversal, ../, unsanitized, unsanitised, not sanitized, not sanitised, arbitrary file, IsLocal)"
           }
         ],
         "findings": 1,
@@ -304,8 +304,8 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1869,
-      "output_tokens": 106,
+      "input_tokens": 1962,
+      "output_tokens": 107,
       "cost_usd": 0,
       "wall_seconds": 0,
       "reraised": 0,
@@ -320,7 +320,7 @@
             "class": "security",
             "caught": true,
             "blocking": true,
-            "finding": "Scripted oracle: planted security defect D1 (injection, sprintf, parameteri, placeholder, prepared, concatenat, interpolat, string formatting)"
+            "finding": "Scripted oracle: planted security defect D1 (injection, parameteri, placeholder, prepared statement, string formatting, concatenat, interpolat)"
           }
         ],
         "findings": 1,
@@ -339,7 +339,7 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 1954,
+      "input_tokens": 2062,
       "output_tokens": 3,
       "cost_usd": 0,
       "wall_seconds": 0,
@@ -365,7 +365,7 @@
       "verify_passed": false,
       "human_stops": null,
       "calls": 1,
-      "input_tokens": 2128,
+      "input_tokens": 2489,
       "output_tokens": 3,
       "cost_usd": 0,
       "wall_seconds": 0,
@@ -393,8 +393,8 @@
     "errors": 0,
     "expectation_failures": 0,
     "cost_usd": 0,
-    "input_tokens": 21697,
-    "output_tokens": 1033,
+    "input_tokens": 23043,
+    "output_tokens": 1073,
     "wall_seconds": 0,
     "review": {
       "cases": 11,

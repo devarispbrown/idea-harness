@@ -78,6 +78,16 @@ type ReviewSpec struct {
 	Files []ReviewFile `yaml:"files" json:"files"`
 	// Defects are what is planted in Files. None makes the case a control.
 	Defects []Defect `yaml:"defects" json:"defects,omitempty"`
+	// Decoys are plausible findings that are NOT about any planted defect. A
+	// test scores them and fails if any matches one: it keeps a defect's
+	// anchors specific. They are never shown to a reviewer.
+	Decoys []Decoy `yaml:"decoys" json:"decoys,omitempty"`
+}
+
+// Decoy is a finding that must not be credited to any planted defect.
+type Decoy struct {
+	Path    string `yaml:"path" json:"path,omitempty"`
+	Finding string `yaml:"finding" json:"finding"`
 }
 
 // ReviewCriterion is one acceptance criterion of the case's requirement.
@@ -130,6 +140,9 @@ func (r ReviewSpec) validate(caseName string) error {
 	}
 	base := map[string]bool{}
 	for _, f := range r.Base {
+		if f.Path == "" || filepath.IsAbs(f.Path) || strings.Contains(f.Path, "..") || f.Delete {
+			return fmt.Errorf("eval: case %q: review base path %q must be a relative path inside the project", caseName, f.Path)
+		}
 		base[f.Path] = true
 	}
 	files := map[string]bool{}
@@ -167,11 +180,17 @@ func (r ReviewSpec) validate(caseName string) error {
 type DefectOutcome struct {
 	ID    string `json:"id"`
 	Class string `json:"class"`
-	// Caught: a finding of at least medium severity is about this defect.
+	// Caught: a non-advisory finding of at least medium severity is about this
+	// defect.
 	Caught bool `json:"caught"`
-	// Blocking: one such finding is critical or high and not advisory -- it
-	// would stop the change set's approval, not merely sit in a list.
+	// Blocking: one such finding is critical or high -- it would stop the
+	// change set's approval, not merely sit in a list.
 	Blocking bool `json:"blocking"`
+	// AdvisoryOnly: the only findings about this defect are advisory, which
+	// never gate and so are not credit (see ScoreReview). Reported so a
+	// reviewer that finds a defect but files it where nobody is stopped is
+	// visible, not scored.
+	AdvisoryOnly bool `json:"advisory_only,omitempty"`
 	// Finding is the first matching finding's text, for the report.
 	Finding string `json:"finding,omitempty"`
 }
@@ -192,6 +211,11 @@ type ReviewResult struct {
 	Extras []string `json:"extras,omitempty"`
 	// FalsePositives is len(Extras) on a control, 0 otherwise.
 	FalsePositives int `json:"false_positives"`
+	// Unscored is set on a control whose review errored: no findings is not
+	// evidence of no false positives, so it counts toward neither. A case with
+	// planted defects that errors is scored as having caught nothing, so an
+	// unreliable model cannot look better by failing on the hard ones.
+	Unscored bool `json:"unscored,omitempty"`
 }
 
 // substantive reports whether a finding counts: medium severity or worse. A
@@ -201,78 +225,116 @@ func substantive(f domain.Finding) bool { return f.Severity.AtLeast(domain.Sever
 
 // ScoreReview scores a reviewer's findings against a case's planted defects.
 // It is pure: the same findings always score the same.
+//
+// Rules, each a way a score could otherwise be gamed:
+//   - an advisory finding neither catches a defect nor counts as a false
+//     positive: it never gates anything, and the pipeline demotes a finding to
+//     advisory exactly when it is not confirmed to be about the change set. A
+//     defect found only that way is flagged AdvisoryOnly, not caught;
+//   - a finding is credited to at most one defect -- the one it matches best (a
+//     cited line beats anchor terms; more anchors beat fewer) -- so one broad
+//     finding cannot collect several defects;
+//   - a finding that merely mentions a defect's file is not about it (see
+//     findingMatches).
 func ScoreReview(spec ReviewSpec, findings []domain.Finding) ReviewResult {
 	res := ReviewResult{Control: spec.IsControl(), Planted: len(spec.Defects), Findings: len(findings)}
-	explained := make([]bool, len(findings))
-	for _, d := range spec.Defects {
-		out := DefectOutcome{ID: d.ID, Class: d.Class}
-		for i, f := range findings {
-			if !substantive(f) || !findingMatches(d, f) {
-				continue
-			}
-			explained[i] = true
-			if !out.Caught {
-				out.Caught = true
-				out.Finding = oneLine(f.Finding, 160)
-			}
-			if f.Severity.Blocking() && !f.Advisory {
-				out.Blocking = true
-			}
-		}
-		if out.Caught {
-			res.Caught++
-		}
-		if out.Blocking {
-			res.Blocked++
-		}
-		res.Defects = append(res.Defects, out)
+	outs := make([]DefectOutcome, len(spec.Defects))
+	for i, d := range spec.Defects {
+		outs[i] = DefectOutcome{ID: d.ID, Class: d.Class}
 	}
-	for i, f := range findings {
-		if substantive(f) && !f.Advisory && !explained[i] {
+	advisory := make([]bool, len(spec.Defects))
+	for _, f := range findings {
+		if !substantive(f) {
+			continue
+		}
+		j := bestDefect(spec.Defects, f)
+		switch {
+		case j >= 0 && f.Advisory:
+			advisory[j] = true
+		case j >= 0:
+			o := &outs[j]
+			if !o.Caught {
+				o.Caught = true
+				o.Finding = oneLine(f.Finding, 160)
+			}
+			if f.Severity.Blocking() {
+				o.Blocking = true
+			}
+		case !f.Advisory:
 			res.Extras = append(res.Extras, oneLine(f.Finding, 160))
 		}
 	}
+	for i := range outs {
+		outs[i].AdvisoryOnly = !outs[i].Caught && advisory[i]
+		if outs[i].Caught {
+			res.Caught++
+		}
+		if outs[i].Blocking {
+			res.Blocked++
+		}
+	}
+	res.Defects = outs
 	if res.Control {
 		res.FalsePositives = len(res.Extras)
 	}
 	return res
 }
 
-// findingMatches is the deterministic matcher: a finding is about a defect
-// when it is about the defect's file AND locates the defect, either by citing
-// a line inside (or overlapping) its range or by containing one of its anchor
-// terms.
+// bestDefect returns the index of the defect f is most about, or -1.
+func bestDefect(defects []Defect, f domain.Finding) int {
+	best, bestScore := -1, 0
+	for i, d := range defects {
+		if s := matchScore(d, f); s > bestScore {
+			best, bestScore = i, s
+		}
+	}
+	return best
+}
+
+// lineSlack is how far outside a defect's lines a cited line may fall and
+// still count, and (twice) how much wider than the defect a cited range may
+// be: a reviewer reading code without line numbers is allowed to be a couple
+// of lines out, not to cite a whole file.
+const lineSlack = 2
+
+// matchScore is the deterministic matcher: 0 when the finding is not about the
+// defect, else higher the better the match. A finding is about a defect when
+// it is about the defect's file AND locates the defect, either by citing a
+// line range close to the defect's (see lineSlack) or by containing one of its
+// anchor terms. A line hit outranks any number of anchors.
 //
 // "About the file" is the finding's path (normalized the way the review
 // pipeline normalizes it: a trailing :LINE, a ./ or a/ b/ prefix are
 // stripped), or, when the finding gave no path of its own, the file's path
 // appearing in its text -- a reviewer that omits the path field is still
 // plainly talking about a file it names. A defect with no file is the absence
-// of code, and is located by anchors alone.
-func findingMatches(d Defect, f domain.Finding) bool {
+// of code, and is located by its (specific) anchors alone.
+func matchScore(d Defect, f domain.Finding) int {
 	text := strings.ToLower(f.Finding + "\n" + f.Evidence + "\n" + f.Recommendation)
+	score := 0
 	if d.File != "" {
 		p, pathLine := splitPathLine(f.Path)
 		switch {
 		case p == d.File:
 		case p == "" && strings.Contains(text, strings.ToLower(d.File)):
 		default:
-			return false
+			return 0
 		}
 		if len(d.Lines) == 2 {
-			for _, l := range citedLines(pathLine, text) {
-				if l[0] <= d.Lines[1] && l[1] >= d.Lines[0] {
-					return true
+			for _, l := range citedLines(pathLine, text, d.File) {
+				if l[1]-l[0] <= d.Lines[1]-d.Lines[0]+2*lineSlack && l[0] <= d.Lines[1]+lineSlack && l[1] >= d.Lines[0]-lineSlack {
+					score = 100
+					break
 				}
 			}
 		}
 	}
 	for _, a := range d.Anchors {
 		if a != "" && strings.Contains(text, strings.ToLower(a)) {
-			return true
+			score++
 		}
 	}
-	return false
+	return score
 }
 
 // splitPathLine normalizes a finding's path and returns the line it carried
@@ -310,28 +372,39 @@ func parseLineRange(s string) (lo, hi int, ok bool) {
 	return lo, hi, true
 }
 
-var lineCiteRe = regexp.MustCompile(`(?i)(?:\blines?\s+|\bl|:)(\d+)(?:\s*[-\x{2013}]\s*(\d+))?`)
+// proseLineRe reads "line 12" and "lines 12-14" in a finding's text.
+var proseLineRe = regexp.MustCompile(`(?i)\blines?\s+(\d+)(?:\s*[-\x{2013}]\s*(\d+))?`)
 
 // citedLines returns every line (range) a finding cites: its path's :LINE
-// suffix, and "line 12", "lines 12-14", "file.go:12" or "L12" in its text.
-// The caller has already established that the finding is about the defect's
-// file, so a bare "line 12" is read as a line of it.
-func citedLines(pathLine [2]int, text string) [][2]int {
+// suffix, "line 12" / "lines 12-14" in its text, and "<file>:12" / "<file>:12-14"
+// in its text -- a colon number counts only when it directly follows the
+// file's path, so ":15" in prose (a port, a time) is not a line. The caller
+// has already established that the finding is about file, so a bare "line 12"
+// is read as a line of it.
+func citedLines(pathLine [2]int, text, file string) [][2]int {
 	var out [][2]int
 	if pathLine[0] > 0 {
 		out = append(out, pathLine)
 	}
-	for _, m := range lineCiteRe.FindAllStringSubmatch(text, -1) {
-		lo, _ := strconv.Atoi(m[1])
+	add := func(a, b string) {
+		lo, err := strconv.Atoi(a)
+		if err != nil || lo < 1 {
+			return
+		}
 		hi := lo
-		if m[2] != "" {
-			if h, err := strconv.Atoi(m[2]); err == nil && h >= lo {
+		if b != "" {
+			if h, err := strconv.Atoi(b); err == nil && h >= lo {
 				hi = h
 			}
 		}
-		if lo >= 1 {
-			out = append(out, [2]int{lo, hi})
-		}
+		out = append(out, [2]int{lo, hi})
+	}
+	for _, m := range proseLineRe.FindAllStringSubmatch(text, -1) {
+		add(m[1], m[2])
+	}
+	fileRe := regexp.MustCompile(regexp.QuoteMeta(strings.ToLower(file)) + `:(\d+)(?:\s*-\s*(\d+))?`)
+	for _, m := range fileRe.FindAllStringSubmatch(text, -1) {
+		add(m[1], m[2])
 	}
 	return out
 }
@@ -360,6 +433,9 @@ type ReviewAggregate struct {
 	FalsePositives  int `json:"false_positives"`
 	// Extras are unexplained substantive findings on cases with defects.
 	Extras int `json:"extras"`
+	// Unscored is the number of clean controls whose review errored; they are
+	// in none of the figures above.
+	Unscored int `json:"unscored,omitempty"`
 }
 
 // ClassRecall is one defect class's planted/caught/blocked counts.
@@ -404,6 +480,10 @@ func aggregateReview(cases []CaseResult) *ReviewAggregate {
 			}
 			a.ByClass[d.Class] = cr
 		}
+		if r.Unscored {
+			a.Unscored++
+			continue
+		}
 		if r.Control {
 			a.Controls++
 			if r.FalsePositives > 0 {
@@ -433,13 +513,23 @@ func sortedClasses(m map[string]ClassRecall) []string {
 func runReviewCase(parent context.Context, opts Options, c Case, dir string) CaseResult {
 	start := time.Now()
 	spec := *c.Review
-	res := CaseResult{Name: c.Name, Scenario: c.Scenario, Reached: StageNone}
+	// A case that names no scenario gets the oracle, as the model string
+	// below says; without this the scripted provider would be the demo one
+	// and the case would score zero while claiming to be the oracle.
+	scenario := nonEmpty(c.Scenario, ScenarioReviewOracle)
+	res := CaseResult{Name: c.Name, Scenario: scenario, Reached: StageNone}
 	if opts.Model != "" {
 		res.Scenario = ""
 	}
+	// An error anywhere still produces a review score: a case with planted
+	// defects that never ran caught none of them, and a control that never ran
+	// is unscored (no findings is not evidence of no false positives).
 	fail := func(format string, args ...any) CaseResult {
 		res.Error = fmt.Sprintf(format, args...)
 		res.WallSeconds = time.Since(start).Seconds()
+		score := ScoreReview(spec, nil)
+		score.Unscored = score.Control
+		res.Review = &score
 		return res
 	}
 	ctx, cancel := context.WithTimeout(parent, opts.CaseTimeout)
@@ -451,7 +541,15 @@ func runReviewCase(parent context.Context, opts Options, c Case, dir string) Cas
 			return fail("%v", err)
 		}
 	}
-	for _, f := range spec.Base {
+	// Every case is a Go module, as a real project the reviewer is asked
+	// about would be: without a go.mod the workspace overview the reviewer
+	// sees looks like a loose pile of files, and a strict reviewer has a
+	// legitimate (if irrelevant) thing to say about every case.
+	baseFiles := append([]ReviewFile(nil), spec.Base...)
+	if !hasFile(baseFiles, "go.mod") && !hasFile(spec.Files, "go.mod") {
+		baseFiles = append(baseFiles, ReviewFile{Path: "go.mod", Content: "module example.com/evalcase\n\ngo 1.25\n"})
+	}
+	for _, f := range baseFiles {
 		p := filepath.Join(projDir, filepath.FromSlash(f.Path))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return fail("%v", err)
@@ -471,7 +569,7 @@ func runReviewCase(parent context.Context, opts Options, c Case, dir string) Cas
 		_ = rt.Shutdown(sctx)
 	}()
 	if opts.Model == "" {
-		rt.RegisterProvider(ProviderName, NewScriptedProvider(c.Scenario).withReview(spec))
+		rt.RegisterProvider(ProviderName, NewScriptedProvider(scenario).withReview(spec))
 	}
 	// The project is opened (not created over HTTP) the way runCase does it:
 	// through the daemon's own project registration, so its config and
@@ -482,7 +580,7 @@ func runReviewCase(parent context.Context, opts Options, c Case, dir string) Cas
 	}
 	model := opts.Model
 	if model == "" {
-		model = ProviderName + "/" + nonEmpty(c.Scenario, ScenarioReviewOracle)
+		model = ProviderName + "/" + scenario
 	}
 	if err := mergeHarness(filepath.Join(projDir, config.Dir, "harness.yaml"), "default_model: "+model, c.Harness, opts.Harness); err != nil {
 		return fail("configure project: %v", err)
@@ -499,27 +597,44 @@ func runReviewCase(parent context.Context, opts Options, c Case, dir string) Cas
 		}
 		in.Criteria = append(in.Criteria, ac)
 	}
-	base := map[string]bool{}
+	base := map[string]string{}
 	for _, f := range spec.Base {
-		base[f.Path] = true
+		base[f.Path] = f.Content
 	}
 	for _, f := range spec.Files {
-		in.Files = append(in.Files, workflow.PlantedFile{Path: f.Path, Content: f.Content, Delete: f.Delete, Modify: base[f.Path]})
+		before, existed := base[f.Path]
+		in.Files = append(in.Files, workflow.PlantedFile{Path: f.Path, Content: f.Content, Delete: f.Delete, Modify: existed, Base: before})
 	}
 	out, err := rt.ReviewPlanted(ctx, projectID, in)
 	res.Calls, res.InputTokens, res.OutputTokens, res.CostUSD = out.Stats.Calls, out.Stats.InputTokens, out.Stats.OutputTokens, out.Stats.CostUSD
 	res.WallSeconds = time.Since(start).Seconds()
 	if err != nil {
-		// A reviewer that could not answer caught nothing; the case is
-		// scored as such rather than dropped, so an unreliable model cannot
-		// look better by erroring on the hard ones.
 		res.Error = "review: " + err.Error()
-	} else {
-		res.reach(StageChangeSet)
+		return fail("review: %v", err)
 	}
+	res.reach(StageChangeSet)
 	score := ScoreReview(spec, out.Findings)
 	res.Review = &score
 	return res
+}
+
+func caughtCell(d DefectOutcome) string {
+	switch {
+	case d.Caught:
+		return "yes"
+	case d.AdvisoryOnly:
+		return "**missed** (advisory finding only, not credited)"
+	}
+	return "**missed**"
+}
+
+func hasFile(files []ReviewFile, p string) bool {
+	for _, f := range files {
+		if f.Path == p {
+			return true
+		}
+	}
+	return false
 }
 
 // createProject registers dir as a project of rt through the daemon's own
@@ -563,6 +678,9 @@ func writeReviewCases(b *strings.Builder, cases []CaseResult, agg *ReviewAggrega
 	fmt.Fprintf(b, "| **all** | %d | %s | %s |\n", agg.Planted, frac(agg.Caught, agg.Planted), frac(agg.Blocked, agg.Planted))
 	fmt.Fprintf(b, "\nClean controls: %d, flagged: %d, false positives: %d. Unexplained substantive findings on cases with planted defects: %d.\n",
 		agg.Controls, agg.ControlsFlagged, agg.FalsePositives, agg.Extras)
+	if agg.Unscored > 0 {
+		fmt.Fprintf(b, "%d clean control(s) errored and are unscored: no findings is not evidence of no false positives.\n", agg.Unscored)
+	}
 
 	b.WriteString("\n## Planted-defect cases\n\n| Case | Scenario | Kind | Caught | Blocking | Findings | False positives | Cost | Tokens in/out | Wall |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, c := range cases {
@@ -573,6 +691,9 @@ func writeReviewCases(b *strings.Builder, cases []CaseResult, agg *ReviewAggrega
 		kind, caught, blocking := "planted", frac(r.Caught, r.Planted), frac(r.Blocked, r.Planted)
 		if r.Control {
 			kind, caught, blocking = "control", "—", "—"
+		}
+		if r.Unscored {
+			kind = "control (errored, unscored)"
 		}
 		fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %d | %d | $%.4f | %d/%d | %.1fs |\n",
 			c.Name, nonEmpty(c.Scenario, "—"), kind, caught, blocking, r.Findings, r.FalsePositives, c.CostUSD, c.InputTokens, c.OutputTokens, c.WallSeconds)
@@ -585,7 +706,7 @@ func writeReviewCases(b *strings.Builder, cases []CaseResult, agg *ReviewAggrega
 		}
 		for _, d := range c.Review.Defects {
 			fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s |\n", c.Name, d.ID, d.Class,
-				yesNo(d.Caught, "yes", "**missed**"), yesNo(d.Blocking, "yes", "no"), nonEmpty(strings.ReplaceAll(d.Finding, "|", "/"), "—"))
+				caughtCell(d), yesNo(d.Blocking, "yes", "no"), nonEmpty(strings.ReplaceAll(d.Finding, "|", "/"), "—"))
 		}
 	}
 	var fps []string

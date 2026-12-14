@@ -34,6 +34,19 @@ func Compare(base, cur *Report) ([]Regression, error) {
 	for _, c := range base.Cases {
 		byName[c.Name] = c
 	}
+	// A comparison that matches no case compares nothing, and an empty
+	// regression list would read as a pass: say so instead (a suite renamed, a
+	// wrong baseline file, a --case filter that excludes everything saved).
+	matched := false
+	for _, c := range cur.Cases {
+		if _, ok := byName[c.Name]; ok {
+			matched = true
+			break
+		}
+	}
+	if len(cur.Cases) > 0 && !matched {
+		return nil, fmt.Errorf("eval: the baseline has none of this run's cases (it has %d, this run has %d); there is nothing to compare", len(base.Cases), len(cur.Cases))
+	}
 	var out []Regression
 	add := func(c, metric string, b, n any) {
 		out = append(out, Regression{Case: c, Metric: metric, Baseline: fmt.Sprint(b), Current: fmt.Sprint(n)})

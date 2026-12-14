@@ -105,6 +105,14 @@ func cmdEval(a cmdArgs, stdout, stderr io.Writer) error {
 		if r.Error != "" || len(r.ExpectationFailures) > 0 {
 			mark = warn("✗")
 		}
+		if rv := r.Review; rv != nil {
+			detail := fmt.Sprintf("caught %d/%d planted defect(s), %d false positive(s)", rv.Caught, rv.Planted, rv.FalsePositives)
+			if rv.Unscored {
+				detail = "errored, unscored"
+			}
+			fmt.Fprintf(stderr, "%s %s: %s, %.1fs\n", mark, c.Name, detail, r.WallSeconds)
+			return
+		}
 		fmt.Fprintf(stderr, "%s %s: reached %s, %d human stop(s), %.1fs\n", mark, c.Name, r.Reached, len(r.HumanStops), r.WallSeconds)
 	}
 	if opts.Model == "" {

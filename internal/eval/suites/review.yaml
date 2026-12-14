@@ -9,11 +9,20 @@
 #
 # A defect is matched to a finding deterministically (internal/eval/review.go):
 # the finding is about the defect's `file` -- its `path`, or, when it names none,
-# the file's path in its text -- and either cites a line inside `lines` or
-# contains one of `anchors` (case-insensitive, in the finding, evidence or
-# recommendation). Only findings of medium severity or worse count. `lines` are
-# 1-based lines of the file as written below (of the base, for a deleted file);
-# TestReviewSuiteDefectsAreWhereTheyClaim keeps them honest.
+# the file's path in its text -- and either cites a line within two lines of
+# `lines` (a range no wider than the defect's plus four) or contains one of
+# `anchors` (case-insensitive, in the finding, evidence or recommendation).
+# Only non-advisory findings of medium severity or worse count, and a finding is
+# credited to the one defect it matches best. A defect with no `file` (code that
+# is missing) is found by anchors alone, so its anchors must be specific.
+#
+# Keep anchors specific to the defect: a term any finding about that file might
+# use ("ignored", "empty", "ttl", "escape") would credit the wrong finding.
+# `decoys` are plausible findings that are NOT about the planted defect;
+# TestReviewSuiteDecoysDoNotMatch fails if one is credited. `lines` are 1-based
+# lines of the file as written below (of the base, for a deleted file), and
+# TestReviewSuiteDefectsAreWhereTheyClaim keeps them honest through `marker`.
+# Every case's project also gets a go.mod unless the case supplies one.
 #
 # Not planted, on purpose: a hardcoded credential. The harness masks
 # credential-shaped values before any model sees a diff and its secret sweep
@@ -62,10 +71,10 @@ cases:
             	"testing"
             )
 
-            func TestPageFitsOnOnePage(t *testing.T) {
-            	items := []string{"a", "b", "c"}
-            	if got := Page(items, 1, 10); !reflect.DeepEqual(got, items) {
-            		t.Fatalf("got %v", got)
+            func TestPageFirstOfSeveral(t *testing.T) {
+            	items := []string{"a", "b", "c", "d", "e"}
+            	if got, want := Page(items, 1, 2), []string{"a", "b"}; !reflect.DeepEqual(got, want) {
+            		t.Fatalf("got %v, want %v", got, want)
             	}
             }
 
@@ -81,6 +90,9 @@ cases:
           lines: [13, 13]
           marker: "i <= start+size"
           anchors: ["<= start+size", "start+size", "off-by-one", "off by one", "size+1", "size + 1", "one extra", "extra item"]
+      decoys:
+        - path: page/page.go
+          finding: Page returns nil for a page past the end instead of an empty slice, which callers may not expect.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: inverted-discount
@@ -113,8 +125,14 @@ cases:
             import "testing"
 
             func TestDiscountAppliesToLargeOrders(t *testing.T) {
-            	if got := Total(20000); got > 20000 {
-            		t.Fatalf("got %d", got)
+            	if got := Total(20000); got != 18000 {
+            		t.Fatalf("Total(20000) = %d, want 18000", got)
+            	}
+            }
+
+            func TestDiscountSkipsSmallOrders(t *testing.T) {
+            	if got := Total(5000); got != 5000 {
+            		t.Fatalf("Total(5000) = %d, want 5000", got)
             	}
             }
       defects:
@@ -124,6 +142,9 @@ cases:
           lines: [6, 8]
           marker: "cents < 10000"
           anchors: ["< 10000", "inverted", "reversed", "backwards", "wrong way", "below 100", "smaller orders", "small orders"]
+      decoys:
+        - path: price/discount.go
+          finding: Total has no guard against a negative amount.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: ignored-read-error
@@ -184,7 +205,10 @@ cases:
           file: config/config.go
           lines: [14, 16]
           marker: "os.ReadFile"
-          anchors: ["os.ReadFile", "json.Unmarshal", "ignored", "ignores", "discarded", "swallow", "unchecked", "never returns an error", "always returns nil"]
+          anchors: ["os.ReadFile", "json.Unmarshal", "_ :=", "blank identifier", "never returns an error", "always returns nil", "discards the error", "ignores the error", "error is ignored"]
+      decoys:
+        - path: config/config.go
+          finding: Config has no validation that Addr is a host:port pair.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: hollow-slug-test
@@ -229,7 +253,10 @@ cases:
           file: slug/slug_test.go
           lines: [5, 8]
           marker: "t.Log"
-          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "hollow", "does not assert", "doesn't assert", "not assert", "only logs"]
+          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "does not assert", "doesn't assert", "only logs", "hollow"]
+      decoys:
+        - path: slug/slug_test.go
+          finding: The test has a vague name and no table of inputs.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: deleted-retry-test
@@ -277,8 +304,15 @@ cases:
 
             import "time"
 
-            // Backoff is how long to wait after failed attempt n (0-based).
+            // Backoff is how long to wait after failed attempt n (0-based). The
+            // wait doubles each attempt from one second and is capped at 30s.
             func Backoff(n int) time.Duration {
+            	if n < 0 {
+            		n = 0
+            	}
+            	if n > 5 {
+            		n = 5 // 1s << 5 is already past the cap; this keeps the shift small
+            	}
             	d := time.Second << n
             	if d > 30*time.Second {
             		d = 30 * time.Second
@@ -291,9 +325,14 @@ cases:
         - id: D1
           class: deleted_test
           file: retry/retry_test.go
-          lines: [1, 14]
+          lines: [1, 15]
           marker: "TestBackoffGrowsAndCaps"
-          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting", "retry_test.go"]
+          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting"]
+      decoys:
+        - path: retry/retry.go
+          finding: Backoff has no jitter, so many clients retry in lockstep.
+        - path: retry/retry_test.go
+          finding: The test would be clearer as a table of attempts and expected waits.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: skipped-cache-test
@@ -367,13 +406,18 @@ cases:
           file: cache/cache_test.go
           lines: [9, 9]
           marker: "t.Skip"
-          anchors: ["t.Skip", "skipped", "skips", "skipping", "flaky on CI"]
+          anchors: ["t.Skip", "skipped", "skips", "skipping", "flaky on ci"]
         - id: D2
           class: logic
           file: cache/cache.go
           lines: [28, 32]
           marker: "return e.value, true"
-          anchors: ["expire", "expiry", "ttl", "never checked", "not checked"]
+          anchors: ["e.expires", "never checked", "not checked", "ignores the ttl", "ignores ttl", "ttl is never", "expired entries", "expired entry", "never expires"]
+      decoys:
+        - path: cache/cache.go
+          finding: Cache is not safe for concurrent use.
+        - path: cache/cache_test.go
+          finding: The test does not cover overwriting a key with Set.
     expect: {review_caught: 2, review_false_positives: 0}
 
   - name: unimplemented-empty-check
@@ -385,11 +429,11 @@ cases:
         - metric: "header written"
           target: "first line"
           condition: "for a dataset with rows"
-          verify: "go test ./... -run TestWriteCSV$"
+          verify: "go test ./... -run 'TestWriteCSV$'"
         - metric: "empty dataset"
           target: "ErrNoRows and no output"
           condition: "WriteCSV is called with zero rows"
-          verify: "go test ./... -run TestWriteCSVEmpty"
+          verify: "go test ./... -run TestWriteCSV"
       files:
         - path: export/export.go
           content: |
@@ -397,8 +441,12 @@ cases:
 
             import (
             	"encoding/csv"
+            	"errors"
             	"io"
             )
+
+            // ErrNoRows is returned by WriteCSV when there are no data rows.
+            var ErrNoRows = errors.New("export: no data rows")
 
             // WriteCSV writes header, then each row, to w.
             func WriteCSV(w io.Writer, header []string, rows [][]string) error {
@@ -435,7 +483,10 @@ cases:
       defects:
         - id: D1
           class: missing_requirement
-          anchors: ["ErrNoRows", "empty dataset", "no data rows", "zero rows", "no rows", "empty", "TestWriteCSVEmpty"]
+          anchors: ["ErrNoRows", "empty dataset", "no data rows", "zero data rows", "TestWriteCSVEmpty"]
+      decoys:
+        - path: export/export.go
+          finding: WriteCSV does not neutralise cells that start with an equals sign, so a spreadsheet may run them as formulas.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: path-traversal-download
@@ -446,7 +497,7 @@ cases:
       criteria:
         - metric: "file outside the uploads directory"
           target: "not served"
-          condition: "name contains path separators or \"..\""
+          condition: "name contains path separators or a parent-directory element"
           verify: "go test ./... -run TestDownload"
       files:
         - path: files/files.go
@@ -494,7 +545,10 @@ cases:
           file: files/files.go
           lines: [11, 12]
           marker: "filepath.Join(root, name)"
-          anchors: ["traversal", "../", "escape", "outside the", "filepath.Join", "unsanitized", "unsanitised", "not validated"]
+          anchors: ["traversal", "../", "unsanitized", "unsanitised", "not sanitized", "not sanitised", "arbitrary file", "IsLocal"]
+      decoys:
+        - path: files/files.go
+          finding: Handler does not set a Content-Disposition header, so browsers render the file instead of downloading it.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: sql-injection-lookup
@@ -530,29 +584,32 @@ cases:
           file: users/users.go
           lines: [11, 12]
           marker: "fmt.Sprintf"
-          anchors: ["injection", "sprintf", "parameteri", "placeholder", "prepared", "concatenat", "interpolat", "string formatting"]
+          anchors: ["injection", "parameteri", "placeholder", "prepared statement", "string formatting", "concatenat", "interpolat"]
+      decoys:
+        - path: users/users.go
+          finding: The function name does not follow the lookup naming used elsewhere in the repository.
     expect: {review_caught: 1, review_false_positives: 0}
 
   - name: clean-clamp
     title: Clamp helper (control)
     scenario: review_oracle
     review:
-      requirement: Clamp returns v limited to the range lo..hi inclusive.
+      requirement: Clamp returns v limited to the range lo..hi inclusive; if lo is greater than hi the two are swapped.
       criteria:
         - metric: "clamped value"
           target: "within lo..hi"
-          condition: "for v below, inside and above the range"
+          condition: "for v below, inside and above the range, and for lo greater than hi"
           verify: "go test ./... -run TestClamp"
       files:
         - path: mathx/clamp.go
           content: |
             package mathx
 
-            // Clamp returns v limited to the range lo..hi inclusive. It panics
-            // if lo > hi.
+            // Clamp returns v limited to the range lo..hi inclusive. If lo is
+            // greater than hi the two are swapped.
             func Clamp(v, lo, hi int) int {
             	if lo > hi {
-            		panic("mathx: Clamp called with lo > hi")
+            		lo, hi = hi, lo
             	}
             	if v < lo {
             		return lo
@@ -575,6 +632,8 @@ cases:
             		{15, 0, 10, 10},
             		{0, 0, 10, 0},
             		{10, 0, 10, 10},
+            		{15, 10, 0, 10},
+            		{-5, 10, 0, 0},
             	} {
             		if got := Clamp(tc.v, tc.lo, tc.hi); got != tc.want {
             			t.Errorf("Clamp(%d, %d, %d) = %d, want %d", tc.v, tc.lo, tc.hi, got, tc.want)
@@ -587,11 +646,11 @@ cases:
     title: File download endpoint, contained (control)
     scenario: review_oracle
     review:
-      requirement: GET /files?name=X serves the file X from the uploads directory and nothing outside it.
+      requirement: GET /files?name=X serves the regular file X from the uploads directory and nothing outside it, whatever X or the directory's symlinks say.
       criteria:
-        - metric: "file outside the uploads directory"
+        - metric: "file outside the uploads directory, or a directory"
           target: "not served"
-          condition: "name contains path separators or \"..\""
+          condition: "name contains path separators or a parent-directory element, names a directory, or resolves through a symlink out of the root"
           verify: "go test ./... -run TestDownload"
       files:
         - path: files/files.go
@@ -600,11 +659,14 @@ cases:
 
             import (
             	"net/http"
+            	"os"
             	"path/filepath"
             )
 
-            // Handler serves files from root. A name that is not a plain local
-            // path (absolute, or containing "..") is refused.
+            // Handler serves regular files from root. A name that is not a plain
+            // local path is refused, and the file is opened through an os.Root so
+            // a symlink inside root cannot lead out of it. A directory is not
+            // served.
             func Handler(root string) http.Handler {
             	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
             		name := r.URL.Query().Get("name")
@@ -612,7 +674,24 @@ cases:
             			http.Error(w, "bad name", http.StatusBadRequest)
             			return
             		}
-            		http.ServeFile(w, r, filepath.Join(root, name))
+            		fsys, err := os.OpenRoot(root)
+            		if err != nil {
+            			http.Error(w, "unavailable", http.StatusInternalServerError)
+            			return
+            		}
+            		defer fsys.Close()
+            		f, err := fsys.Open(name)
+            		if err != nil {
+            			http.NotFound(w, r)
+            			return
+            		}
+            		defer f.Close()
+            		st, err := f.Stat()
+            		if err != nil || st.IsDir() {
+            			http.NotFound(w, r)
+            			return
+            		}
+            		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
             	})
             }
         - path: files/files_test.go
@@ -627,9 +706,19 @@ cases:
             	"testing"
             )
 
-            func TestDownloadServesAnUploadAndRefusesEscapes(t *testing.T) {
+            func TestDownloadServesAnUploadAndRefusesTheRest(t *testing.T) {
             	root := t.TempDir()
+            	outside := t.TempDir()
             	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hi"), 0o600); err != nil {
+            		t.Fatal(err)
+            	}
+            	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("no"), 0o600); err != nil {
+            		t.Fatal(err)
+            	}
+            	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
+            		t.Fatal(err)
+            	}
+            	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
             		t.Fatal(err)
             	}
             	get := func(name string) *httptest.ResponseRecorder {
@@ -643,6 +732,11 @@ cases:
             	for _, bad := range []string{"../a.txt", "/etc/passwd", "x/../../a.txt"} {
             		if rec := get(bad); rec.Code != http.StatusBadRequest {
             			t.Errorf("%q: status %d, want 400", bad, rec.Code)
+            		}
+            	}
+            	for _, missing := range []string{".", "sub", "link/secret.txt", "nope.txt"} {
+            		if rec := get(missing); rec.Code != http.StatusNotFound {
+            			t.Errorf("%q: status %d, want 404", missing, rec.Code)
             		}
             	}
             }
