@@ -1,5 +1,5 @@
 name: architect
-version: "1.1.0"
+version: "1.0.0"
 competencies:
   - decompose a system into components, data flows, and storage/API boundaries
   - articulate tradeoffs between candidate architectures
@@ -20,6 +20,3 @@ checks:
   - no orphan component with no inbound or outbound dependency
   - no architecture Decision without alternatives
 tools: []
-outputs:
-  - schema: architecture
-    non_empty: [components]

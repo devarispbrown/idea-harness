@@ -4329,7 +4329,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	// the hazard the plan review's key was split to avoid; and it meant there
 	// was no way to make THIS review block on demand, which is why five smoke
 	// passes and every audit missed the live-lock behind it.
-	runID, obj, err := e.runModel(ctx, cs.InitiativeID, StageReview, RoleAdversarialReviewer, ChangeSetReviewSchemaName, schema.Review,
+	runID, obj, err := e.runModel(withCitablePaths(ctx, changeFiles), cs.InitiativeID, StageReview, RoleAdversarialReviewer, ChangeSetReviewSchemaName, schema.Review,
 		append([]ccontext.Input{
 			{Selector: "immutable_policy", Content: "Independently challenge the change set. Emit structured findings. Never set accepted_risk. " +
 				"For each finding, set `path` to the file it is about when it names one, and `in_diff` to whether it is about code this change set actually touches. " +
@@ -4353,7 +4353,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	if err != nil {
 		return "", nil, "", err
 	}
-	noteUncitedFindings(RoleAdversarialReviewer, ChangeSetReviewSchemaName, obj, findings, e.snapshotConfig().cfg.Review.Convergence)
+	e.noteContractOutcome(runID, findings)
 	hollowRound := e.hollowRoundSpent(ctx, cs)
 	hollowUnaddressed := e.hollowUnaddressed(hollowRound, patch)
 	for i := range findings {

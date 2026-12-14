@@ -1511,15 +1511,23 @@ budget check before each). What happens when they run out depends on the rule:
 
 - **`non_empty`**: there is no usable output, so the step fails with
   `the <schema> output did not meet the <role> role contract after every attempt: …`. That text is
-  the initiative's stored failure reason, which `idea status` and the inbox show.
-- **`cite_blocking`**: the output is usable, so the last one is accepted and the uncited
-  critical/high finding blocks exactly as it did before this rule existed. It is never demoted and
-  never fails the run; a note on the finding says the reviewer did not cite it after 3 attempts.
+  the initiative's stored failure reason, which `idea status` and the inbox show. Only fields that
+  are never legitimately empty carry the rule (PRD `requirements`, plan `tasks`, verification
+  `hooks`, idea-brief `title`/`summary`); design `flows`, architecture `components` and suggested
+  `answers` can be empty and are not checked.
+- **`cite_blocking`**: the output is usable, so the gate cannot fail the review. The newest output
+  whose only problem is uncited blocking findings is remembered, and if the retries do not produce
+  a better one -- they run out, return bad or empty JSON, hit a transient or truncation error, or a
+  budget refusal stops them -- that output is accepted and the uncited critical/high finding blocks
+  exactly as it did before the rule existed. A note on the finding says the reviewer did not cite
+  it after N attempt(s). The correction asks only for a citation; if the reviewer lowers the
+  severity instead, the finding keeps the lower severity and carries a note recording the downgrade.
 
-A rule checks presence and shape only, never quality. Citation is checked by shape (a `requirement`
-value, a `REQ-`/`TASK-`/`OBJ-`/`MET-` code in the finding text, a `path` where `cite_path` is set,
-or `idea`); whether it names a live requirement is still the convergence classifier's job. Only the
-change-set review is gated: on the PRD and plan reviews that classifier already records an uncited
-blocking finding as advisory, with a note, so they keep that behaviour.
+A rule checks presence and shape only, never quality. A citation is a `requirement` that is a
+`REQ-`/`TASK-`/`OBJ-`/`MET-` code or `idea`, such a code in the finding's text or evidence, or (where
+`cite_path` is set) a `path` that is one of the change set's files; blanks and placeholders such as
+`n/a` or `-` do not count. Whether a code names a live requirement is still the convergence
+classifier's job. Only the change-set review is gated: on the PRD and plan reviews that classifier
+already records an uncited blocking finding as advisory, with a note, so they keep that behaviour.
 `cite_blocking` is skipped when `review.convergence.require_citation` is `false`
 or `mode` is `legacy`, and honours `gate_severity: critical`.

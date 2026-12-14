@@ -44,5 +44,3 @@ tools: []
 outputs:
   - schema: prd
     non_empty: [requirements]
-  - schema: answers
-    non_empty: [answers]

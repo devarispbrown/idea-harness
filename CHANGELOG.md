@@ -139,15 +139,20 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   rubric lists were prompt text only; nothing checked them. Each contract can now declare
   `outputs:` rules, and `runModel` rejects an output that breaks one and retries with a message
   naming exactly what is missing (inside the existing 3 attempts). Required fields: the PRD needs
-  requirements, the architecture components, the product design flows, the execution plan tasks,
-  the verification plan hooks, the answers answers, the idea brief a title and summary. When
-  attempts run out the step fails with `the <schema> output did not meet the <role> role contract
-  after every attempt: …`, which is stored as the initiative's failure reason (`idea status`, the
-  inbox). A change-set reviewer's critical/high finding should also carry a `path` or a
-  requirement/task/objective/metric code (or `idea`), as its prompt already demanded; the reviewer
-  is asked again, but if it still does not cite, the last output is accepted and the finding
-  blocks exactly as before, with a note on it (`the reviewer did not cite … after 3 attempts`).
-  Valid output is untouched, citation is only asked for while
+  requirements, the execution plan tasks, the verification plan hooks, the idea brief a title and
+  summary. Fields that are legitimately empty for some initiatives (design flows, architecture
+  components, suggested answers) are not required. When attempts run out with nothing usable the
+  step fails with `the <schema> output did not meet the <role> role contract after every attempt: …`,
+  which is stored as the initiative's failure reason (`idea status`, the inbox).
+  A change-set reviewer's critical/high finding must also cite: a `path` that is one of the change
+  set's files, or a requirement/task/objective/metric code (or `idea`); placeholders such as `n/a`
+  do not count. The reviewer is asked again, and the correction never offers lowering the severity.
+  The gate cannot fail a review that main would have accepted: the newest output whose only problem
+  is uncited blocking findings is kept, and if later attempts do not produce a better one (retries
+  spent, bad or empty JSON, a transient or truncation error, a budget refusal) it is used, and the
+  finding blocks exactly as before with a note (`the reviewer did not cite … after N attempt(s)`).
+  If the reviewer instead lowers the finding's severity, the finding carries a note recording the
+  downgrade. Valid output is untouched, citation is only asked for while
   `review.convergence.require_citation` is on and the loop is not `legacy`, and the demo provider
   satisfies every rule. The PRD and plan reviews are not gated: the convergence classifier already
   records their uncited blocking findings as advisory, visibly. Role versions bumped.

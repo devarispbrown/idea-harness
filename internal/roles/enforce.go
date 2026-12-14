@@ -18,9 +18,9 @@ type OutputRule struct {
 	// non-blank string or a non-empty array. The JSON schema only proves a
 	// field exists, and `[]` exists.
 	NonEmpty []string `yaml:"non_empty"`
-	// CiteBlocking, on a findings list, requires every critical or high
-	// finding to carry a citation: a `requirement` value, or a REQ/TASK/OBJ/MET
-	// code in its text, or -- when CitePath is set -- a `path`.
+	// CiteBlocking, on a findings list, asks every critical or high finding
+	// to carry a citation: a `requirement` that is a REQ/TASK/OBJ/MET code or
+	// "idea", such a code in its text, or -- when CitePath is set -- a `path`.
 	CiteBlocking bool `yaml:"cite_blocking"`
 	// CitePath accepts a file path as a citation (change-set review).
 	CitePath bool `yaml:"cite_path"`
@@ -34,9 +34,19 @@ type Options struct {
 	CiteBlocking bool
 	// CriticalOnly narrows "blocking" to critical (review.convergence.gate_severity).
 	CriticalOnly bool
+	// PathOK, when set, decides whether a `path` citation names a file that
+	// exists in what is being reviewed (the change set's files). Nil accepts
+	// any path that is not a placeholder.
+	PathOK func(path string) bool
 }
 
-var citableCode = regexp.MustCompile(`(?i)\b(?:REQ|TASK|OBJ|MET)-\d+\b`)
+var (
+	citableCode = regexp.MustCompile(`(?i)\b(?:REQ|TASK|OBJ|MET)-\d+\b`)
+	wholeCode   = regexp.MustCompile(`(?i)^(?:REQ|TASK|OBJ|MET)[- ]?\d+$`)
+	// placeholder is a value that fills a citation field without citing.
+	placeholder = map[string]bool{"n/a": true, "na": true, "none": true, "null": true, "nil": true,
+		"tbd": true, "unknown": true, "unspecified": true, "general": true, "various": true, "multiple": true}
+)
 
 // RuleFor returns the contract's rule for a schema name.
 func (rc RoleContract) RuleFor(schema string) (OutputRule, bool) {
@@ -61,8 +71,10 @@ type Result struct {
 
 // Uncited is one blocking finding with no citation.
 type Uncited struct {
-	Index   int    // position in the findings array
-	Message string // corrective instruction naming the finding
+	Index    int    // position in the findings array
+	Severity string // the severity it was raised at
+	Finding  string // its text, to recognise it in a retry
+	Message  string // corrective instruction naming the finding
 }
 
 // OK reports whether nothing was found.
@@ -81,9 +93,9 @@ func (r Result) Problems() []string {
 // problem is phrased as a corrective instruction to the model. No rule, or no
 // violation, returns the zero Result.
 //
-// Citation is checked by shape only: that a citation is present, not that it
-// names a live requirement. Resolving it needs the initiative's requirement
-// set and stays with the convergence classifier, which demotes a dangling one.
+// Citation is checked by shape: that a real-looking citation is present, and
+// for a path that it is one of the reviewed files. Whether a requirement code
+// names a live requirement stays with the convergence classifier.
 func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) Result {
 	var res Result
 	rule, ok := rc.RuleFor(schema)
@@ -103,35 +115,53 @@ func (rc RoleContract) Validate(schema string, obj map[string]any, opt Options) 
 			if sev != "critical" && (sev != "high" || opt.CriticalOnly) {
 				continue
 			}
-			if !cited(m, rule.CitePath) {
-				res.Uncited = append(res.Uncited, Uncited{Index: i, Message: fmt.Sprintf(
-					"finding %d (%s: %q) blocks but cites nothing: set `requirement` to the REQ/TASK/OBJ/MET code it is about, %s, or lower its severity to medium",
-					i+1, sev, snippet(m["finding"]), pathHint(rule.CitePath))})
+			if !cited(m, rule.CitePath, opt) {
+				text, _ := m["finding"].(string)
+				res.Uncited = append(res.Uncited, Uncited{Index: i, Severity: sev, Finding: text, Message: fmt.Sprintf(
+					"finding %d (%s: %q) cites nothing usable: %s",
+					i+1, sev, snippet(text), citeHint(rule.CitePath))})
 			}
 		}
 	}
 	return res
 }
 
-func pathHint(path bool) string {
+func citeHint(path bool) string {
 	if path {
-		return "set `path` to the file it is about, use \"idea\" with evidence quoting the idea"
+		return "set `path` to a file this change set modifies, or set `requirement` to the REQ/TASK/OBJ/MET code it is about (or \"idea\" with evidence quoting the idea)"
 	}
-	return "use \"idea\" with evidence quoting the idea"
+	return "set `requirement` to the REQ/TASK/OBJ/MET code it is about (or \"idea\" with evidence quoting the idea)"
 }
 
-func cited(m map[string]any, allowPath bool) bool {
-	if s, _ := m["requirement"].(string); strings.TrimSpace(s) != "" {
-		return true
+func cited(m map[string]any, allowPath bool, opt Options) bool {
+	if s, _ := m["requirement"].(string); !blankish(s) {
+		s = strings.TrimSpace(s)
+		if wholeCode.MatchString(s) || strings.EqualFold(s, "idea") {
+			return true
+		}
 	}
 	if allowPath {
-		if s, _ := m["path"].(string); strings.TrimSpace(s) != "" {
+		if s, _ := m["path"].(string); !blankish(s) && (opt.PathOK == nil || opt.PathOK(s)) {
 			return true
 		}
 	}
 	f, _ := m["finding"].(string)
 	e, _ := m["evidence"].(string)
 	return citableCode.MatchString(f + " " + e)
+}
+
+// blankish is true for an empty value or one that only looks like an answer.
+func blankish(s string) bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if placeholder[s] {
+		return true
+	}
+	for _, r := range s {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return false
+		}
+	}
+	return true // empty, "-", "--", "?", "...", ...
 }
 
 func empty(v any) bool {
@@ -146,9 +176,8 @@ func empty(v any) bool {
 	return false
 }
 
-func snippet(v any) string {
-	s, _ := v.(string)
-	s = strings.Join(strings.Fields(s), " ")
+func snippet(v string) string {
+	s := strings.Join(strings.Fields(v), " ")
 	if r := []rune(s); len(r) > 60 {
 		s = string(r[:60]) + "..."
 	}
