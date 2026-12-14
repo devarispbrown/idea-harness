@@ -1,0 +1,80 @@
+package roles
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func obj(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestValidateNonEmpty(t *testing.T) {
+	pm := Must("product_manager")
+	cases := []struct {
+		name, body string
+		want       string // substring of the single problem; "" means accepted
+	}{
+		{"populated", `{"requirements":[{"statement":"x"}]}`, ""},
+		{"empty array", `{"requirements":[]}`, `"requirements"`},
+		{"absent", `{"summary":"s"}`, `"requirements"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := pm.Validate("prd", obj(t, c.body), Options{CiteBlocking: true})
+			if c.want == "" {
+				if len(got) != 0 {
+					t.Fatalf("valid output rejected: %v", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0], c.want) {
+				t.Fatalf("got %v, want one problem naming %s", got, c.want)
+			}
+		})
+	}
+	if got := pm.Validate("discussion", obj(t, `{}`), Options{}); got != nil {
+		t.Fatalf("a schema with no rule must pass, got %v", got)
+	}
+}
+
+func TestValidateBlockingFindingsMustCite(t *testing.T) {
+	rv := Must("adversarial_reviewer")
+	on := Options{CiteBlocking: true}
+	critOnly := Options{CiteBlocking: true, CriticalOnly: true}
+	cases := []struct {
+		name, schema, body string
+		opt                Options
+		bad                bool
+	}{
+		{"uncited high", "review", `{"findings":[{"severity":"high","finding":"bad"}]}`, on, true},
+		{"uncited critical", "plan_review", `{"findings":[{"severity":"critical","finding":"bad"}]}`, on, true},
+		{"requirement field", "review", `{"findings":[{"severity":"high","finding":"bad","requirement":"REQ-2"}]}`, on, false},
+		{"code in text", "review", `{"findings":[{"severity":"high","finding":"REQ-2 has no metric"}]}`, on, false},
+		{"code in evidence", "review", `{"findings":[{"severity":"high","finding":"bad","evidence":"see obj-1"}]}`, on, false},
+		{"uncited medium is advisory", "review", `{"findings":[{"severity":"medium","finding":"bad"}]}`, on, false},
+		{"path does not cite a PRD review", "review", `{"findings":[{"severity":"high","finding":"bad","path":"a.go"}]}`, on, true},
+		{"path cites a change set", "change_set_review", `{"findings":[{"severity":"high","finding":"bad","path":"a.go"}]}`, on, false},
+		{"citation switched off", "review", `{"findings":[{"severity":"high","finding":"bad"}]}`, Options{}, false},
+		{"high below a critical-only gate", "review", `{"findings":[{"severity":"high","finding":"bad"}]}`, critOnly, false},
+		{"critical under a critical-only gate", "review", `{"findings":[{"severity":"critical","finding":"bad"}]}`, critOnly, true},
+		{"no findings", "review", `{"findings":[]}`, on, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := rv.Validate(c.schema, obj(t, c.body), c.opt)
+			if c.bad != (len(got) > 0) {
+				t.Fatalf("problems = %v, want rejected=%v", got, c.bad)
+			}
+			if c.bad && !strings.Contains(got[0], "finding 1") {
+				t.Errorf("message must name the finding: %q", got[0])
+			}
+		})
+	}
+}

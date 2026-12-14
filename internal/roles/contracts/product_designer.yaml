@@ -1,5 +1,5 @@
 name: product_designer
-version: "1.0.0"
+version: "1.1.0"
 competencies:
   - define user flows, screens, states, and the interaction model
   - specify information architecture and accessibility expectations
@@ -19,3 +19,6 @@ checks:
   - no orphan screen with no traced goal
   - no design Decision without alternatives
 tools: []
+outputs:
+  - schema: product_design
+    non_empty: [flows]

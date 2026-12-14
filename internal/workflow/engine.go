@@ -655,6 +655,21 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 		}
 		decoded, err = model.DecodeStructured([]byte(resp.RawJSON), []byte(schemaJSON))
 		if err == nil {
+			// The acceptance gate: the output is well-formed JSON for the
+			// schema, but does it satisfy the role's contract? A violation
+			// is retried with a message naming exactly what is missing, in
+			// the same bounded attempts as any other bad output.
+			if problems := contractProblems(roleName, schemaName, decoded.Valid, snap.cfg.Review.Convergence); len(problems) > 0 {
+				decoded = nil
+				lastErr = &ContractViolationError{Role: roleName, Schema: schemaName, Problems: problems}
+				if attempt < maxAttempts {
+					e.log.Warn("output violates the role contract, retrying", "stage", stageKey, "role", roleName, "attempt", attempt, "problems", problems)
+					req.System += "\n\nYour previous reply was rejected because it does not meet the " + roleName +
+						" role contract. Fix exactly this and return the full JSON object again:\n- " + strings.Join(problems, "\n- ")
+					continue
+				}
+				break
+			}
 			lastErr = nil
 			break
 		}

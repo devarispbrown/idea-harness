@@ -1491,3 +1491,25 @@ integrations ([integrations.md](integrations.md)). `idea gaps` reports the same 
 
 Bundled Role Contracts live in `.idea-harness/roles/*.yaml`. Each declares competencies, required
 behaviors, artifact expectations, rubrics, required checks, and tool requirements (§9).
+
+The contracts are embedded in the binary; `competencies`, `behaviors`, `artifacts`, `rubrics` and
+`checks` are written into the role's prompt. The `outputs:` list is the part the harness
+**enforces** when a step's output is accepted:
+
+```yaml
+outputs:
+  - schema: prd            # the structured output this rule covers
+    non_empty: [requirements]   # present, and a non-blank string / non-empty array
+  - schema: review
+    cite_blocking: true    # every critical/high finding must cite a code, "idea", or (cite_path) a path
+```
+
+An output that breaks its rule is rejected and the model is asked again with a message naming each
+missing field or uncited finding. It shares the model call's existing three attempts (and the
+budget check before each); when they run out the step fails with
+`the <schema> output did not meet the <role> role contract after every attempt: …`, which
+`idea status` and the inbox show as the failure reason. A rule checks presence and shape only, never
+quality. Citation is checked by shape (a `requirement` value, a `REQ-`/`TASK-`/`OBJ-`/`MET-` code in
+the finding text, or `idea`); whether it names a live requirement is still the convergence
+classifier's job. `cite_blocking` is skipped when `review.convergence.require_citation` is `false`
+or `mode` is `legacy`, and honours `gate_severity: critical`.

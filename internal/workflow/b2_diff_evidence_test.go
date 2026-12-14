@@ -276,7 +276,7 @@ func TestQuickRigorChangeSetReviewStillBlocksCriticalFindings(t *testing.T) {
 	// genuine in-diff critical finding.
 	fp.SetResponse(ChangeSetReviewSchemaName, `{"findings":[{`+
 		`"severity":"critical","confidence":"high","category":"x",`+
-		`"finding":"a real problem","recommendation":"fix it"`+
+		`"finding":"a real problem","recommendation":"fix it","requirement":"REQ-1"`+
 		`}]}`)
 
 	cs, err := eng.Execute(ctx, ini.ID)

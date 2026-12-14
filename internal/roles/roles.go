@@ -26,6 +26,10 @@ type RoleContract struct {
 	Checks       []string `yaml:"checks"`
 	Tools        []string `yaml:"tools"`
 	Model        string   `yaml:"model"`
+	// Outputs is the machine-checked half of Artifacts: what each structured
+	// output the role produces must contain before the harness accepts it
+	// (see Validate). Artifacts, Rubrics and Checks stay prompt text.
+	Outputs []OutputRule `yaml:"outputs"`
 }
 
 // Names returns the available role names, sorted.
