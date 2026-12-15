@@ -137,6 +137,17 @@ func TestCitationInputsSkipSupersededRequirements(t *testing.T) {
 	if err := eng.db.SupersedeRequirementsExcept(ctx, id, "revised", []string{cur.ID}); err != nil {
 		t.Fatal(err)
 	}
+	// SupersedeRequirementsExcept also sets status=removed, and
+	// implementedRequirements already drops removed requirements, so on its
+	// own this fixture never reaches the activeRequirements filter in
+	// changeSetCitationInputs. Put the old requirement in the state that only
+	// that filter guards: superseded_by set, status not removed.
+	if _, err := eng.db.SQL().ExecContext(ctx, `UPDATE requirements SET status = ? WHERE id = ?`, domain.RequirementApproved, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if reqs, err := eng.implementedRequirements(ctx, &domain.ChangeSet{InitiativeID: id, TaskID: task.ID}); err != nil || len(reqs) != 2 {
+		t.Fatalf("fixture must reach the filter: implementedRequirements = %d (err %v), want 2", len(reqs), err)
+	}
 	ins := eng.changeSetCitationInputs(ctx, &domain.ChangeSet{InitiativeID: id, TaskID: task.ID})
 	if len(ins) != 1 {
 		t.Fatalf("inputs = %d", len(ins))
