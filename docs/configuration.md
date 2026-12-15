@@ -62,6 +62,7 @@ review:
   max_cycles: 3        # review passes in M1 before needs_human_judgment (0 also means 3)
   max_tokens: 0        # requested output-token budget per call, 0 = each stage's own built-in size
   max_cost_usd: 0      # cumulative spend ceiling for the project (0 = no ceiling)
+  context_max_bytes: 0 # cap on the context sent with each call, 0 = 400000 bytes (about 100k tokens)
   rigor: auto          # auto | quick | standard | thorough (review B1)
   convergence:         # how a review loop decides it is done (all optional)
     mode: guarded            # guarded | legacy
@@ -179,6 +180,7 @@ Top-level fields:
 | `review.max_cycles` | how many **review passes** the M1 review loop may run before it stops and sets the initiative to `needs_human_judgment`. A revise happens between passes, so `n` passes allow at most `n-1` revisions. `0` is **not** unlimited: the engine coerces any value `<= 0` to 3 | `3` |
 | `review.max_tokens` | the **output-token budget requested for every model call**, and the ceiling checked against the response — it is a per-call figure, not a pool that drains. Set, it directly overrides a stage's own built-in request size (still bounded by the model's real output ceiling — see "Model output ceilings" below); a response over it still fails that stage. Unset (`0`), each stage uses its own built-in request size as before | `0` (each stage's built-in size) |
 | `review.max_cost_usd` | **cumulative** spend ceiling across every model call the daemon makes for this project. The running total is charged per billed attempt (retries included) and is never reset while the daemon lives: a config reload keeps it (and applies a new ceiling to it), only a daemon restart zeroes it, and nothing is counted while the ceiling is `0`. A crossed ceiling therefore refuses every later call until the daemon restarts or you raise the ceiling | `0` (no ceiling) |
+| `review.context_max_bytes` | the **input-side counterpart of `max_tokens`**: a cap, in bytes, on the context the compiler assembles for each model call (policies, task, documents, repository overview, findings). Over it, the lowest-priority material is cut first and the prompt says so. See "Context budget" below. `0` or unset uses the default; otherwise it must be between `8192` and `67108864` | `0` (400000 bytes, about 100k tokens) |
 | `review.rigor` | `auto` \| `quick` \| `standard` \| `thorough` — how much scrutiny the PRD, plan and change-set reviews apply (review B1). See "Review rigor" below | `auto` |
 | `review.convergence.mode` | `guarded` \| `legacy` — whether the review convergence rules apply. `legacy` is the pre-0.7 loop exactly. See "Review convergence" below | `guarded` |
 | `review.convergence.gate_severity` | `high` \| `critical` — the lowest adversarial-reviewer severity that blocks the PRD or plan review; anything below is recorded as advisory. Deterministic checks are unaffected | `high` |
@@ -544,6 +546,36 @@ so it is worth being exact:
 Reading `0` as "unlimited" is right for `max_cost_usd`, "each stage's own built-in request size" for
 `max_tokens`, and wrong for `max_cycles`, which the engine rewrites to 3. `idea config validate`
 rejects a negative `max_cycles`.
+
+### Context budget
+
+Every model call is sent a system prompt assembled by the context compiler from sections ordered by
+authority: the immutable policy, project policy and memory, the role contract and framing first;
+then the task, requirements, decisions, repository overview and documents; accumulated findings and
+discussion last. `review.context_max_bytes` caps that assembled text (the role prompt, the output
+schema and the user message are not counted). It is measured in bytes, not tokens: the compiler has
+no tokenizer, and a byte count is exact and the same on every provider. As a rule of thumb four
+bytes are one token, so the default 400000 is about 100k tokens; lower it for a model with a small
+context window (a local model, say).
+
+Most prompts are a few KB and the default never touches them. When one is over the cap, the
+compiler cuts the lowest-value material first: it walks the sections from the lowest authority up,
+keeps the head of each as far as needed, and ends it with a marker such as
+`[context budget: 31000 of 52000 bytes of "context_docs" omitted, lowest-priority material is cut first]`.
+A section that would keep under 256 bytes is dropped whole, its marker still in place. The
+immutable policy, project policy and memory, the role contract and the task are **never** cut, and
+the untrusted-data frame is applied after the cut so it always closes. If those alone exceed the
+cap the prompt is sent over budget rather than with a rule missing, and the daemon logs it. The
+result depends only on the inputs and the cap.
+
+A cut is visible in three places: the marker in the prompt (stored as the run's context blob), a
+`context over budget` warning in the daemon log (also logged when only the protected sections are
+over), and a context bundle recorded for the run, before the model call so a run that then fails
+still has it. Its entries carry `transformation` (`truncated:orig=N` or `omitted:orig=N`) and `size`
+(the bytes kept). The bundle is in the database only (`context_bundles`, `context_entries`):
+nothing in the API or CLI reads it yet. Nothing is recorded for a prompt that fit. There is no model-based summarisation: a section is
+shortened to its head, never rewritten. The loop history that does recur (the previous cycle's
+findings) is already limited to one cycle, so no separate compaction is applied to it.
 
 ### Review convergence
 

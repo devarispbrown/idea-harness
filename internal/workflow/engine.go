@@ -535,7 +535,22 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	snap := e.snapshotConfig()
 	inputs = e.injectProjectContext(ctx, inputs, snap.cfg)
 	inputs = e.injectRepoOverview(ctx, initiativeID, inputs)
-	bundle := ccontext.Compile(inputs)
+	bundle := ccontext.CompileBudget(inputs, snap.cfg.Review.ContextMaxBytes)
+	contextDigest := ""
+	if cuts := bundle.Cuts(); len(cuts) > 0 || bundle.Over > 0 {
+		e.log.Warn("context over budget", "stage", stageKey, "role", roleName,
+			"cuts", describeCuts(cuts), "still_over_bytes", bundle.Over)
+	}
+	if len(bundle.Cuts()) > 0 {
+		// Recorded before the call, so a run that then fails still shows what
+		// was cut (context_bundles/context_entries: per-entry transformation
+		// and kept size). Only when something was cut: an uncut prompt is
+		// fully described by the blob the manifest references.
+		contextDigest = e.storeBlob(bundle.System)
+		if err := e.db.CreateContextBundle(ctx, "", runID, contextDigest, bundle.Entries); err != nil {
+			e.log.Warn("could not record context bundle", "run", runID, "err", err)
+		}
+	}
 	modelSpec := e.modelSpecFor(initiativeID, roleName)
 	prov, modelName, err := snap.registry.Resolve(modelSpec)
 	if err != nil {
@@ -765,7 +780,9 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 		return runID, nil, fmt.Errorf("workflow: %s structured output: %w", stageKey, lastErr)
 	}
 
-	contextDigest := e.storeBlob(bundle.System)
+	if contextDigest == "" {
+		contextDigest = e.storeBlob(bundle.System)
+	}
 	resultDigest := e.storeBlob(string(decoded.Raw))
 
 	if sink := contractOutcomeFrom(ctx); sink != nil {
@@ -2255,6 +2272,16 @@ func truncateRunesForContext(s string, n int) string {
 		return s
 	}
 	return string(runes[:n]) + "\n…[truncated]"
+}
+
+// describeCuts renders the context entries cut to fit the budget as
+// "selector:transformation(kept=N)" for the log line.
+func describeCuts(cuts []domain.ContextEntry) string {
+	parts := make([]string, 0, len(cuts))
+	for _, c := range cuts {
+		parts = append(parts, fmt.Sprintf("%s:%s(kept=%d)", c.Selector, c.Transformation, c.Size))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // contextDocs assembles the initiative's uploaded context documents as a single

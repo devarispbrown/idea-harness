@@ -98,7 +98,7 @@ internal/blob        content-addressed BlobStore (two: `blobs/` redacts on Put, 
 internal/config      .idea-harness config load/validate (JSON Schema)
 internal/security    redaction, path guard, sanitization, token, trust
 internal/roles       Role Contracts (competencies/behaviors/rubrics/checks) + enforced output rules
-internal/context     deterministic Context Compiler (trust levels, no embeddings)
+internal/context     deterministic Context Compiler (trust levels, byte budget with cut markers, no embeddings)
 internal/model       provider registry (OpenAI/Anthropic/Gemini/DeepSeek/OpenRouter/Ollama) + structured-output pipeline
 internal/review      deterministic checks + approval bar + findings
 internal/workflow    stage graph + state machine + orchestrator
