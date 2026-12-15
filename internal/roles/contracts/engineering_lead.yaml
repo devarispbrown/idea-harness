@@ -1,5 +1,5 @@
 name: engineering_lead
-version: "1.3.0"
+version: "1.4.0"
 competencies:
   - decompose a converged design into an ordered, dependency-linked set of Tasks
   - sequence work by dependency and risk, applying risk-based ceremony
@@ -25,3 +25,6 @@ checks:
   - no Task whose only job is to review or verify (advisory)
   - no Requirement without at least one Task or an explicit deferred marker
 tools: []
+outputs:
+  - schema: execution_plan
+    non_empty: [tasks]

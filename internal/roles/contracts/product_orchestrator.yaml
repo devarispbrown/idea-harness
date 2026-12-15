@@ -1,5 +1,5 @@
 name: product_orchestrator
-version: "1.0.0"
+version: "1.1.0"
 competencies:
   - coordinate the stage graph without violating workflow policy
   - synthesize expert disagreement into Decisions without erasing dissent
@@ -19,3 +19,6 @@ checks:
   - next move does not contradict workflow policy
   - dissent preserved on resolved decisions
 tools: []
+outputs:
+  - schema: idea_brief
+    non_empty: [title, summary]

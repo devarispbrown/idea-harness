@@ -1491,3 +1491,48 @@ integrations ([integrations.md](integrations.md)). `idea gaps` reports the same 
 
 Bundled Role Contracts live in `.idea-harness/roles/*.yaml`. Each declares competencies, required
 behaviors, artifact expectations, rubrics, required checks, and tool requirements (§9).
+
+The contracts are embedded in the binary; `competencies`, `behaviors`, `artifacts`, `rubrics` and
+`checks` are written into the role's prompt. The `outputs:` list is the part the harness
+**enforces** when a step's output is accepted:
+
+```yaml
+outputs:
+  - schema: prd            # the structured output this rule covers
+    non_empty: [requirements]   # present, and a non-blank string / non-empty array
+  - schema: change_set_review
+    cite_blocking: true    # every critical/high finding must cite a code or (cite_path) a path
+    cite_path: true
+```
+
+An output that breaks its rule is rejected and the model is asked again with a message naming each
+missing field or uncited finding. It shares the model call's existing three attempts (and the
+budget check before each). What happens when they run out depends on the rule:
+
+- **`non_empty`**: there is no usable output, so the step fails with
+  `the <schema> output did not meet the <role> role contract after every attempt: …`. That text is
+  the initiative's stored failure reason, which `idea status` and the inbox show. Only fields that
+  are never legitimately empty carry the rule (PRD `requirements`, plan `tasks`, verification
+  `hooks`, idea-brief `title`/`summary`); design `flows`, architecture `components` and suggested
+  `answers` can be empty and are not checked.
+- **`cite_blocking`**: the output is usable, so the gate does not fail the review (short of the
+  run's context being cancelled). The newest output whose only problem is uncited blocking findings
+  is remembered, and if the retries do not produce a better one -- they run out, return bad or empty
+  JSON, hit a transient or truncation error, or a budget refusal stops them -- that output is
+  accepted and the uncited critical/high finding blocks as raised. A note on the finding says the
+  reviewer did not cite it after N attempt(s). A retry that omits the finding altogether (findings are matched across attempts by position and loose text overlap, so rewording is fine) is not an
+  improvement and is treated the same way. The correction asks only for a citation; if the reviewer
+  lowers the severity instead, the finding keeps the lower severity and carries a note recording
+  the downgrade.
+
+A rule checks presence and shape only, never quality. A citation is a `requirement` naming a
+`REQ-`/`TASK-`/`OBJ-`/`MET-` code (`REQ-2: login`, `REQ 2` and `REQ-2, REQ-3` all count), such a code
+in the finding's text or evidence, or -- where `cite_path` is set -- any non-placeholder `path`;
+blanks and placeholders such as `n/a` or `-` do not count. `idea` counts only where the rule sets
+`cite_idea`, which is where the reviewer is shown the idea text (the change-set review is not). The
+change-set review is shown the task's code and the codes and statements of the requirements it
+implements, to cite. Whether a code names a live requirement, or a path is in the diff, is still the
+convergence and in-diff classification's job. Only the change-set review is gated: on the PRD and plan reviews that classifier
+already records an uncited blocking finding as advisory, with a note, so they keep that behaviour.
+`cite_blocking` is skipped when `review.convergence.require_citation` is `false`
+or `mode` is `legacy`, and honours `gate_severity: critical`.

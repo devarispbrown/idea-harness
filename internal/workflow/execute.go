@@ -4329,7 +4329,8 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	// the hazard the plan review's key was split to avoid; and it meant there
 	// was no way to make THIS review block on demand, which is why five smoke
 	// passes and every audit missed the live-lock behind it.
-	runID, obj, err := e.runModel(ctx, cs.InitiativeID, StageReview, RoleAdversarialReviewer, ChangeSetReviewSchemaName, schema.Review,
+	reviewCtx, outcome := withContractOutcome(ctx)
+	runID, obj, err := e.runModel(reviewCtx, cs.InitiativeID, StageReview, RoleAdversarialReviewer, ChangeSetReviewSchemaName, schema.Review,
 		append([]ccontext.Input{
 			{Selector: "immutable_policy", Content: "Independently challenge the change set. Emit structured findings. Never set accepted_risk. " +
 				"For each finding, set `path` to the file it is about when it names one, and `in_diff` to whether it is about code this change set actually touches. " +
@@ -4340,7 +4341,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 				"Do not raise a finding about the syntax, validity, or type of a `[REDACTED]` span, and do not treat one as evidence the file fails to build or parse; a genuine build/test failure is reported separately as its own deterministic-check finding, never inferred from a masked span."},
 			{Selector: "project_scale", Content: scaleAndConventions(scale, chg, rigor, conventions)},
 			{Selector: "change_set", Content: renderChangeSet(cs, e.RenderPatch(cs))},
-		}, e.verifyHollowInputs(ctx, cs)...),
+		}, append(e.changeSetCitationInputs(ctx, cs), e.verifyHollowInputs(ctx, cs)...)...),
 		"Adversarial review of change set "+cs.HumanID+".",
 	)
 	if err != nil {
@@ -4353,6 +4354,7 @@ func (e *Engine) runChangeSetAdversarialReview(ctx context.Context, cs *domain.C
 	if err != nil {
 		return "", nil, "", err
 	}
+	outcome.note(findings)
 	hollowRound := e.hollowRoundSpent(ctx, cs)
 	hollowUnaddressed := e.hollowUnaddressed(hollowRound, patch)
 	for i := range findings {

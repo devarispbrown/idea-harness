@@ -571,7 +571,7 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	var lastErr error
 	var totalCostUSD float64
 	var totalInputTokens, totalOutputTokens int64
-	const maxAttempts = 3
+	const maxAttempts = contractAttempts
 	// failureManifest records whatever was actually spent before a run that
 	// ultimately fails (M5, review fix: "model runs that fail... never write
 	// a manifest, so their spend and time are missing"). A run that fails
@@ -594,14 +594,43 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 			FinishedAt: time.Now().UTC(),
 		})
 	}
+	// The role contract, loaded once for the whole call, and the state of its
+	// acceptance gate. fallback is the newest output that was usable but for
+	// uncited blocking findings (the gate asks for a citation and retries). It
+	// is what main would have accepted, so whenever the loop ends without a
+	// newer accepted output -- retries spent, a transient or truncation error,
+	// bad JSON, a budget refusal -- that output is used rather than failing.
+	rc, _ := roles.Load(roleName)
+	var (
+		fallback     *model.StructuredResult
+		fallbackResp model.Response
+		fallbackRes  roles.Result
+		priorUncited []roles.Uncited
+		acceptedRes  roles.Result
+		attemptsMade int
+	)
+	useFallback := func() bool {
+		if fallback == nil || ctx.Err() != nil {
+			return false
+		}
+		// The fallback attempt's own response, so the manifest's actual model
+		// and the token ceiling describe the output actually used.
+		decoded, resp, lastErr, acceptedRes = fallback, fallbackResp, nil, fallbackRes
+		e.log.Warn("later attempts produced nothing usable; accepting the earlier output whose blocking findings were uncited", "stage", stageKey, "role", roleName, "attempts", attemptsMade)
+		return true
+	}
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		// The spending cap is checked before every billed attempt, retries
 		// included: a retry costs what the first try did (budget.go).
 		if err := e.checkBudget(ctx, initiativeID, "the "+stageKey+" model call"); err != nil {
+			if useFallback() {
+				break
+			}
 			failureManifest()
 			e.db.SetRunStatus(ctx, runID, domain.RunFailed, roleName)
 			return runID, nil, err
 		}
+		attemptsMade = attempt
 		resp, err = prov.Complete(ctx, req)
 		if err != nil {
 			if attempt < maxAttempts && isTransientModelError(err) {
@@ -629,6 +658,9 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 					"be much more concise throughout."
 				continue
 			}
+			if useFallback() {
+				break
+			}
 			e.log.Error("model request failed", "stage", stageKey, "role", roleName, "model", modelSpec, "err", err, "attempt", attempt, "duration", time.Since(reqStart).Round(time.Millisecond))
 			failureManifest()
 			e.db.SetRunStatus(ctx, runID, domain.RunFailed, roleName)
@@ -655,6 +687,50 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 		}
 		decoded, err = model.DecodeStructured([]byte(resp.RawJSON), []byte(schemaJSON))
 		if err == nil {
+			// The acceptance gate: the output is well-formed JSON for the
+			// schema, but does it satisfy the role's contract? A violation
+			// is retried with a message naming exactly what is missing, in
+			// the same bounded attempts as any other bad output.
+			res := contractCheck(rc, schemaName, decoded.Valid, snap.cfg.Review.Convergence)
+			// A retry that omits an earlier uncited blocking finding instead
+			// of citing it has made a blocker vanish; it is not an
+			// improvement, so it is treated like any other unusable attempt.
+			var dropped []string
+			if len(res.Missing) == 0 && fallback != nil {
+				for _, d := range droppedOf(priorUncited, fallback.Valid, decoded.Valid) {
+					dropped = append(dropped, fmt.Sprintf("an earlier finding (%s: %q) is missing from your reply: keep it, and cite a file or requirement for it", d.Severity, d.Finding))
+				}
+			}
+			if res.OK() && len(dropped) == 0 {
+				acceptedRes = res
+			} else {
+				problems := append(res.Problems(), dropped...)
+				if len(res.Missing) == 0 && len(dropped) == 0 {
+					// Usable but for uncited blocking findings: remember it
+					// as the fallback, and ask again while attempts remain.
+					fallback, fallbackResp, fallbackRes = decoded, resp, res
+					priorUncited = res.Uncited // the newest usable output is what a retry is compared to
+				}
+				if attempt < maxAttempts {
+					decoded = nil
+					lastErr = &ContractViolationError{Role: roleName, Schema: schemaName, Problems: problems}
+					e.log.Warn("output violates the role contract, retrying", "stage", stageKey, "role", roleName, "attempt", attempt, "problems", problems)
+					req.System += "\n\nYour previous reply was rejected because it does not meet the " + roleName +
+						" role contract. Fix exactly this and return the full JSON object again:\n- " + strings.Join(problems, "\n- ")
+					continue
+				}
+				if len(res.Missing) > 0 || len(dropped) > 0 {
+					// Nothing usable from this attempt. An earlier usable one
+					// still stands (below); otherwise fail with the reason.
+					decoded = nil
+					lastErr = &ContractViolationError{Role: roleName, Schema: schemaName, Problems: problems}
+					break
+				}
+				// Only uncited blocking findings are left on the last
+				// attempt: usable, so accepted as it stands, with a note.
+				acceptedRes = res
+				e.log.Warn("reviewer left blocking findings uncited after every attempt; accepting with a note", "stage", stageKey, "role", roleName, "attempts", attempt, "problems", problems)
+			}
 			lastErr = nil
 			break
 		}
@@ -671,6 +747,11 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	// Enforce the review token ceiling as a hard stop (review M4). snap, not
 	// e.cfg: the ceiling this run is held to is the one in force when it
 	// started (review H4).
+	if decoded == nil {
+		// The loop ended without an accepted output (bad JSON or an empty
+		// or contract-failing last attempt): an earlier usable one stands.
+		useFallback()
+	}
 	if snap.cfg.Review.MaxTokens > 0 && resp.Usage.OutputTokens > snap.cfg.Review.MaxTokens {
 		failureManifest()
 		e.db.SetRunStatus(ctx, runID, domain.RunFailed, roleName)
@@ -687,7 +768,18 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	contextDigest := e.storeBlob(bundle.System)
 	resultDigest := e.storeBlob(string(decoded.Raw))
 
-	rc, _ := roles.Load(roleName)
+	if sink := contractOutcomeFrom(ctx); sink != nil {
+		var down map[int]string
+		if fallback != nil {
+			down = downgradesOf(priorUncited, fallback.Valid, decoded.Valid)
+		}
+		if len(acceptedRes.Uncited) > 0 || len(down) > 0 {
+			*sink = contractOutcome{attempts: attemptsMade, uncited: map[int]bool{}, downgraded: down}
+			for _, u := range acceptedRes.Uncited {
+				sink.uncited[u.Index] = true
+			}
+		}
+	}
 	if err := e.db.CreateRunManifest(ctx, &domain.RunManifest{
 		RunID:          runID,
 		RoleVersion:    rc.Version,

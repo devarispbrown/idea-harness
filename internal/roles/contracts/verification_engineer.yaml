@@ -1,5 +1,5 @@
 name: verification_engineer
-version: "1.1.0"
+version: "1.2.0"
 competencies:
   - design a verification strategy per Requirement (test type, deterministic check, or manual gate)
   - map each acceptance criterion to at least one concrete verification hook
@@ -20,3 +20,6 @@ checks:
   - no requirement with zero verification hooks
   - no hook that produces no named evidence
 tools: []
+outputs:
+  - schema: verification_plan
+    non_empty: [hooks]

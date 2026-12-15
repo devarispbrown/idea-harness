@@ -97,7 +97,7 @@ internal/store       SQLite + migrations + atomic state+event transaction
 internal/blob        content-addressed BlobStore (two: `blobs/` redacts on Put, `raw-blobs/` does not)
 internal/config      .idea-harness config load/validate (JSON Schema)
 internal/security    redaction, path guard, sanitization, token, trust
-internal/roles       Role Contracts (competencies/behaviors/rubrics/checks)
+internal/roles       Role Contracts (competencies/behaviors/rubrics/checks) + enforced output rules
 internal/context     deterministic Context Compiler (trust levels, no embeddings)
 internal/model       provider registry (OpenAI/Anthropic/Gemini/DeepSeek/OpenRouter/Ollama) + structured-output pipeline
 internal/review      deterministic checks + approval bar + findings

@@ -135,6 +135,32 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   scripted run (no `--model`) is a CI test of the scoring and the review pipeline; the real-model
   run is opt-in ([`docs/cli.md`](docs/cli.md#measuring-the-reviewer-idea-eval---suite-review)).
 
+- **Role contracts are enforced where a step's output is accepted.** A contract's artifact and
+  rubric lists were prompt text only; nothing checked them. Each contract can now declare
+  `outputs:` rules, and `runModel` rejects an output that breaks one and retries with a message
+  naming exactly what is missing (inside the existing 3 attempts). Required fields: the PRD needs
+  requirements, the execution plan tasks, the verification plan hooks, the idea brief a title and
+  summary. Fields that are legitimately empty for some initiatives (design flows, architecture
+  components, suggested answers) are not required. When attempts run out with nothing usable the
+  step fails with `the <schema> output did not meet the <role> role contract after every attempt: …`,
+  which is stored as the initiative's failure reason (`idea status`, the inbox).
+  A change-set reviewer's critical/high finding must also cite: a `path` (any real-looking one;
+  whether it is in the diff is still the existing in-diff classification's call) or a
+  requirement/task/objective/metric code, in the `requirement` field or in the finding text. Blanks
+  and placeholders such as `n/a` do not count. The change-set review is now shown the task's code
+  and the codes and statements of the requirements it implements (at most 8, one line each) so a
+  "missing X" blocker has something to cite. The reviewer is asked again, and the correction never
+  offers lowering the severity. The gate does not fail a review main would have accepted, short of
+  the run's context being cancelled: the newest output whose only problem is uncited blocking
+  findings is kept, and if later attempts do not produce a better one (retries spent, bad or empty
+  JSON, a transient or truncation error, a budget refusal) it is used, and the finding blocks as
+  raised, with a note (`the reviewer did not cite … after N attempt(s)`). A retry that omits the
+  uncited finding altogether is not an improvement and is rejected the same way (findings are matched across attempts by position and loose text overlap, so rewording to add a citation is fine); one that lowers
+  its severity instead of citing keeps the lower severity and a note recording the
+  downgrade. Valid output is untouched, citation is only asked for while
+  `review.convergence.require_citation` is on and the loop is not `legacy`, and the demo provider
+  satisfies every rule. The PRD and plan reviews are not gated: the convergence classifier already
+  records their uncited blocking findings as advisory, visibly. Role versions bumped.
 - **A Go toolchain for the coding agent, opt-in.** The pinned Hermes image has no Go, so a local-model
   run wrote code it could not test. `scripts/autopilot-real.sh --agent-toolchain go` builds a local
   image `FROM` the pinned one with Go added (`idea-local/hermes-go:<ver>`) and uses it as
