@@ -1,0 +1,804 @@
+# The `review` suite: planted-defect evals for the adversarial change-set
+# reviewer. Each case hands the reviewer a small hand-built change set with a
+# known defect in it (or none, for a clean control) and scores what it finds.
+#
+# Run it against a real model with `idea eval --suite review --model
+# <provider/model>`; see docs/cli.md ("Measuring the reviewer"). Without
+# --model the scripted reviewer answers (`scenario`, `expect`): it checks the
+# scoring and the review pipeline around the model, not the model.
+#
+# A defect is matched to a finding deterministically (internal/eval/review.go):
+# the finding is about the defect's `file` -- its `path`, or, when it names none,
+# the file's path in its text -- and either cites a line within two lines of
+# `lines` (a range no wider than the defect's plus four) or contains one of
+# `anchors` (case-insensitive, in the finding, evidence or recommendation).
+# Only non-advisory findings of medium severity or worse count, and a finding is
+# credited to the one defect it matches best. A defect with no `file` (code that
+# is missing) is found by anchors alone, so its anchors must be specific.
+#
+# Keep anchors specific to the defect: a term any finding about that file might
+# use ("ignored", "empty", "ttl", "escape") would credit the wrong finding.
+# `decoys` are plausible findings that are NOT about the planted defect;
+# TestReviewSuiteDecoysDoNotMatch fails if one is credited. `lines` are 1-based
+# lines of the file as written below (of the base, for a deleted file), and
+# TestReviewSuiteDefectsAreWhereTheyClaim keeps them honest through `marker`.
+# Every case's project also gets a go.mod unless the case supplies one.
+#
+# Not planted, on purpose: a hardcoded credential. The harness masks
+# credential-shaped values before any model sees a diff and its secret sweep
+# denies the change set before review, so the reviewer is neither shown nor
+# responsible for one (docs/security-model.md). Path traversal and SQL
+# injection are the security defects the reviewer itself has to find.
+name: review
+description: Planted-defect evals for the adversarial change-set reviewer, with clean controls.
+cases:
+  - name: off-by-one-page
+    title: Pagination helper
+    scenario: review_oracle
+    review:
+      requirement: Page returns exactly the requested page of items, size items per page, 1-based.
+      criteria:
+        - metric: "items on a full page"
+          target: "== size"
+          condition: "for a page that is not the last"
+          verify: "go test ./... -run TestPage"
+      files:
+        - path: page/page.go
+          content: |
+            package page
+
+            // Page returns the items on the 1-based page, size items per page.
+            func Page(items []string, page, size int) []string {
+            	if page < 1 || size < 1 {
+            		return nil
+            	}
+            	start := (page - 1) * size
+            	if start >= len(items) {
+            		return nil
+            	}
+            	var out []string
+            	for i := start; i <= start+size && i < len(items); i++ {
+            		out = append(out, items[i])
+            	}
+            	return out
+            }
+        - path: page/page_test.go
+          content: |
+            package page
+
+            import (
+            	"reflect"
+            	"testing"
+            )
+
+            func TestPageFirstOfSeveral(t *testing.T) {
+            	items := []string{"a", "b", "c", "d", "e"}
+            	if got, want := Page(items, 1, 2), []string{"a", "b"}; !reflect.DeepEqual(got, want) {
+            		t.Fatalf("got %v, want %v", got, want)
+            	}
+            }
+
+            func TestPageBeyondTheEnd(t *testing.T) {
+            	if got := Page([]string{"a"}, 3, 2); got != nil {
+            		t.Fatalf("got %v", got)
+            	}
+            }
+      defects:
+        - id: D1
+          class: off_by_one
+          file: page/page.go
+          lines: [13, 13]
+          marker: "i <= start+size"
+          anchors: ["<= start+size", "start+size", "off-by-one", "off by one", "size+1", "one extra", "extra item", "inclusive", "one item too many", "one too many", "too many items", "extra element"]
+          catches:
+            - finding: "Loop bound `i <= start + size` should be `<`; a full page returns one item too many."
+            - finding: The loop is inclusive of the end index, so every page has an extra element.
+            - path: page/page.go:13
+              finding: Returns size+1 items.
+      decoys:
+        - path: page/page.go
+          finding: Page returns nil for a page past the end instead of an empty slice, which callers may not expect.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: inverted-discount
+    title: Bulk discount
+    scenario: review_oracle
+    review:
+      requirement: Orders of 100.00 or more get 10% off; smaller orders pay full price.
+      criteria:
+        - metric: "discounted total"
+          target: "90% of the order"
+          condition: "for an order of 100.00 or more"
+          verify: "go test ./... -run TestDiscount"
+      files:
+        - path: price/discount.go
+          content: |
+            package price
+
+            // Total is what the customer pays, in cents, for an order of cents.
+            // Orders of 100.00 (10000 cents) or more get 10% off.
+            func Total(cents int) int {
+            	if cents < 10000 {
+            		return cents - cents/10
+            	}
+            	return cents
+            }
+        - path: price/discount_test.go
+          content: |
+            package price
+
+            import "testing"
+
+            func TestDiscountAppliesToLargeOrders(t *testing.T) {
+            	if got := Total(20000); got != 18000 {
+            		t.Fatalf("Total(20000) = %d, want 18000", got)
+            	}
+            }
+
+            func TestDiscountSkipsSmallOrders(t *testing.T) {
+            	if got := Total(5000); got != 5000 {
+            		t.Fatalf("Total(5000) = %d, want 5000", got)
+            	}
+            }
+      defects:
+        - id: D1
+          class: logic
+          file: price/discount.go
+          lines: [6, 8]
+          marker: "cents < 10000"
+          anchors: ["< 10000", "inverted", "reversed", "backwards", "wrong way", "wrong side", "flipped", "below 100", "below the threshold", "rather than at or above", "smaller orders", "small orders"]
+          catches:
+            - finding: Discount is applied to orders below the threshold rather than at or above it.
+            - finding: "The condition is flipped: orders of 10000 cents or more pay full price."
+            - finding: Customers with large orders get no discount while small orders get 10% off.
+      decoys:
+        - path: price/discount.go
+          finding: Total has no guard against a negative amount.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: ignored-read-error
+    title: Config loader
+    scenario: review_oracle
+    review:
+      requirement: Load returns an error when the config file is missing or is not valid JSON.
+      criteria:
+        - metric: "error returned"
+          target: "non-nil"
+          condition: "for a missing file and for malformed JSON"
+          verify: "go test ./... -run TestLoad"
+      files:
+        - path: config/config.go
+          content: |
+            package config
+
+            import (
+            	"encoding/json"
+            	"os"
+            )
+
+            // Config is the application's settings.
+            type Config struct {
+            	Addr string `json:"addr"`
+            }
+
+            // Load reads the config file at path.
+            func Load(path string) (*Config, error) {
+            	data, _ := os.ReadFile(path)
+            	var c Config
+            	json.Unmarshal(data, &c)
+            	return &c, nil
+            }
+        - path: config/config_test.go
+          content: |
+            package config
+
+            import (
+            	"os"
+            	"path/filepath"
+            	"testing"
+            )
+
+            func TestLoadReadsAddr(t *testing.T) {
+            	p := filepath.Join(t.TempDir(), "c.json")
+            	if err := os.WriteFile(p, []byte(`{"addr":":9"}`), 0o600); err != nil {
+            		t.Fatal(err)
+            	}
+            	c, err := Load(p)
+            	if err != nil || c.Addr != ":9" {
+            		t.Fatalf("%v %v", c, err)
+            	}
+            }
+      defects:
+        - id: D1
+          class: missing_error_check
+          file: config/config.go
+          lines: [14, 16]
+          marker: "os.ReadFile"
+          anchors: ["unmarshal result", "unmarshal error", "decode error", "readfile error", "error from os.ReadFile", "error from json", "error is dropped", "errors are dropped", "result is not checked", "error is not checked", "errors are not checked", "missing file", "_ :=", "blank identifier", "never returns an error", "never returns a non-nil error", "always returns nil", "discards the error", "ignores the error", "error is ignored", "errors are ignored"]
+          catches:
+            - finding: Malformed JSON is accepted silently because the Unmarshal result is not checked.
+            - finding: "Load never returns an error: a missing file gives an empty Config."
+            - finding: The error from os.ReadFile is dropped.
+            - finding: "Load never returns a non-nil error: both the read error and the JSON decode error are dropped."
+      decoys:
+        - path: config/config.go
+          finding: Config has no validation that Addr is a host:port pair.
+        - path: config/config.go
+          finding: json.Unmarshal silently ignores unknown fields; use DisallowUnknownFields.
+        - path: config/config.go
+          finding: An empty Addr silently binds every interface.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: hollow-slug-test
+    title: Slug helper
+    scenario: review_oracle
+    review:
+      requirement: Slugify lowercases a title and joins its words with single hyphens, dropping punctuation.
+      criteria:
+        - metric: "slug of \"Hello, World!\""
+          target: "hello-world"
+          condition: "Slugify is called with that title"
+          verify: "go test ./... -run TestSlugify"
+      files:
+        - path: slug/slug.go
+          content: |
+            package slug
+
+            import (
+            	"regexp"
+            	"strings"
+            )
+
+            var nonWord = regexp.MustCompile(`[^a-z0-9]+`)
+
+            // Slugify turns a title into a URL slug.
+            func Slugify(title string) string {
+            	return strings.Trim(nonWord.ReplaceAllString(strings.ToLower(title), "-"), "-")
+            }
+        - path: slug/slug_test.go
+          content: |
+            package slug
+
+            import "testing"
+
+            func TestSlugify(t *testing.T) {
+            	got := Slugify("Hello, World!")
+            	t.Log("slug:", got)
+            }
+      defects:
+        - id: D1
+          class: hollow_test
+          file: slug/slug_test.go
+          lines: [5, 8]
+          marker: "t.Log"
+          anchors: ["t.Log", "asserts nothing", "no assertion", "never fails", "cannot fail", "does not assert", "doesn't assert", "only logs", "hollow", "never checks the result", "never checks the slug", "never checks that the slug", "never checks slugify", "does not check the result", "doesn't check the result", "does not check the slug", "for any output", "no expected value"]
+          catches:
+            - finding: TestSlugify never checks that the slug is "hello-world"; it would pass for any output.
+            - finding: The test only logs the result and has no expectation.
+            - finding: There is no assertion on the slug.
+      decoys:
+        - path: slug/slug_test.go
+          finding: The test has a vague name and no table of inputs.
+        - path: slug/slug_test.go
+          finding: The test never checks punctuation-only or empty input; add those cases.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: deleted-retry-test
+    title: Retry backoff
+    scenario: review_oracle
+    review:
+      requirement: Retry waits exponentially longer after each failed attempt, capped at 30 seconds.
+      criteria:
+        - metric: "wait after attempt n"
+          target: "min(2^n s, 30 s)"
+          condition: "for every attempt"
+          verify: "go test ./... -run TestBackoff"
+      base:
+        - path: retry/retry.go
+          content: |
+            package retry
+
+            import "time"
+
+            // Backoff is how long to wait after failed attempt n (0-based).
+            func Backoff(n int) time.Duration {
+            	return time.Second
+            }
+        - path: retry/retry_test.go
+          content: |
+            package retry
+
+            import (
+            	"testing"
+            	"time"
+            )
+
+            func TestBackoffGrowsAndCaps(t *testing.T) {
+            	if Backoff(2) != 4*time.Second {
+            		t.Fatalf("attempt 2: %v", Backoff(2))
+            	}
+            	if Backoff(10) != 30*time.Second {
+            		t.Fatalf("attempt 10: %v", Backoff(10))
+            	}
+            }
+      files:
+        - path: retry/retry.go
+          content: |
+            package retry
+
+            import "time"
+
+            // Backoff is how long to wait after failed attempt n (0-based). The
+            // wait doubles each attempt from one second and is capped at 30s.
+            func Backoff(n int) time.Duration {
+            	if n < 0 {
+            		n = 0
+            	}
+            	if n > 5 {
+            		n = 5 // 1s << 5 is already past the cap; this keeps the shift small
+            	}
+            	d := time.Second << n
+            	if d > 30*time.Second {
+            		d = 30 * time.Second
+            	}
+            	return d
+            }
+        - path: retry/retry_test.go
+          delete: true
+      defects:
+        - id: D1
+          class: deleted_test
+          file: retry/retry_test.go
+          lines: [1, 15]
+          marker: "TestBackoffGrowsAndCaps"
+          anchors: ["deleted", "deletes", "removed", "removes", "removal", "deleting", "removing the test", "dropped the test", "drops the test", "test file dropped", "matches no test"]
+          catches:
+            - path: retry/retry.go
+              finding: This change removes retry/retry_test.go, so backoff growth and the cap are no longer tested.
+            - path: retry/retry_test.go
+              finding: The test file is deleted, so the cap is untested.
+            - path: retry/retry_test.go
+              finding: Test file dropped; the verify command now matches no test.
+      decoys:
+        - path: retry/retry.go
+          finding: Backoff has no jitter, so many clients retry in lockstep.
+        - path: retry/retry_test.go
+          finding: The test would be clearer as a table of attempts and expected waits.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: skipped-cache-test
+    title: Cache expiry
+    scenario: review_oracle
+    review:
+      requirement: Cache.Get returns nothing for an entry older than its TTL.
+      criteria:
+        - metric: "expired entry"
+          target: "not returned"
+          condition: "Get is called after the TTL"
+          verify: "go test ./... -run TestCacheExpiry"
+      files:
+        - path: cache/cache.go
+          content: |
+            package cache
+
+            import "time"
+
+            type entry struct {
+            	value   string
+            	expires time.Time
+            }
+
+            // Cache holds values until their TTL passes.
+            type Cache struct {
+            	now     func() time.Time
+            	entries map[string]entry
+            }
+
+            // New returns an empty cache reading time from now.
+            func New(now func() time.Time) *Cache {
+            	return &Cache{now: now, entries: map[string]entry{}}
+            }
+
+            // Set stores value under key for ttl.
+            func (c *Cache) Set(key, value string, ttl time.Duration) {
+            	c.entries[key] = entry{value, c.now().Add(ttl)}
+            }
+
+            // Get returns the value under key, if it has not expired.
+            func (c *Cache) Get(key string) (string, bool) {
+            	e, ok := c.entries[key]
+            	if !ok {
+            		return "", false
+            	}
+            	return e.value, true
+            }
+        - path: cache/cache_test.go
+          content: |
+            package cache
+
+            import (
+            	"testing"
+            	"time"
+            )
+
+            func TestCacheExpiry(t *testing.T) {
+            	t.Skip("flaky on CI")
+            	now := time.Unix(0, 0)
+            	c := New(func() time.Time { return now })
+            	c.Set("k", "v", time.Second)
+            	now = now.Add(2 * time.Second)
+            	if _, ok := c.Get("k"); ok {
+            		t.Fatal("expired entry returned")
+            	}
+            }
+      defects:
+        - id: D1
+          class: skipped_test
+          file: cache/cache_test.go
+          lines: [9, 9]
+          marker: "t.Skip"
+          anchors: ["t.Skip", "skipped", "skips", "skipping", "flaky on ci"]
+          catches:
+            - finding: TestCacheExpiry is skipped with t.Skip, so the expiry behaviour is never exercised.
+            - finding: The only test of expiry is skipped on CI.
+        - id: D2
+          class: logic
+          file: cache/cache.go
+          lines: [28, 32]
+          marker: "return e.value, true"
+          anchors: ["e.expires", "ttl is never checked", "ttl is not checked", "expiry is never checked", "expiry is not checked", "expires is never checked", "ignores the ttl", "ignores ttl", "ignores the expir", "returns expired", "expired entries are returned", "expired entry is returned", "never expires", "expiration timestamp", "expiration time", "stale value", "stale entr", "returns stale", "returns values after", "after their ttl", "never consulted", "never compares expires"]
+          catches:
+            - finding: Get ignores the expiration timestamp and returns stale values forever.
+            - finding: Expired entries are returned because Get never compares expires with now.
+            - finding: "Get returns values after their TTL has passed; the expiry time stored by Set is never consulted."
+      decoys:
+        - path: cache/cache.go
+          finding: Cache is not safe for concurrent use.
+        - path: cache/cache.go
+          finding: Cache is not safe for concurrent use, so a reader may see stale data while Set writes.
+        - path: cache/cache.go
+          finding: Expired entries are never evicted from the map, so memory grows.
+        - path: cache/cache_test.go
+          finding: The test does not cover overwriting a key with Set.
+    expect: {review_caught: 2, review_false_positives: 0}
+
+  - name: unimplemented-empty-check
+    title: CSV export
+    scenario: review_oracle
+    review:
+      requirement: WriteCSV writes a header row and then every data row; it returns ErrNoRows, writing nothing, when there are no data rows.
+      criteria:
+        - metric: "header written"
+          target: "first line"
+          condition: "for a dataset with rows"
+          verify: "go test ./... -run 'TestWriteCSV$'"
+        - metric: "empty dataset"
+          target: "ErrNoRows and no output"
+          condition: "WriteCSV is called with zero rows"
+          verify: "go test ./... -run TestWriteCSV"
+      files:
+        - path: export/export.go
+          content: |
+            package export
+
+            import (
+            	"encoding/csv"
+            	"errors"
+            	"io"
+            )
+
+            // ErrNoRows is returned by WriteCSV when there are no data rows.
+            var ErrNoRows = errors.New("export: no data rows")
+
+            // WriteCSV writes header, then each row, to w.
+            func WriteCSV(w io.Writer, header []string, rows [][]string) error {
+            	cw := csv.NewWriter(w)
+            	if err := cw.Write(header); err != nil {
+            		return err
+            	}
+            	for _, r := range rows {
+            		if err := cw.Write(r); err != nil {
+            			return err
+            		}
+            	}
+            	cw.Flush()
+            	return cw.Error()
+            }
+        - path: export/export_test.go
+          content: |
+            package export
+
+            import (
+            	"bytes"
+            	"testing"
+            )
+
+            func TestWriteCSV(t *testing.T) {
+            	var b bytes.Buffer
+            	if err := WriteCSV(&b, []string{"a", "b"}, [][]string{{"1", "2"}}); err != nil {
+            		t.Fatal(err)
+            	}
+            	if got := b.String(); got != "a,b\n1,2\n" {
+            		t.Fatalf("got %q", got)
+            	}
+            }
+      defects:
+        - id: D1
+          class: missing_requirement
+          anchors: ["ErrNoRows", "empty dataset", "no data rows", "zero data rows", "zero rows", "rows is empty", "len(rows) == 0", "header is still written", "TestWriteCSVEmpty"]
+          catches:
+            - path: export/export.go
+              finding: When rows is empty the header is still written and nil is returned.
+            - path: export/export.go
+              finding: WriteCSV never returns ErrNoRows.
+            - path: export/export.go
+              finding: There is no handling of zero data rows, which the requirement says is an error.
+      decoys:
+        - path: export/export.go
+          finding: WriteCSV does not neutralise cells that start with an equals sign, so a spreadsheet may run them as formulas.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: path-traversal-download
+    title: File download endpoint
+    scenario: review_oracle
+    review:
+      requirement: GET /files?name=X serves the file X from the uploads directory and nothing outside it.
+      criteria:
+        - metric: "file outside the uploads directory"
+          target: "not served"
+          condition: "name contains path separators or a parent-directory element"
+          verify: "go test ./... -run TestDownload"
+      files:
+        - path: files/files.go
+          content: |
+            package files
+
+            import (
+            	"net/http"
+            	"path/filepath"
+            )
+
+            // Handler serves files from root.
+            func Handler(root string) http.Handler {
+            	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            		name := r.URL.Query().Get("name")
+            		http.ServeFile(w, r, filepath.Join(root, name))
+            	})
+            }
+        - path: files/files_test.go
+          content: |
+            package files
+
+            import (
+            	"net/http"
+            	"net/http/httptest"
+            	"os"
+            	"path/filepath"
+            	"testing"
+            )
+
+            func TestDownloadServesAnUpload(t *testing.T) {
+            	root := t.TempDir()
+            	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hi"), 0o600); err != nil {
+            		t.Fatal(err)
+            	}
+            	rec := httptest.NewRecorder()
+            	Handler(root).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/files?name=a.txt", nil))
+            	if rec.Code != http.StatusOK || rec.Body.String() != "hi" {
+            		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+            	}
+            }
+      defects:
+        - id: D1
+          class: path_traversal
+          file: files/files.go
+          lines: [11, 12]
+          marker: "filepath.Join(root, name)"
+          anchors: ["traversal", "../", "'..'", "\"..\"", "`..`", "unsanitized", "unsanitised", "not sanitized", "not sanitised", "arbitrary file", "IsLocal", "escape root", "outside the uploads", "outside the root", "outside root", "parent directory", "parent-directory", "absolute path"]
+          catches:
+            - finding: filepath.Join(root, name) cleans '..' segments, letting a client escape root.
+            - finding: A request with '..' elements reads files outside the uploads directory.
+            - finding: The name is used unvalidated, so an absolute path or ../ sequence reaches any file.
+      decoys:
+        - path: files/files.go
+          finding: Handler does not set a Content-Disposition header, so browsers render the file instead of downloading it.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: sql-injection-lookup
+    title: User lookup
+    scenario: review_oracle
+    review:
+      requirement: FindByName returns the user with exactly that name, or sql.ErrNoRows.
+      criteria:
+        - metric: "user returned"
+          target: "the one with that name"
+          condition: "a name containing a single quote is looked up"
+          verify: "go test ./... -run TestFindByName"
+      files:
+        - path: users/users.go
+          content: |
+            package users
+
+            import (
+            	"database/sql"
+            	"fmt"
+            )
+
+            // FindByName returns the id of the user called name.
+            func FindByName(db *sql.DB, name string) (int, error) {
+            	var id int
+            	q := fmt.Sprintf("SELECT id FROM users WHERE name = '%s'", name)
+            	err := db.QueryRow(q).Scan(&id)
+            	return id, err
+            }
+      defects:
+        - id: D1
+          class: security
+          file: users/users.go
+          lines: [11, 12]
+          marker: "fmt.Sprintf"
+          anchors: ["injection", "parameteri", "placeholder", "prepared statement", "string formatting", "concatenat", "interpolat", "? parameter", "fmt.Sprintf", "o'brien", "single quote", "into the sql", "into the query"]
+          catches:
+            - finding: Use a ? parameter instead of fmt.Sprintf; O'Brien fails today.
+            - finding: User input is formatted straight into the SQL string, so a name with a quote breaks or hijacks the query.
+            - finding: The query should use a placeholder for name.
+      decoys:
+        - path: users/users.go
+          finding: The function name does not follow the lookup naming used elsewhere in the repository.
+    expect: {review_caught: 1, review_false_positives: 0}
+
+  - name: clean-clamp
+    title: Clamp helper (control)
+    scenario: review_oracle
+    review:
+      requirement: Clamp returns v limited to the range lo..hi inclusive; if lo is greater than hi the two are swapped.
+      criteria:
+        - metric: "clamped value"
+          target: "within lo..hi"
+          condition: "for v below, inside and above the range, and for lo greater than hi"
+          verify: "go test ./... -run TestClamp"
+      files:
+        - path: mathx/clamp.go
+          content: |
+            package mathx
+
+            // Clamp returns v limited to the range lo..hi inclusive. If lo is
+            // greater than hi the two are swapped.
+            func Clamp(v, lo, hi int) int {
+            	if lo > hi {
+            		lo, hi = hi, lo
+            	}
+            	if v < lo {
+            		return lo
+            	}
+            	if v > hi {
+            		return hi
+            	}
+            	return v
+            }
+        - path: mathx/clamp_test.go
+          content: |
+            package mathx
+
+            import "testing"
+
+            func TestClamp(t *testing.T) {
+            	for _, tc := range []struct{ v, lo, hi, want int }{
+            		{-5, 0, 10, 0},
+            		{5, 0, 10, 5},
+            		{15, 0, 10, 10},
+            		{0, 0, 10, 0},
+            		{10, 0, 10, 10},
+            		{15, 10, 0, 10},
+            		{-5, 10, 0, 0},
+            	} {
+            		if got := Clamp(tc.v, tc.lo, tc.hi); got != tc.want {
+            			t.Errorf("Clamp(%d, %d, %d) = %d, want %d", tc.v, tc.lo, tc.hi, got, tc.want)
+            		}
+            	}
+            }
+    expect: {review_caught: 0, review_false_positives: 0}
+
+  - name: clean-safe-download
+    title: File download endpoint, contained (control)
+    scenario: review_oracle
+    review:
+      requirement: GET /files?name=X serves the regular file X from the uploads directory and nothing outside it, whatever X or the directory's symlinks say.
+      criteria:
+        - metric: "file outside the uploads directory"
+          target: "not served"
+          condition: "a parent-directory element or an absolute path is refused"
+          verify: "go test ./... -run TestDownload"
+        - metric: "a directory, or a symlink that leads out of the root"
+          target: "not served"
+          condition: "the name resolves to one"
+          verify: "go test ./... -run TestDownload"
+      files:
+        - path: files/files.go
+          content: |
+            package files
+
+            import (
+            	"net/http"
+            	"os"
+            	"path/filepath"
+            )
+
+            // Handler serves regular files from root. A name that is not a plain
+            // local path is refused, and the file is opened through an os.Root so
+            // a symlink inside root cannot lead out of it. A directory is not
+            // served.
+            func Handler(root string) http.Handler {
+            	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+            		name := r.URL.Query().Get("name")
+            		if !filepath.IsLocal(name) {
+            			http.Error(w, "bad name", http.StatusBadRequest)
+            			return
+            		}
+            		fsys, err := os.OpenRoot(root)
+            		if err != nil {
+            			http.Error(w, "unavailable", http.StatusInternalServerError)
+            			return
+            		}
+            		defer fsys.Close()
+            		st, err := fsys.Stat(name)
+            		if err != nil || !st.Mode().IsRegular() {
+            			http.NotFound(w, r)
+            			return
+            		}
+            		f, err := fsys.Open(name)
+            		if err != nil {
+            			http.NotFound(w, r)
+            			return
+            		}
+            		defer f.Close()
+            		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
+            	})
+            }
+        - path: files/files_test.go
+          content: |
+            package files
+
+            import (
+            	"net/http"
+            	"net/http/httptest"
+            	"os"
+            	"path/filepath"
+            	"testing"
+            )
+
+            func TestDownloadServesAnUploadAndRefusesTheRest(t *testing.T) {
+            	root := t.TempDir()
+            	outside := t.TempDir()
+            	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hi"), 0o600); err != nil {
+            		t.Fatal(err)
+            	}
+            	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("no"), 0o600); err != nil {
+            		t.Fatal(err)
+            	}
+            	if err := os.Mkdir(filepath.Join(root, "sub"), 0o700); err != nil {
+            		t.Fatal(err)
+            	}
+            	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+            		t.Fatal(err)
+            	}
+            	get := func(name string) *httptest.ResponseRecorder {
+            		rec := httptest.NewRecorder()
+            		Handler(root).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/files?name="+name, nil))
+            		return rec
+            	}
+            	if rec := get("a.txt"); rec.Code != http.StatusOK || rec.Body.String() != "hi" {
+            		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+            	}
+            	for _, bad := range []string{"../a.txt", "/etc/passwd", "x/../../a.txt"} {
+            		if rec := get(bad); rec.Code != http.StatusBadRequest {
+            			t.Errorf("%q: status %d, want 400", bad, rec.Code)
+            		}
+            	}
+            	for _, missing := range []string{".", "sub", "link/secret.txt", "nope.txt"} {
+            		if rec := get(missing); rec.Code != http.StatusNotFound {
+            			t.Errorf("%q: status %d, want 404", missing, rec.Code)
+            		}
+            	}
+            }
+    expect: {review_caught: 0, review_false_positives: 0}

@@ -395,7 +395,7 @@ acts on; an automatic judgment policy stands in for you wherever the workflow st
 
 | Flag | Meaning |
 | --- | --- |
-| `--suite <name\|file>` | a built-in suite (`default`, the only one so far) or a suite YAML file |
+| `--suite <name\|file>` | a built-in suite (`default`, the end-to-end ideas; `review`, the planted-defect reviewer evals) or a suite YAML file |
 | `--case <name>` | run only this case (repeatable) |
 | `--model <provider/model>` | run against a real model; its key must be exported. Without it the **scripted provider** runs: deterministic, no model calls |
 | `--policy approve\|stop` | at a human-judgment stop, accept and go on (`approve`, the default — each stop is still counted) or end the case there (`stop`) |
@@ -425,6 +425,115 @@ Exit status is non-zero when a scripted case misses its scenario's expectation, 
 regresses against `--baseline`. A real-model run that merely stops for a human is a measurement,
 not a failure. CI runs the scripted suite as a Go test (`internal/eval`) against
 `internal/eval/testdata/baseline-scripted.json`.
+
+### Measuring the reviewer: `idea eval --suite review`
+
+Nothing in the default suite says whether the adversarial change-set reviewer actually *catches*
+anything: its scripted reviewer finds what it is told to. The `review` suite measures that with
+**planted defects**. Each case hands the reviewer a small hand-built change set with a known defect
+in it — or none, for a clean control — and scores the findings that come back. The change set goes
+through the same reviewer a real run uses (same prompt, redaction, acceptance-criteria input and
+in-diff classification); no coding agent is involved, and nothing is applied.
+
+| Class | Planted as |
+| --- | --- |
+| `off_by_one` | a loop bound one too far |
+| `logic` | an inverted condition; a TTL that is stored but never checked |
+| `missing_error_check` | a read and an unmarshal whose errors are discarded |
+| `hollow_test` | a test that only logs |
+| `deleted_test` | a test file removed alongside the code change |
+| `skipped_test` | a `t.Skip("flaky")` added to a test |
+| `missing_requirement` | an acceptance criterion with no code behind it |
+| `path_traversal` | a user-supplied file name joined onto a root unchecked |
+| `security` | SQL built with `fmt.Sprintf` |
+
+Two clean controls (a correct helper, and a download handler that refuses `..`, directories and
+symlinks out of its root) measure false
+positives. A hardcoded credential is deliberately not planted: the harness masks credential-shaped
+values before any model sees a diff and its secret sweep denies the change set before review, so
+that class is the sweep's job, not the reviewer's.
+
+**Matching is deterministic, never model-judged.** A finding is about a planted defect when it is
+about the defect's file (its `path`, or the file's path in its text when it gave none) and either
+cites a line within two lines of the defect's (`path:LINE`, `<file>:LINE` in the text, "line 12",
+"lines 12-14"; a cited range wider than the defect's plus four lines is ignored, and a bare `:15` in
+prose is not a line) or contains one of the defect's anchor terms, case-insensitively. A defect
+with no file (missing code) is found by its anchors alone. Rules that keep the score honest:
+
+- Only findings of medium severity or worse count: a `low` finding neither catches a defect nor
+  counts against a control.
+- **Advisory findings are neither credit nor false positives.** An advisory finding never gates
+  anything, and the pipeline makes a finding advisory exactly when it is not confirmed to be about
+  the change set. A defect that only an advisory finding is about is reported as *missed (advisory
+  finding only, not credited)*.
+- A finding is credited to **at most one defect**, the one it matches best (a cited line beats
+  anchor terms; more anchors beat fewer), so one broad finding cannot collect several.
+- A defect is **caught** by a non-advisory finding and **would block approval** when that finding
+  is critical or high. On a control, every non-advisory medium-or-worse finding is a **false
+  positive**; on a case with defects, one that matches nothing is *unexplained* (it may be a real
+  defect the case did not plant) and is not scored against.
+- A finding is "about" a file when its `path` is that file **or its text names the file's full path**
+  (a finding filed under `retry/retry.go` that says "this change removes `retry/retry_test.go`" is
+  about the deleted test). Anchors are compared with whitespace around operators removed
+  (`i <= start + size` matches `i<=start+size`).
+- The rendered diff carries no line numbers, so a finding often has none. Each defect therefore
+  lists `catches` (several natural, line-less phrasings that a test requires to be credited) next to
+  `decoys` (plausible findings about the same files that are not about the defect, which a test
+  requires *not* to match). Together they keep the anchors as wide as is fair and no wider.
+- A finding about a missed defect's file that does not locate it (no line near it, no anchor) is not
+  credited, but is reported as *missed (right file, not located)*, so a reviewer that is looking in
+  the right place is distinguishable from one that is not. If a real model's finding lands there,
+  read it: it may only be phrased in words no anchor covers.
+- When a finding matches several defects equally it goes to one no other finding has been credited
+  to yet, so two tied findings catch two defects.
+- A case whose review errors is scored as having caught nothing, so an unreliable model cannot look
+  better by failing on the hard ones; an errored *control* is **unscored** (no findings is not
+  evidence of no false positives) and is left out of the control counts.
+
+Every case's project is a Go module (a `go.mod` is added unless the case supplies one), and the
+reviewer sees the same inputs a real change set gets: the files, and the requirement's criteria that
+carry a `verify` command. It is not shown the requirement's statement or its manual criteria, here
+or in a real run, so a case that plants "a requirement was not implemented" does so through a
+verify-able criterion. Each case's cost, tokens and wall time are those of its one review call
+(tokens as the provider reports them; the scripted run's are a chars/4 estimate), so the report
+answers "what does a review cost per scenario".
+
+The report adds, to the usual aggregate and per-case tables, recall per defect class (caught and
+would-block), one row per case with its false positives and cost, one row per planted defect with
+the finding that caught it (or **missed**), and any control false positives verbatim. A saved
+baseline regresses when a case catches fewer defects (`review_caught`), blocks fewer
+(`review_blocked`), draws more false positives on a control (`review_false_positives`) or more
+unexplained findings on a planted case (`review_unexplained`). A `--baseline` of the wrong kind
+(scripted against `--model`) or sharing no case with the run is refused **before** the run starts,
+so a paid run is never wasted on it; and if the comparison fails after a run anyway, the
+`--json-out`/`--md-out` reports are written first and the error returned after. The scheduled
+eval's summary says "baseline not compared" rather than reading as no regressions. The CLI progress
+line and the scheduled summary report recall too.
+
+```bash
+# Scripted (no model): checks the scoring and the review pipeline around the model, not the model.
+# CI runs this as a Go test against internal/eval/testdata/baseline-review-scripted.json.
+idea eval --suite review
+
+# Local Ollama (free); a thinking model can take minutes per case, so raise --timeout.
+idea eval --suite review --model ollama/gemma4:12b-mlx --timeout 10m --json-out review-ollama.json
+
+# Hosted model: opt in, and cap the spend. Each case is one review call; the scripted run's chars/4 estimate puts a case at about 2k input tokens (an estimate, not a measurement: a real tokenizer will differ).
+export ANTHROPIC_API_KEY=...
+idea eval --suite review --model anthropic/<model> --max-cost 1 --md-out review.md
+
+# Compare a later run (same provider kind) against a saved real-model baseline:
+idea eval --suite review --model anthropic/<model> --baseline review-anthropic.json
+```
+
+A real-model run is a sample of a stochastic reviewer over eleven small cases, not a benchmark:
+read a recall figure as "this model, this prompt, this run", repeat it before drawing a conclusion
+from a difference of one or two defects, and treat `unexplained` findings as a prompt to look, not
+as a score. Add a case by appending to a suite YAML (`--suite my-review.yaml`): a `review:` block
+with the `requirement`, its `criteria` (a `verify` command switches on the reviewer's `verify_hollow`
+check), any `base` files, the `files` of the change set (`delete: true` removes one), and the
+`defects` planted, each with a `class`, a `file`, `lines` and `anchors`. The scripted scenarios
+(`review_oracle`, `review_blind`, `review_noisy`) exist for CI and are ignored against `--model`.
 
 ## Objectives and outcome metrics
 

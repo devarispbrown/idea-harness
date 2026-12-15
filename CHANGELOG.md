@@ -123,6 +123,18 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   line, and `$(...)` in unquoted heredocs is judged. `omp`, `hermes` and `openhands`
   have no interception point and get no guard; `docs/security-model.md` and `docs/agents.md` say so
   and list the rules and known limits. `executor.acp.disable_command_guard: true` turns it off.
+- **`idea eval --suite review`: planted-defect evals for the adversarial reviewer.** Nothing measured
+  whether the change-set reviewer catches a defect. The new `review` suite hands the real reviewer
+  (same prompt, redaction and in-diff classification) hand-built change sets with a known defect
+  planted — an off-by-one, an inverted condition, a discarded error, a hollow test, a deleted test,
+  a skipped test, an unimplemented requirement, path traversal, SQL injection — plus two clean
+  controls, and scores recall per defect class (caught, and would-block), false positives on the
+  controls, and cost and tokens per case, in the existing report format. A finding is matched to a
+  defect deterministically (file, plus a cited line in range or an anchor term), never by a model.
+  A saved baseline regresses on `review_caught`, `review_blocked` or `review_false_positives`. The
+  scripted run (no `--model`) is a CI test of the scoring and the review pipeline; the real-model
+  run is opt-in ([`docs/cli.md`](docs/cli.md#measuring-the-reviewer-idea-eval---suite-review)).
+
 - **A Go toolchain for the coding agent, opt-in.** The pinned Hermes image has no Go, so a local-model
   run wrote code it could not test. `scripts/autopilot-real.sh --agent-toolchain go` builds a local
   image `FROM` the pinned one with Go added (`idea-local/hermes-go:<ver>`) and uses it as

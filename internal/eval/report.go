@@ -100,6 +100,9 @@ type CaseResult struct {
 	// Telemetry is every review cycle's convergence record, oldest first.
 	Telemetry []domain.ReviewTelemetry `json:"telemetry,omitempty"`
 
+	// Review is a planted-defect case's score; nil for a pipeline case.
+	Review *ReviewResult `json:"review,omitempty"`
+
 	Error               string   `json:"error,omitempty"`
 	ExpectationFailures []string `json:"expectation_failures,omitempty"`
 }
@@ -171,6 +174,14 @@ func checkExpect(e Expect, r CaseResult) []string {
 	if e.Reached != "" && Stage(e.Reached) != r.Reached {
 		out = append(out, fmt.Sprintf("reached = %s, want %s", r.Reached, e.Reached))
 	}
+	if r.Review != nil {
+		if e.ReviewCaught != nil && *e.ReviewCaught != r.Review.Caught {
+			out = append(out, fmt.Sprintf("review_caught = %d, want %d", r.Review.Caught, *e.ReviewCaught))
+		}
+		if e.ReviewFalsePositives != nil && *e.ReviewFalsePositives != r.Review.FalsePositives {
+			out = append(out, fmt.Sprintf("review_false_positives = %d, want %d", r.Review.FalsePositives, *e.ReviewFalsePositives))
+		}
+	}
 	return out
 }
 
@@ -192,10 +203,13 @@ type Aggregate struct {
 	InputTokens         int64          `json:"input_tokens"`
 	OutputTokens        int64          `json:"output_tokens"`
 	WallSeconds         float64        `json:"wall_seconds"`
+	// Review rolls up the planted-defect cases; nil when there were none.
+	Review *ReviewAggregate `json:"review,omitempty"`
 }
 
 func aggregate(cases []CaseResult) Aggregate {
 	a := Aggregate{Cases: len(cases), HumanStopsByStage: map[string]int{}}
+	a.Review = aggregateReview(cases)
 	cycles := 0
 	for _, c := range cases {
 		if c.Reached == StageComplete {
@@ -232,8 +246,8 @@ func aggregate(cases []CaseResult) Aggregate {
 		a.OutputTokens += c.OutputTokens
 		a.WallSeconds += c.WallSeconds
 	}
-	if len(cases) > 0 {
-		a.MeanPRDCycles = float64(cycles) / float64(len(cases))
+	if pipeline := len(cases) - reviewCases(cases); pipeline > 0 {
+		a.MeanPRDCycles = float64(cycles) / float64(pipeline)
 	}
 	return a
 }
@@ -298,14 +312,23 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	b.WriteString("## Aggregate\n\n| Metric | Value |\n| --- | --- |\n")
 	row := func(k, v string) { fmt.Fprintf(&b, "| %s | %s |\n", k, v) }
 	row("cases", fmt.Sprint(a.Cases))
-	row("reached complete", frac(a.Completed, a.Cases))
-	row("PRD review converged", frac(a.PRDConverged, a.Cases))
-	row("mean PRD review cycles", fmt.Sprintf("%.2f", a.MeanPRDCycles))
-	row("plan review converged", frac(a.PlanConverged, a.Cases))
-	row("produced a change set", frac(a.ProducedChangeSet, a.Cases))
-	row("applied", frac(a.Applied, a.Cases))
-	row("verify passed", frac(a.VerifyPassed, a.Cases))
-	row("human-judgment stops", fmt.Sprintf("%d %s", a.HumanStops, byStage(a.HumanStopsByStage)))
+	pipeline := a.Cases - reviewCases(r.Cases)
+	if pipeline > 0 {
+		row("reached complete", frac(a.Completed, pipeline))
+		row("PRD review converged", frac(a.PRDConverged, pipeline))
+		row("mean PRD review cycles", fmt.Sprintf("%.2f", a.MeanPRDCycles))
+		row("plan review converged", frac(a.PlanConverged, pipeline))
+		row("produced a change set", frac(a.ProducedChangeSet, pipeline))
+		row("applied", frac(a.Applied, pipeline))
+		row("verify passed", frac(a.VerifyPassed, pipeline))
+		row("human-judgment stops", fmt.Sprintf("%d %s", a.HumanStops, byStage(a.HumanStopsByStage)))
+	}
+	if ra := a.Review; ra != nil {
+		row("planted defects caught", frac(ra.Caught, ra.Planted))
+		row("planted defects that would block approval", frac(ra.Blocked, ra.Planted))
+		row("unexplained findings on planted-defect cases", fmt.Sprint(ra.Extras))
+		row("false positives on clean controls", fmt.Sprintf("%d (%s flagged)", ra.FalsePositives, frac(ra.ControlsFlagged, ra.Controls)))
+	}
 	row("errors", fmt.Sprint(a.Errors))
 	if r.Provider == "scripted" {
 		row("expectation failures", fmt.Sprint(a.ExpectationFailures))
@@ -314,10 +337,15 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 	row("tokens (in / out)", fmt.Sprintf("%d / %d", a.InputTokens, a.OutputTokens))
 	row("wall time", fmt.Sprintf("%.1fs", a.WallSeconds))
 
-	b.WriteString("\n## Cases\n\n")
-	b.WriteString("| Case | Scenario | Reached | PRD review | Plan review | Change sets | Applied | Verify | Stops | Cost | Tokens in/out | Wall |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	if pipeline > 0 {
+		b.WriteString("\n## Cases\n\n")
+		b.WriteString("| Case | Scenario | Reached | PRD review | Plan review | Change sets | Applied | Verify | Stops | Cost | Tokens in/out | Wall |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	}
 	for _, c := range r.Cases {
+		if c.Review != nil {
+			continue
+		}
 		prd := fmt.Sprintf("%s in %d", yesNo(c.PRDConverged, "converged", "did not converge"), c.PRDCycles)
 		if c.PRDOutcome != "" && !c.PRDConverged {
 			prd += " (" + c.PRDOutcome + ")"
@@ -330,6 +358,8 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 			c.Name, nonEmpty(c.Scenario, "—"), c.Reached, prd, yesNo(c.PlanConverged, "converged", "stopped"),
 			c.ChangeSets, c.AppliedChangeSets, verify, stopsCell(c.HumanStops), c.CostUSD, c.InputTokens, c.OutputTokens, c.WallSeconds)
 	}
+
+	writeReviewCases(&b, r.Cases, r.Aggregate.Review)
 
 	var problems []string
 	for _, c := range r.Cases {
@@ -357,9 +387,11 @@ func (r *Report) WriteMarkdown(w io.Writer) error {
 		fmt.Fprintf(&b, "\nNo regressions against %s.\n", r.Baseline)
 	}
 
-	b.WriteString("\n## Review cycles\n\n")
-	b.WriteString("| Case | Review | Cycle | Mode | Raised | New | Re-raised | Resolved | Demoted | Open blocking | Outcome |\n")
-	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	if pipeline > 0 {
+		b.WriteString("\n## Review cycles\n\n")
+		b.WriteString("| Case | Review | Cycle | Mode | Raised | New | Re-raised | Resolved | Demoted | Open blocking | Outcome |\n")
+		b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	}
 	for _, c := range r.Cases {
 		for _, t := range c.Telemetry {
 			prev := ""

@@ -5,6 +5,7 @@ import (
 
 	"github.com/devarispbrown/idea-harness/internal/domain"
 	"github.com/devarispbrown/idea-harness/internal/model"
+	"github.com/devarispbrown/idea-harness/internal/workflow"
 )
 
 // The in-process hooks `idea eval` (internal/eval) needs to drive this
@@ -65,4 +66,56 @@ func (r *Runtime) InitiativeRunStats(ctx context.Context, projectID, initiativeI
 		return RunStats{}, nil, err
 	}
 	return RunStats{Calls: calls, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostUSD: usage.CostUSD}, tel, nil
+}
+
+// PlantedReview is what ReviewPlanted is asked to review: a requirement with
+// its acceptance criteria, and a hand-built change set claiming to implement
+// it.
+type PlantedReview struct {
+	Title       string
+	Requirement string
+	Criteria    []domain.AcceptanceCriterion
+	Files       []workflow.PlantedFile
+}
+
+// PlantedReviewResult is the reviewer's findings on a PlantedReview and what
+// the review cost.
+type PlantedReviewResult struct {
+	Findings []domain.Finding
+	Stats    RunStats
+}
+
+// ReviewPlanted records a throwaway initiative, requirement and task and runs
+// the change-set adversarial reviewer over in.Files as if a coding agent had
+// produced them for that task (workflow.Engine.ReviewFileSet). It is the hook
+// behind `idea eval`'s planted-defect suite and, like the rest of this file,
+// is not reachable over HTTP.
+func (r *Runtime) ReviewPlanted(ctx context.Context, projectID string, in PlantedReview) (PlantedReviewResult, error) {
+	pr, err := r.EnsureProject(ctx, projectID)
+	if err != nil {
+		return PlantedReviewResult{}, err
+	}
+	ini := &domain.Initiative{Title: in.Title, Description: in.Requirement}
+	if err := pr.db.CreateInitiative(ctx, ini); err != nil {
+		return PlantedReviewResult{}, err
+	}
+	req := &domain.Requirement{
+		InitiativeID: ini.ID, Statement: in.Requirement, Priority: domain.PriorityMust,
+		Status: domain.RequirementApproved, AcceptanceCriteria: in.Criteria,
+	}
+	if err := pr.db.CreateRequirement(ctx, req); err != nil {
+		return PlantedReviewResult{}, err
+	}
+	task := &domain.Task{InitiativeID: ini.ID, Title: in.Title, Statement: in.Requirement, Priority: domain.PriorityMust}
+	if err := pr.db.CreateTask(ctx, task, req.ID, nil); err != nil {
+		return PlantedReviewResult{}, err
+	}
+	_, findings, reviewErr := pr.engine.ReviewFileSet(ctx, ini.ID, task.ID, in.Files)
+	// Usage is read even when the review failed: a truncated or invalid
+	// attempt is still billed, and the eval's cost column must say so.
+	var stats RunStats
+	if usage, calls, err := pr.db.SumRunUsage(ctx, ini.ID); err == nil {
+		stats = RunStats{Calls: calls, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CostUSD: usage.CostUSD}
+	}
+	return PlantedReviewResult{Findings: findings, Stats: stats}, reviewErr
 }

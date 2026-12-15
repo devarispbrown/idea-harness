@@ -135,7 +135,12 @@ func Run(ctx context.Context, opts Options) (*Report, error) {
 		if opts.Progress != nil {
 			opts.Progress(c, nil)
 		}
-		res := runCase(ctx, caseOpts, c, filepath.Join(work, c.Name))
+		var res CaseResult
+		if c.Review != nil {
+			res = runReviewCase(ctx, caseOpts, c, filepath.Join(work, c.Name))
+		} else {
+			res = runCase(ctx, caseOpts, c, filepath.Join(work, c.Name))
+		}
 		spent += res.CostUSD
 		if opts.Model == "" && c.Expect != nil {
 			res.ExpectationFailures = checkExpect(*c.Expect, res)

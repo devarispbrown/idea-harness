@@ -19,6 +19,7 @@ import (
 // in-process and so cannot be imported by it.
 func RunScheduled(ctx context.Context, req daemon.EvalRequest) (daemon.EvalResult, error) {
 	var out daemon.EvalResult
+	var compareNote string
 	if req.MaxCostUSD <= 0 {
 		return out, fmt.Errorf("eval: a scheduled run needs a cost cap")
 	}
@@ -38,9 +39,15 @@ func RunScheduled(ctx context.Context, req daemon.EvalRequest) (daemon.EvalResul
 		return out, err
 	}
 	if req.Baseline != "" {
-		if base, err := LoadReport(req.Baseline); err == nil {
+		// A comparison that could not be made must not read as "no
+		// regressions": the summary says so.
+		if base, err := LoadReport(req.Baseline); err != nil {
+			compareNote = "baseline not compared: " + err.Error()
+		} else {
 			rep.Baseline = req.Baseline
-			if regs, err := Compare(base, rep); err == nil {
+			if regs, err := Compare(base, rep); err != nil {
+				compareNote = "baseline not compared: " + err.Error()
+			} else {
 				rep.Regressions = regs
 			}
 		}
@@ -52,8 +59,15 @@ func RunScheduled(ctx context.Context, req daemon.EvalRequest) (daemon.EvalResul
 	}
 	out.Summary = fmt.Sprintf("%d case(s): %d complete, %d human stop(s), %d error(s); $%.4f",
 		rep.Aggregate.Cases, rep.Aggregate.Completed, rep.Aggregate.HumanStops, rep.Aggregate.Errors, rep.Aggregate.CostUSD)
+	if ra := rep.Aggregate.Review; ra != nil {
+		out.Summary += fmt.Sprintf("; reviewer caught %d/%d planted defect(s), %d false positive(s) on %d control(s)",
+			ra.Caught, ra.Planted, ra.FalsePositives, ra.Controls)
+	}
 	if n := len(rep.Regressions); n > 0 {
 		out.Summary += fmt.Sprintf("; %d regression(s)", n)
+	}
+	if compareNote != "" {
+		out.Summary += "; " + compareNote
 	}
 	stamp := strings.TrimSpace(req.Stamp)
 	if stamp == "" {

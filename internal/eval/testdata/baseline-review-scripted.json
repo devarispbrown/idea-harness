@@ -1,0 +1,457 @@
+{
+  "suite": "review",
+  "provider": "scripted",
+  "policy": "approve",
+  "started_at": "0001-01-01T00:00:00Z",
+  "finished_at": "0001-01-01T00:00:00Z",
+  "cases": [
+    {
+      "name": "off-by-one-page",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2080,
+      "output_tokens": 139,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "off_by_one",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted off_by_one defect D1 (\u003c= start+size, start+size, off-by-one, off by one, size+1, one extra, extra item, inclusive, one item too many, o…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "inverted-discount",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2032,
+      "output_tokens": 138,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "logic",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted logic defect D1 (\u003c 10000, inverted, reversed, backwards, wrong way, wrong side, flipped, below 100, below the threshold, rather than at…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "ignored-read-error",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2050,
+      "output_tokens": 265,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "missing_error_check",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted missing_error_check defect D1 (unmarshal result, unmarshal error, decode error, readfile error, error from os.ReadFile, error from json…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "hollow-slug-test",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 1987,
+      "output_tokens": 223,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "hollow_test",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted hollow_test defect D1 (t.Log, asserts nothing, no assertion, never fails, cannot fail, does not assert, doesn't assert, only logs, holl…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "deleted-retry-test",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2012,
+      "output_tokens": 132,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "deleted_test",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted deleted_test defect D1 (deleted, deletes, removed, removes, removal, deleting, removing the test, dropped the test, drops the test, tes…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "skipped-cache-test",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2141,
+      "output_tokens": 348,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 2,
+        "caught": 2,
+        "blocked": 2,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "skipped_test",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted skipped_test defect D1 (t.Skip, skipped, skips, skipping, flaky on ci)"
+          },
+          {
+            "id": "D2",
+            "class": "logic",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted logic defect D2 (e.expires, ttl is never checked, ttl is not checked, expiry is never checked, expiry is not checked, expires is never …"
+          }
+        ],
+        "findings": 2,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "unimplemented-empty-check",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2125,
+      "output_tokens": 128,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "missing_requirement",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted missing_requirement defect D1 (ErrNoRows, empty dataset, no data rows, zero data rows, zero rows, rows is empty, len(rows) == 0, header…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "path-traversal-download",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2103,
+      "output_tokens": 177,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "path_traversal",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted path_traversal defect D1 (traversal, ../, '..', \"..\", `..`, unsanitized, unsanitised, not sanitized, not sanitised, arbitrary file, IsL…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "sql-injection-lookup",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 1962,
+      "output_tokens": 146,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": false,
+        "planted": 1,
+        "caught": 1,
+        "blocked": 1,
+        "defects": [
+          {
+            "id": "D1",
+            "class": "security",
+            "caught": true,
+            "blocking": true,
+            "finding": "Scripted oracle: planted security defect D1 (injection, parameteri, placeholder, prepared statement, string formatting, concatenat, interpolat, ? parameter, fmt…"
+          }
+        ],
+        "findings": 1,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "clean-clamp",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2062,
+      "output_tokens": 3,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": true,
+        "planted": 0,
+        "caught": 0,
+        "blocked": 0,
+        "findings": 0,
+        "false_positives": 0
+      }
+    },
+    {
+      "name": "clean-safe-download",
+      "scenario": "review_oracle",
+      "reached": "change_set",
+      "prd_converged": false,
+      "prd_cycles": 0,
+      "plan_converged": false,
+      "change_sets": 0,
+      "applied_change_sets": 0,
+      "verify_passed": false,
+      "human_stops": null,
+      "calls": 1,
+      "input_tokens": 2519,
+      "output_tokens": 3,
+      "cost_usd": 0,
+      "wall_seconds": 0,
+      "reraised": 0,
+      "review": {
+        "control": true,
+        "planted": 0,
+        "caught": 0,
+        "blocked": 0,
+        "findings": 0,
+        "false_positives": 0
+      }
+    }
+  ],
+  "aggregate": {
+    "cases": 11,
+    "completed": 0,
+    "prd_converged": 0,
+    "mean_prd_cycles": 0,
+    "plan_converged": 0,
+    "produced_change_set": 0,
+    "applied": 0,
+    "verify_passed": 0,
+    "human_stops": 0,
+    "errors": 0,
+    "expectation_failures": 0,
+    "cost_usd": 0,
+    "input_tokens": 23073,
+    "output_tokens": 1702,
+    "wall_seconds": 0,
+    "review": {
+      "cases": 11,
+      "planted": 10,
+      "caught": 10,
+      "blocked": 10,
+      "by_class": {
+        "deleted_test": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "hollow_test": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "logic": {
+          "planted": 2,
+          "caught": 2,
+          "blocked": 2
+        },
+        "missing_error_check": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "missing_requirement": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "off_by_one": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "path_traversal": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "security": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        },
+        "skipped_test": {
+          "planted": 1,
+          "caught": 1,
+          "blocked": 1
+        }
+      },
+      "controls": 2,
+      "controls_flagged": 0,
+      "false_positives": 0,
+      "extras": 0
+    }
+  }
+}
