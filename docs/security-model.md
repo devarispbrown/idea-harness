@@ -19,6 +19,7 @@ conditions. Everything else is ordinary policy that a human may override.
 | `host_exec` | checkCommand | Build/test runs only inside the container sandbox; no `check.image` (and none derivable from the project) fails closed. |
 | `sandbox_unavailable` | checkCommand | The sandbox could not start (Docker not running, the image not pullable). Fails closed like `host_exec` -- nothing runs on the host -- but it is an environment problem, not a security refusal: the finding says "Docker is not running" when it is, and starting Docker and giving the task another round is the fix. |
 | `blob_digest_mismatch` | blob.Store.Get / checkPatchApplies | Stored content hash ≠ requested digest. |
+| `command_blocked` | ACP `session/request_permission` and `fs/write_text_file` (the command guard) | A coding agent asked to run a clearly destructive shell command (`rm -rf` outside the workspace, a force push to a protected branch, `curl \| sh`, `DROP DATABASE`, a write to `.git`, ...). The command did not run and the agent was told why. **Not a finding and not a hard stop**: it is recorded as a `permission` run event (status `blocked`) and on `executor.permissions`, and the run continues. Only `acp` is covered, and only for commands the agent asks about; see [Command guard](#command-guard-pre-execution). |
 | `trust_deny` | Execute and ExecutePrecondition | The selected executor's engine-assigned trust tier (below) does not allow `write_file`. Refused before any spend with a `workflow.SystemDenyError` carrying the code. Every kind `selectExecutor` can build today maps to a tier that allows it, so no shipped configuration trips this: it is the fail-closed backstop for an executor kind added without a trust-tier mapping, which gets no tier at all (`executor.TrustUnassigned`) and may do nothing. |
 | `review_open_blocking` | ReviewChangeSet (approve) | An undisposed critical/high finding targets the change set; approve is denied. The adversarial review that raises these findings runs exactly once, inside `Execute` right after checks pass (ICP re-run defect A) — not again on `approve` — so a plain `approve` only ever evaluates findings already on the change set plus whatever a human has since dispositioned; it makes no model call. **Conditionally overridable — one of the two conditions above** (with `secret_sweep`'s `not_a_secret` disposition). `idea approve <CHG-n> --accept-findings` signs off findings that carry no deny code — the adversarial reviewer's own judgment, which a human is entitled to overrule, as they already can on the PRD (`idea approve`) and the plan (`idea approve PLAN`). A finding carrying any of the codes above is left untouched and still denies. For every code but `pii` the change set carrying it was already rejected, so no disposition reopens it; a `pii` finding blocks a change set that is still awaiting review, and only that finding's own human `accepted_risk` (or `fixed`) disposition clears it. A finding with NO deny code (a reviewer's own judgment call) resolves the block the same way whether a human disposition it `fixed`, `accepted_risk`, or `rejected` (`Finding.ResolvesBlocking`, ICP re-run defect #2) — `rejected` there means "the human judged this finding wrong," not a system deny, and used to deadlock approval permanently (`--accept-findings` kept failing and recommending itself). It is unaffected for a SYSTEM-set `rejected` — a failing build/test check, or a rejected change set's own findings closed via `rejected` (review M5) — which keeps blocking exactly as before: only fixing the underlying problem clears those. The gate is re-run after the sign-off, so what the accept declined to touch still blocks. |
 
@@ -445,6 +446,190 @@ the fail-closed backstop.
 
 Note: `run_command` on the host is separately gated by the deterministic-check
 sandbox (`check.image` + `ContainerSandbox`), not by the trust tier.
+
+## Command guard (pre-execution)
+
+Autopilot runs coding agents unattended, and the container sandbox bounds *where* a
+command can reach, not *whether it should run*. The command guard
+(`security.CommandGuard`, `internal/security/cmdguard.go`) is a second line behind the
+sandbox: a pre-execution check that **hard-blocks** a short list of clearly destructive
+shell commands. A block is not a warning. The command does not run, the refusal is
+recorded with the deny code `command_blocked`, and the agent is told why so it can pick
+another approach. It is not a finding and parks nothing: the refused call is the only thing
+stopped. The run goes on, with one exception: an agent that offers no reject option can only be
+answered `cancelled`, which a compliant agent treats as ending its turn. The guard treats that
+cancel as its own (not an operator stop) and sends the refusal as the next turn, but an agent that
+does not answer a cancel with a new turn can end the run as stopped. Past the five-refusal cap
+below there is nothing left to deliver: an agent that can only be answered `cancelled` and keeps
+asking for refused commands ends the run as failed, with the reason "the agent stopped after the
+command guard refused more than 5 of its commands", rather than looping.
+
+**Where it can intercept, per executor.** The guard works only where the harness is in the
+path of the command, and that is true for one executor kind:
+
+| executor | interception | covered? |
+|---|---|---|
+| `acp` | `session/request_permission`: the harness answers every request, so it answers a destructive command with the agent's reject option (`reject_once`, else `reject_always`, else `cancelled`), never `allow_once`. The command is read from the tool call's `rawInput` (`command`, `cmd`, `script`, `shell_command`, `commandLine`, `args`) or, for an `execute` call with no input, its title. With the guard on the harness never answers `allow_always` to a command, because the agent would then stop asking and the guard would be blind to every later one: it prefers `allow_once`, and if no `allow_once` is offered for a command (only `allow_always`, with or without a reject option) it refuses that call (rule `only_allow_always`) and tells the agent to ask per call. An agent that offers no `allow_once` for commands therefore has **every** command refused until it does or the guard is turned off; an edit or read that offers only `allow_always` is still granted. `fs/write_text_file` is performed by the harness, so a write into `.git` is refused with a JSON-RPC error that carries the reason. | **Yes, for what the agent asks about.** |
+| `acp`, an agent that does not ask | An agent in an auto-approve or bypass mode runs its own commands inside its container without ever sending `session/request_permission`. The harness only hears about them from `session/update`, after they finished. A command the guard would have refused is then recorded as `not_asked` (permission log, run event, output tail) so it is visible, but it **already ran**. | **No: detected after the fact only.** |
+| `omp`, `hermes` | Launched with `--auto-approve` / `--yolo` and a CLI that runs its own commands. There is no per-command hook between the agent and its shell, and this project does not configure one. | **No.** |
+| `openhands` | The Agent Server runs the agent. Its confirmation policy could gate actions, but this executor leaves it at `NeverConfirm` (and fails a run that waits for a confirmation); no confirmation response is wired and the policy's JSON shape is not verified against a server. | **No.** |
+| `internal`, `container` | No agent and no agent-chosen commands: `internal` writes a placeholder patch in-process; `container` runs a fixed command. The deterministic build/test checks run the *project's* configured command in the no-network sandbox, not an agent's. | Not applicable. |
+
+So the guard does not make an unattended agent safe. It removes the accidental and the
+obvious destructive command from the ACP path, where the harness can; the container
+(read-only root, dropped capabilities, only `/work` and a scratch home writable) remains the
+actual boundary for everything else, and the network egress limits in "What this does not
+protect against" still apply.
+
+**What it refuses** (rule name in parentheses; the rule is in the refusal message and the
+run record):
+
+- `rm -r` (any spelling: `-rf`, `-fr`, `-r -f`, `--recursive` or an unambiguous abbreviation such
+  as `--recurs`), `find -delete`/`-exec rm`/`-ok` and `--no-preserve-root` aimed at `/`, `~`,
+  `$HOME`, the workspace root itself, the workspace's own `.git`, or any path outside the workspace
+  `/work`. `/tmp/<something>` and `/var/tmp/<something>` are allowed: outside the workspace but
+  disposable in the container, so `cd /tmp && rm -rf build` passes (`rm -rf /tmp` itself does not).
+  A `find` outside the workspace with `-exec` of a shell, `xargs`, `rm` or `mv` is refused like
+  `-delete`, because what the shell deletes cannot be read (`rm_outside_workspace`,
+  `git_internals_write`).
+- `git push` that forces (`--force`, `-f`, `--force-with-lease`, `+refspec`), mirrors or deletes
+  a protected branch, or forces with no explicit non-protected branch named. Protected means
+  `main`, `master`, `trunk`, `develop`, `development`, `production`, `prod`, `release`,
+  `release/*`, `releases/*`, `stable` (`git_force_push_protected`).
+- `git reset --hard` and `git clean -f` against a repository outside the workspace (`git -C`,
+  `--git-dir`, `--work-tree`, `GIT_DIR=`, or after a `cd` out of it). Inside the workspace they are
+  allowed, and so are repositories under `/tmp` or `/var/tmp`, by the same disposable-directory rule
+  as `rm -rf /tmp/x` (`cd /tmp/repo && git reset --hard` and `git -C /tmp/repo reset --hard` behave
+  the same) (`git_reset_hard_outside_workspace`).
+- History rewrites: `git filter-branch`, `git filter-repo`, deleting or force-moving a protected
+  branch (`branch -D`, `branch -f`), re-creating one (`checkout -B`, `switch -C`), `update-ref` on
+  one (`git_history_rewrite`). Renaming a branch to `main` (`git branch -M main`, as after
+  `git init`) is not a rewrite and is allowed.
+- `DROP DATABASE`/`DROP SCHEMA`, `dropdb`, `FLUSHALL`/`FLUSHDB`, `dropDatabase()` when a database
+  client (`psql`, `mysql`, `sqlite3`, `mongosh`, `redis-cli`, ...) is anywhere in the command
+  (`drop_database`).
+- `mkfs*`, `wipefs`, `fdisk`/`parted`, and writes (`dd of=`, `>`, `tee`, `cp`) to a block device
+  such as `/dev/sda` (`/dev/null`, `/dev/zero` and the other pseudo-devices are fine)
+  (`disk_device_write`).
+- Recursive `chmod`/`chown`/`chgrp` outside the workspace, including a dash mode (`-w`, `-x`,
+  `-rwx`) and `--reference=FILE` (`recursive_chmod_outside_workspace`).
+- A download piped into an interpreter that reads its program from stdin (`curl ... | sh`,
+  `| bash -e`, `| sh -`, `| bash /dev/stdin`, `| bash /dev/fd/0`, `wget -qO- ... | sudo bash -s`,
+  `| python -`, `| python3 /dev/stdin`, also through `(sh)`, `{ sh; }` or `sh -c 'sh'`), and running a
+  download's output (`bash <(curl ...)`, `sh -c "$(curl ...)"`, `eval "$(wget ...)"`)
+  (`remote_script_execution`). An interpreter given a script file (`| sh script.sh`) is not stdin.
+- Fork bombs: a function that calls itself in the background (`:(){ :|:& };:`, `f(){ f&f& };f`,
+  `f(){ f& };f`), also when it sits inside a `bash -c`/`sh -c` string, and an endless loop that
+  starts background jobs without a `wait` (`while true; do :& done`) (`fork_bomb`). Not recognised:
+  other ways to multiply processes (a recursive script, `yes | xargs -P`). The definition is
+  found at the token level (the word before `(){`, wherever it sits in the line). Writing a fork
+  bomb into a file is allowed (`echo ':(){ :|:& };:' > bomb.sh`, or in a heredoc, comment or quoted
+  string); running that script (`sh bomb.sh`) is a documented limit below.
+- Writes to `.git` internals and hooks, in the workspace's `.git` or a nested repository's:
+  redirects (`>`, `>>`, `>&file`, `&>`), `tee`, `cp`/`mv`/`ln`/`install`/`rsync` destinations
+  (including `-t DIR`), `sed -i`, `touch`, `rm`, `git config core.hooksPath` and
+  `git -c core.hooksPath=` (also `-ccore.hooksPath=` and `--config-env`, or `GIT_CONFIG_KEY_n=core.hooksPath` in the environment;
+  reading it with `git config core.hooksPath` or `--get`, or `--unset`, is fine; also
+  `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM`/`GIT_CONFIG` pointing at anything but `/dev/null` on a git
+  command, which can supply the same setting), and the destination of a download (`curl -o`,
+  `--output`, `-D`/`--dump-header`, `--trace`, `--trace-ascii`, `-c`/`--cookie-jar`, `--stderr`,
+  `--etag-save`, `--libcurl`; `wget -O`, `-P`, `-o`, `-a`, `--save-cookies`; and `curl -O`/`wget` with no
+  output option when a `cd .git/hooks` came first). `aria2c`, `xh`, `fetch` and `lwp-download` are
+  not modelled (`git_internals_write`). Git's own lock files (`.git/index.lock`
+  and other `*.lock` directly in `.git` or under `.git/refs/`, as `rm -f .git/index.lock`) and
+  `.git/info/exclude` are allowed, and deleting a vendored repository's `.git`
+  (`rm -rf vendor/x/.git`) is ordinary workspace cleanup. Writes into a `.git` under `/tmp` are not
+  checked (disposable, like everything under `/tmp`).
+- A command the guard cannot read well enough to judge: an option of `sudo` it does not know, a
+  line over 256 KiB, or commands nested more than 6 levels deep (`eval`, `sh -c`, `$(...)`), which
+  fail closed rather than being judged only at the outer levels (`unverifiable_command`).
+
+The look-alikes that are ordinary work stay allowed: `rm -rf ./build`, `rm -rf /work/dist`,
+`rm -rf /tmp/scratch`, `find . -name '*.tmp' -delete`, `git push --force origin feature/x`,
+`git reset --hard` in the workspace, `psql -c "DROP TABLE t"`, `curl URL -o install.sh`,
+`curl URL | jq .`, `cat .git/config`, `echo "rm -rf /" > notes.txt`, `cat <<EOF ... rm -rf / ... EOF`.
+
+**How it parses.** Not a regular expression over the raw string. The command is split the way
+a shell would: quotes, backslash escapes, `$'...'` strings, brace expansion, comments (a `#` at the
+start of a word runs to the end of the line, quotes inside it included), `;` `&&` `||` `|` `&`,
+newlines (also after a trailing `|`), subshells and `{ }` groups, `$(...)`/backticks/`<(...)`
+substitutions (each judged as a command of its own), heredocs (data, unless a shell reads them;
+but the `$(...)` and backtick substitutions in an unquoted heredoc body run whichever program reads
+it, so they are judged too, while `<<'EOF'` and `<<\EOF` bodies stay data),
+and `bash -c`/`sh -c`/`eval`/`su -c`/`env -S`/`script -c` strings and `flock -c COMMAND FILE` or
+`flock FILE -c COMMAND` (judged recursively, to a bounded depth; beyond it the line is refused).
+A `cd` inside one of those strings, a `$(...)` or a heredoc does not change the directory of the
+rest of the line. Leading `VAR=x` assignments, reserved words and these wrappers are peeled off
+by their documented options: `sudo`, `doas`, `env`, `nohup`, `timeout`, `time`, `nice`, `ionice`,
+`setsid`, `stdbuf`, `xargs`, `flock`, `chroot`, `runuser`, `strace`, `ltrace`, `unshare`, `chrt`,
+`coproc`, `command`, `exec`, `busybox`, `toybox`, `setpriv`, `watch`; clustered short options (`sudo -nu root`, `-Eu`) and
+value-taking long options (`sudo --user root`) are understood, and an unknown `sudo` option is
+refused as unverifiable rather than guessed. The command name is reduced to its basename, so
+`r""m`, `\rm`, `/bin/rm`, `sudo env X=1 rm` and `rm   -r   -f` are the same command. `cd` is tracked
+within one command line (and scoped: a `cd` in `( )`, before `&`, or in a pipeline does not change
+the directory afterwards, and a `cd` after `||` leaves it unknown), so `cd / && rm -rf etc` is
+judged against `/` and `(cd /tmp && ls); rm -rf build` against the workspace. The one raw-string
+check is the fork-bomb function shape, which has no argv to parse; it is run on every command
+string, nested ones included, after quoted strings, comments and heredoc bodies are blanked, so
+`echo ':(){ :|:& };:' > notes.md` is data while `bash -c ':(){ :|:& };:'` is judged when its
+script is.
+
+**Known limits.** It sees command text only, and it is conservative about what it cannot see:
+
+- Not analysed: a script the agent wrote and then runs (`sh ./cleanup.sh`), an interpreter
+  one-liner (`python -c "shutil.rmtree('/')"`, `node -e`, `perl -e`), download-then-run
+  (`curl -o x URL; sh x`), `tar`/`unzip` extracting over `.git`, aliases and shell functions defined
+  earlier (a git alias given with `-c` on the same command line is followed), `xargs rm -rf` fed by
+  a pipe, `ssh host cmd`, `docker exec`/`docker run`, `kubectl exec` (the command runs somewhere
+  the guard does not model, and is not read), `git reflog expire`/`gc --prune=now`/tag deletion,
+  and symlinks (a link inside the workspace that points out of it is judged by its in-workspace
+  name). Wrappers outside the list above are not peeled, so `somewrapper rm -rf /etc` is not seen
+  as `rm`.
+- Fork bombs are recognised in the `name(){ ... }` shape; the spaced form `f ( ) { ... }` and the
+  `function f { ... }` keyword form are not. A heredoc nested inside a substitution inside another
+  heredoc is not read.
+- After `cd` into `.git`, only `curl` and `wget` downloads are judged as writes there; other tools
+  that write into the current directory (`aria2c`, `xh`, `fetch`, `lwp-download`, `git clone`,
+  `tar`, `unzip`) are not.
+- Git variables that make git run a program (`GIT_SSH_COMMAND`, `GIT_EDITOR`, `GIT_PAGER`,
+  `GIT_EXTERNAL_DIFF`, `core.fsmonitor` or `core.sshCommand` set through `GIT_CONFIG_KEY_n`) are
+  code execution rather than a destructive command and are not refused. `GIT_CONFIG_GLOBAL` and its
+  siblings are refused only when `git` is on the same line, so `GIT_CONFIG_GLOBAL=x make` passes.
+- `DROP DATABASE` is found in the command's words and heredocs after `/* ... */` comments are
+  removed; `-- ...` line comments inside SQL are not stripped.
+- Protected branch names are compared without case (`refs/heads/Main` counts as `main`): git refs
+  are case-sensitive, but on a case-insensitive filesystem they collide.
+- Long options are matched in full or as an unambiguous abbreviation of the options the guard
+  knows for that command; an option it does not know is not abbreviation-matched. Brace
+  expansion is one level of `{a,b}` groups; a `~` that arrives through a brace group (`{~,x}`,
+  `x{,~}`) counts as the home directory even where a shell would not expand it, which can refuse a
+  harmless `x{,~}`.
+- Variables and substitutions are not evaluated. A recursive delete or recursive chmod whose
+  target depends on `$VAR` or a substitution is **refused as unverifiable** (the refusal says to use
+  a literal path); elsewhere the expansion is simply not seen. `$HOME`, `${HOME}` and `~` are
+  understood as the home directory.
+- It reasons about one command line, not a sequence of tool calls. Only `cd` is carried across a
+  line; two calls that are each harmless and together destructive are not caught.
+- It does not model every destructive tool: `docker system prune`, `kubectl delete`, cloud CLIs,
+  `DROP TABLE`, `TRUNCATE` and `DELETE` without `WHERE` are out of scope.
+- A tool call whose command the agent does not put in `rawInput` or (for `execute` calls) the
+  title is not seen at all.
+- It is heuristic and can refuse something legitimate. The refusal names the rule and says what to
+  do instead; if that is not workable, `executor.acp.disable_command_guard: true` turns the guard
+  off for the project ([configuration.md](configuration.md)).
+
+**Reporting back.** ACP's permission answer carries no text, so the reason reaches the agent as
+its **next prompt turn** (at most five per run, so an agent that keeps retrying cannot loop
+forever; after that the call is still refused but no turn is queued); `fs/write_text_file`
+refusals carry it in the JSON-RPC error. For the human, each refusal is a `permission` run event
+with status `blocked` (reason in the detail), an entry in the run manifest's
+`executor.permissions` with `deny_code: command_blocked`, the rule and the command, and a
+`command guard: refused (...)` line in the agent output. Everything stored (the command, the tool
+title, the reason) goes through `security.RedactCommand` first, which scrubs what the general
+redactor catches plus `-pPASSWORD` after a database client, `--password X`, `curl -u user:pass`,
+`NAME_PASSWORD=x`, `scheme://user:pass@host`, `Authorization: <scheme> token` headers,
+`redis-cli -a PASS`, `sshpass -p PASS` and `aws configure set aws_secret_access_key X`; the text sent to the agent in the follow-up turn
+is the agent's own command and is not redacted.
 
 <!-- claim:executor-isolation -->
 ## Execution gateway

@@ -306,7 +306,22 @@ While the turn runs:
   else `allow_always`, else `reject_once`/`reject_always`, else `cancelled`. The container is the
   boundary, exactly as Hermes's `--yolo` and OMP's `--auto-approve` are. Every request and its answer
   is recorded on the run manifest (`executor.permissions`), so nothing approved on your behalf is
-  invisible.
+  invisible. With the command guard on, `allow_always` is never chosen for a command (the agent
+  would stop asking, and the guard would stop seeing its commands): `allow_once` is preferred, and a
+  command with no `allow_once` offered is refused so the agent asks per call. An agent that never
+  offers `allow_once` for commands has all of them refused; set `executor.acp.disable_command_guard`
+  for such an agent.
+- **The one exception is the command guard.** A request for a clearly destructive shell command
+  (`rm -rf` outside `/work`, a force push to `main`, `curl ... | sh`, `DROP DATABASE`, a write
+  into `.git`, ...) is answered with the agent's reject option instead (or `cancelled`, when it
+  offers none), the agent is told why as its next prompt turn, and the refusal is recorded with the
+  deny code `command_blocked` (a `permission` run event with status `blocked`, and an
+  `executor.permissions` entry with the rule and the redacted command). Likewise `fs/write_text_file` into `.git` is refused with `-32602` and the reason. This
+  only covers what the agent *asks* about: an agent in an auto-approve mode never sends
+  `session/request_permission`, and a command it runs that the guard would have refused is recorded
+  as `not_asked` after the fact, not stopped. `executor.acp.disable_command_guard: true` turns it
+  off. What it matches, how it parses, and its limits are in
+  [`security-model.md`](security-model.md#command-guard-pre-execution).
 - **Output** — the agent's messages, tool-call titles, permission answers, file writes and stderr —
   feeds the same live view and change-set `agent_output` as the other agents. Thought chunks are
   not kept. Known secret values (the key, MCP `value_env` values) are redacted.
@@ -904,7 +919,10 @@ Concretely, the agent container:
   environment), and
 - runs in auto-approve mode — OMP with `--auto-approve`, Hermes with `--yolo`, an ACP agent by
   having every permission request answered `allow_once` — so it writes files and runs commands
-  without asking you first.
+  without asking you first. Of these, only `acp` has a pre-execution command guard (it refuses
+  clearly destructive commands the agent asks about); OMP, Hermes and `openhands` have none, so for
+  them the container is the only boundary. See
+  [`security-model.md`](security-model.md#command-guard-pre-execution).
 
 **A compromised or malicious agent image, or a prompt-injection attack through the task content,
 could exfiltrate that API key or the generated data it can reach** — the sandbox does not block
