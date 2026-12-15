@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -106,7 +105,9 @@ const mcpInstructions = `idea-harness is a local-first product-development contr
 
 Start with status (or next_step) to see where the current initiative stands and what it is waiting on. Initiative-scoped tools default to the most recently created initiative; pass "initiative" (an id from list_initiatives) to pick another.
 
-The human is the reviewer of record. Prefer reading (list_findings, show_change_set, show_prd) before recording a judgment, and say what you are about to approve or resolve. Long-running work (new_initiative, review rerun, apply, revert) returns an operation_id at once; poll get_operation or status rather than calling again.`
+The human is the reviewer of record. Prefer reading (list_findings, show_change_set, show_prd) before recording a judgment, and say what you are about to approve or resolve. Long-running work (new_initiative, review rerun, apply, revert) returns an operation_id at once; poll get_operation or status rather than calling again.
+
+list_tasks, list_findings, gaps, list_change_sets, show_prd and show_change_set take response_format: "concise" (the default: the fields needed to decide, plus ids) or "detailed" (every field, larger limits). list_tasks, list_findings, gaps and list_change_sets also take limit and offset; changed takes limit. A result that was cut says how to fetch the rest. Every error ends with a "Next:" line naming what to call or run; follow it instead of retrying the same call.`
 
 // newMCPServer builds the server for a tier.
 func newMCPServer(tier mcpTier, stderr io.Writer) *mcp.Server {
@@ -170,7 +171,7 @@ func mcpEnum(desc string, values ...string) map[string]any {
 
 var mcpInitiativeProp = map[string]any{
 	"type":        "string",
-	"description": "Initiative id, as list_initiatives returns it. Optional: defaults to the most recently created initiative, the same default every idea command uses.",
+	"description": "Initiative id, exactly as list_initiatives returns it (e.g. \"ini-4c1e\"). Optional: defaults to the most recently created initiative, the same default every idea command uses.",
 }
 
 var mcpGraphTypes = []string{"requirement", "task", "decision", "artifact", "assertion", "context_doc", "objective", "metric", "change_set"}
@@ -178,7 +179,7 @@ var mcpGraphTypes = []string{"requirement", "task", "decision", "artifact", "ass
 func mcpGraphSchema() map[string]any {
 	return mcpObject(map[string]any{
 		"type":       mcpEnum("What kind of node the reference names.", mcpGraphTypes...),
-		"ref":        mcpString("The node's code or id: REQ-1, TASK-2, DEC-3, an artifact kind such as prd, or a raw id."),
+		"ref":        mcpString("The node's code or id: \"REQ-1\", \"TASK-2\", \"DEC-3\", an artifact kind such as \"prd\", or a raw id. list_tasks, list_decisions and gaps show valid codes."),
 		"initiative": mcpInitiativeProp,
 	}, "type", "ref")
 }
@@ -216,6 +217,18 @@ type mcpArgs struct {
 	// Value is a pointer so record_metric can tell 0 from absent.
 	Value *float64 `json:"value"`
 	Note  string   `json:"note"`
+
+	// ResponseFormat is "concise" (default) or "detailed"; Limit and Offset
+	// page list tools. Pointers tell absent from zero.
+	ResponseFormat string `json:"response_format"`
+	// LimitRaw/OffsetRaw are decoded as numbers, not ints: JSON Schema's
+	// "integer" accepts 2.0 and 1e20, which json.Unmarshal into an int refuses
+	// with an error that reads like a daemon failure. normalizePaging checks
+	// them and fills Limit and Offset.
+	LimitRaw  *json.Number `json:"limit"`
+	OffsetRaw *json.Number `json:"offset"`
+	Limit     *int         `json:"-"`
+	Offset    *int         `json:"-"`
 }
 
 // mcpHandler adapts a typed handler to mcp.Handler.
@@ -223,6 +236,9 @@ func mcpHandler(f func(args mcpArgs) (mcp.Result, error)) mcp.Handler {
 	return func(_ context.Context, raw json.RawMessage) (mcp.Result, error) {
 		var a mcpArgs
 		if err := json.Unmarshal(raw, &a); err != nil {
+			return mcp.Result{}, err
+		}
+		if err := a.normalizePaging(); err != nil {
 			return mcp.Result{}, err
 		}
 		return f(a)
@@ -253,214 +269,6 @@ func nonNil[T any](s []T) []T {
 		return []T{}
 	}
 	return s
-}
-
-// ---------- the tool table ----------
-
-// mcpToolTable is every tool, in the order tools/list reports them. The tier
-// decides which ones a given server exposes; the handlers take it so a hint
-// can name a tool only when this server actually offers it.
-func mcpToolTable(tier mcpTier) []mcpToolDef {
-	return []mcpToolDef{
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_initiatives", Title: "List initiatives",
-			Description: "List this project's initiatives (oldest first) with their status. The last one is the default every other tool uses when no initiative is given.",
-			InputSchema: mcpObject(map[string]any{}), Annotations: annRead,
-			Handler: mcpHandler(func(mcpArgs) (mcp.Result, error) { return mcpListInitiatives() }),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "status", Title: "Initiative status",
-			Description: "One initiative's status, requirement/decision/question counts, the daemon's recommended next move and the next workflow action. Start here.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpStatus),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "next_step", Title: "Next step",
-			Description: "What the initiative is waiting on next (the same answer `idea run` acts on), with the tool or command that moves it. Reads only; it never runs the step.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpNextStep(a, tier) }),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "show_prd", Title: "Show PRD",
-			Description: "The latest PRD as markdown -- or, with kind, another artifact: execution_plan, technical_design, design_spec, verification_plan, threat_model, idea_brief, research_brief.",
-			InputSchema: mcpObject(map[string]any{
-				"kind":       mcpString("Artifact kind. Defaults to prd."),
-				"initiative": mcpInitiativeProp,
-			}), Annotations: annRead,
-			Handler: mcpHandler(mcpShowArtifact),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_tasks", Title: "List plan tasks",
-			Description: "The execution plan's tasks in order, with priority, status, requirement links and dependencies.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListTasks),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_findings", Title: "List review findings",
-			Description: "The adversarial reviewer's findings on the PRD, plan and change sets, with severity and recommendation.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListFindings),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_questions", Title: "List questions",
-			Description: "The initiative's open and answered questions. The short ref shown is what answer_question accepts.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListQuestions),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_decisions", Title: "List decisions",
-			Description: "The initiative's decisions with status, recommendation and numbered options. resolve_decision accepts the code and an option number.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListDecisions),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "why", Title: "Why (provenance)",
-			Description: "The provenance chain of a requirement, task, decision, artifact, assertion or context doc: what it was derived from.",
-			InputSchema: mcpGraphSchema(), Annotations: annRead,
-			Handler: mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpTrace("why", a) }),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "impact", Title: "Impact (dependents)",
-			Description: "What depends on a node, and whether each dependent is stale relative to it.",
-			InputSchema: mcpGraphSchema(), Annotations: annRead,
-			Handler: mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpTrace("impact", a) }),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "trace", Title: "Trace",
-			Description: "Both directions at once: a node's provenance (why) and its dependents (impact).",
-			InputSchema: mcpGraphSchema(), Annotations: annRead,
-			Handler: mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpTrace("trace", a) }),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "gaps", Title: "Product Graph gaps",
-			Description: "What the Product Graph is missing or no longer holds, most severe first: requirements with no task or no applied change set, acceptance criteria with no evidence, failed or stale (code changed since) evidence, unvalidated assumptions the plan rests on, decisions whose basis moved, orphan tasks and change sets, artifacts older than what they were generated from, and the outcome chain: requirements serving no objective, objectives with no metric or no requirement, drifting metrics, and verified requirements whose objective is failing. Deterministic, no model call. Each gap names its nodes, why, and the command that closes it.",
-			InputSchema: mcpObject(map[string]any{
-				"kind":       mcpString("Comma-separated gap kinds to keep, e.g. unverified_requirement,invalidated_decision. Defaults to every kind."),
-				"initiative": mcpInitiativeProp,
-			}), Annotations: annRead,
-			Handler: mcpHandler(mcpGaps),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "changed", Title: "What changed",
-			Description: "The initiative's timeline in plain language: what happened since it started, newest last.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpChanged),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_change_sets", Title: "List change sets",
-			Description: "The initiative's change sets (CHG-n) with their review/apply state.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListChangeSets),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "show_change_set", Title: "Show change set and diff",
-			Description: "One change set's record and its diff (unified patch, secrets redacted; very large patches are truncated).",
-			InputSchema: mcpObject(map[string]any{"change_set": mcpString("Change set id or human id, e.g. CHG-1.")}, "change_set"),
-			Annotations: annRead,
-			Handler:     mcpHandler(mcpShowChangeSet),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "get_operation", Title: "Get operation",
-			Description: "The state of a background operation by the operation_id another tool returned: running, succeeded, failed or cancelled.",
-			InputSchema: mcpObject(map[string]any{"operation_id": mcpString("Operation id.")}, "operation_id"),
-			Annotations: annRead,
-			Handler:     mcpHandler(mcpGetOperation),
-		}},
-
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_objectives", Title: "List objectives",
-			Description: "The initiative's objectives (OBJ-n): the outcome each states, how many requirements serve it and how many metrics measure it.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListObjectives),
-		}},
-		{tier: mcpTierRead, Tool: mcp.Tool{
-			Name: "list_metrics", Title: "List outcome metrics with drift",
-			Description: "The initiative's outcome metrics (MET-n) with their deterministic drift (on_track, off_track, regressed, stale, no_data) and the reasons, plus the outcome summary: requirements that are verified but whose objective is failing, and objectives with no metric.",
-			InputSchema: mcpObject(map[string]any{"initiative": mcpInitiativeProp}), Annotations: annRead,
-			Handler: mcpHandler(mcpListMetrics),
-		}},
-
-		{tier: mcpTierJudgment, Tool: mcp.Tool{
-			Name: "new_initiative", Title: "Start a new initiative",
-			Description: "Create an initiative from an idea and start its workflow (framing, research, a reviewed PRD). Calls the configured model provider and spends its budget. Returns at once with an operation_id; poll get_operation or status.",
-			InputSchema: mcpObject(map[string]any{
-				"idea": mcpString("The idea, in a sentence or a paragraph."),
-				"from": mcpString("Optional: an initiative id from list_initiatives; its live requirements seed this initiative so the PRD revises them into an added/modified/removed delta (brownfield)."),
-			}, "idea"),
-			Annotations: mcp.Annotations{OpenWorldHint: true},
-			Handler:     mcpHandler(mcpNewInitiative),
-		}},
-		{tier: mcpTierJudgment, Tool: mcp.Tool{
-			Name: "answer_question", Title: "Answer a question",
-			Description: "Record the answer to an open question. Answer as the human would, or ask them first; this is their judgment on record.",
-			InputSchema: mcpObject(map[string]any{
-				"question":   mcpString("Question id, or the unambiguous prefix list_questions shows."),
-				"answer":     mcpString("The answer."),
-				"initiative": mcpInitiativeProp,
-			}, "question", "answer"),
-			Annotations: annJudgment,
-			Handler:     mcpHandler(mcpAnswerQuestion),
-		}},
-		{tier: mcpTierJudgment, Tool: mcp.Tool{
-			Name: "resolve_decision", Title: "Resolve a decision",
-			Description: "Resolve an open decision by option number (1-based, as list_decisions numbers them) or free text. It can be reopened later with `idea resolve --reopen`.",
-			InputSchema: mcpObject(map[string]any{
-				"decision":   mcpString("Decision code (DEC-1) or id."),
-				"resolution": mcpString("An option number, or the resolution text."),
-				"initiative": mcpInitiativeProp,
-			}, "decision", "resolution"),
-			Annotations: annJudgment,
-			Handler:     mcpHandler(mcpResolveDecision),
-		}},
-		{tier: mcpTierJudgment, Tool: mcp.Tool{
-			Name: "review_change_set", Title: "Review a change set",
-			Description: "Record a verdict on a change set: approve, reject, changes_requested, or rerun (re-run an adversarial review that never completed; returns an operation_id). approve is refused when the review never completed or blocking findings are open, unless accept_findings signs them off. Approving does not apply anything.",
-			InputSchema: mcpObject(map[string]any{
-				"change_set":      mcpString("Change set id or human id, e.g. CHG-1."),
-				"verdict":         mcpEnum("The verdict.", "approve", "reject", "changes_requested", "rerun"),
-				"accept_findings": map[string]any{"type": "boolean", "description": "With approve only: sign off the reviewer's open findings and approve. Deny-coded findings still refuse."},
-			}, "change_set", "verdict"),
-			Annotations: annDestructive,
-			Handler:     mcpHandler(mcpReviewChangeSet),
-		}},
-		{tier: mcpTierJudgment, Tool: mcp.Tool{
-			Name: "record_metric", Title: "Record a metric value",
-			Description: "Record a measured value for an outcome metric (MET-n), as the human who measured it. Returns the metric's drift after it and how many change sets landed since the previous value. Only record a number you or the human actually observed; never estimate one.",
-			InputSchema: mcpObject(map[string]any{
-				"metric":     mcpString("Metric code (MET-1) or id."),
-				"value":      map[string]any{"type": "number", "description": "The observed value, in the metric's unit."},
-				"note":       mcpString("Optional: where the number came from."),
-				"initiative": mcpInitiativeProp,
-			}, "metric", "value"),
-			Annotations: annJudgment,
-			Handler:     mcpHandler(mcpRecordMetric),
-		}},
-		{tier: mcpTierJudgment, Tool: mcp.Tool{
-			Name: "verify", Title: "Run the verification gate",
-			Description: "Run the verification gate and report per-requirement coverage; with requirement, report that one. It records no evidence: signing a requirement off (`idea verify REQ-n --pass`) is recorded as a human's word and stays a human action.",
-			InputSchema: mcpObject(map[string]any{
-				"requirement": mcpString("Optional requirement code, e.g. REQ-1."),
-				"initiative":  mcpInitiativeProp,
-			}),
-			Annotations: mcp.Annotations{IdempotentHint: true},
-			Handler:     mcpHandler(mcpVerify),
-		}},
-
-		{tier: mcpTierApply, Tool: mcp.Tool{
-			Name: "apply_change_set", Title: "Apply a change set",
-			Description: "Apply an approved (or previously reverted) change set to the working tree. Writes files in the user's repository. Returns an operation_id; poll get_operation.",
-			InputSchema: mcpObject(map[string]any{"change_set": mcpString("Change set id or human id, e.g. CHG-1.")}, "change_set"),
-			Annotations: annDestructive,
-			Handler:     mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpChangeSetAction("apply", a) }),
-		}},
-		{tier: mcpTierApply, Tool: mcp.Tool{
-			Name: "revert_change_set", Title: "Revert a change set",
-			Description: "Roll an applied change set back out of the working tree. Writes files in the user's repository. Returns an operation_id; poll get_operation.",
-			InputSchema: mcpObject(map[string]any{"change_set": mcpString("Change set id or human id, e.g. CHG-1.")}, "change_set"),
-			Annotations: annDestructive,
-			Handler:     mcpHandler(func(a mcpArgs) (mcp.Result, error) { return mcpChangeSetAction("revert", a) }),
-		}},
-	}
 }
 
 // ---------- read handlers ----------
@@ -558,16 +366,11 @@ func mcpNextHint(action, failure string, tier mcpTier) string {
 	switch {
 	case strings.HasPrefix(action, "review "):
 		id := strings.TrimPrefix(action, "review ")
-		if judgment {
-			return fmt.Sprintf("change set %s awaits review: read it with show_change_set and list_findings, then review_change_set {change_set: %q, verdict: \"approve\"} (accept_findings: true accepts it findings and all).", id, id)
-		}
-		return fmt.Sprintf("change set %s awaits review: `idea approve %s` in a terminal (this server is read-only).", id, id)
+		// The same CLI-to-tool mapping the error remedies use (mcpRemedyText).
+		return fmt.Sprintf("change set %s awaits review: read it with show_change_set and list_findings, then %s (add accept_findings: true / --accept-findings to accept its findings and all).", id, mcpRemedyText("idea approve "+id, tier))
 	case strings.HasPrefix(action, "apply "):
 		id := strings.TrimPrefix(action, "apply ")
-		if tier >= mcpTierApply {
-			return fmt.Sprintf("change set %s is approved: apply_change_set {change_set: %q} writes it to the working tree.", id, id)
-		}
-		return fmt.Sprintf("change set %s is approved: `idea approve %s --apply` in a terminal writes it to the working tree (this server was started without --allow-apply).", id, id)
+		return fmt.Sprintf("change set %s is approved and applying writes it to the working tree: %s.", id, mcpRemedyText("idea apply "+id, tier))
 	case strings.HasPrefix(action, "resolve"):
 		switch strings.TrimSpace(strings.TrimPrefix(action, "resolve")) {
 		case "prd":
@@ -643,13 +446,27 @@ func mcpShowArtifact(a mcpArgs) (mcp.Result, error) {
 	if err != nil {
 		return mcp.Result{}, err
 	}
-	return mcp.Result{Text: body.Body, Structured: map[string]any{
+	limit := mcpConciseBodyBytes
+	if a.detailed() {
+		limit = mcpDetailedBodyBytes
+	}
+	text, truncated := mcpClip(body.Body, limit)
+	uri := mcpArtifactURI(iniID, art.Kind)
+	if truncated {
+		text += fmt.Sprintf("\n\n[truncated at %d KiB of %d KiB. Read the whole document as the resource %s", limit>>10, mcpKiBCeil(len(body.Body)), uri)
+		if !a.detailed() {
+			text += `, or call show_prd again with response_format "detailed" for up to 256 KiB`
+		}
+		text += "]"
+	}
+	return mcp.Result{Text: text, Structured: map[string]any{
 		"initiative_id": iniID,
 		"artifact_id":   art.ID,
 		"kind":          art.Kind,
 		"version":       art.Version,
 		"status":        art.Status,
-		"resource_uri":  mcpArtifactURI(iniID, art.Kind),
+		"resource_uri":  uri,
+		"truncated":     truncated,
 	}}, nil
 }
 
@@ -676,8 +493,10 @@ func mcpListTasks(a mcpArgs) (mcp.Result, error) {
 	}
 	var b strings.Builder
 	if len(tasks) == 0 {
-		b.WriteString("No tasks yet: the execution plan has not been drafted.")
+		b.WriteString("No tasks yet: the execution plan has not been drafted. status shows where the initiative is.")
 	}
+	lo, hi, note := mcpPage(a, "list_tasks", len(tasks))
+	tasks = tasks[lo:hi]
 	for _, t := range tasks {
 		fmt.Fprintf(&b, "%s [%s] %s", t.Code, t.Priority, t.Title)
 		if t.Status != "" {
@@ -685,7 +504,12 @@ func mcpListTasks(a mcpArgs) (mcp.Result, error) {
 		}
 		b.WriteString("\n")
 	}
-	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "tasks": nonNil(tasks)}}, nil
+	mcpAppendNote(&b, note)
+	var items any = nonNil(tasks)
+	if !a.detailed() {
+		items = nonNil(mcpPick(tasks, "id", "code", "title", "status", "priority"))
+	}
+	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "tasks": items, "note": note}}, nil
 }
 
 func mcpListFindings(a mcpArgs) (mcp.Result, error) {
@@ -701,6 +525,8 @@ func mcpListFindings(a mcpArgs) (mcp.Result, error) {
 	if len(findings) == 0 {
 		b.WriteString("No open findings.")
 	}
+	lo, hi, note := mcpPage(a, "list_findings", len(findings))
+	findings = findings[lo:hi]
 	for _, f := range findings {
 		fmt.Fprintf(&b, "[%s] %s", f.Severity, f.Finding)
 		if f.Disposition != "" {
@@ -711,7 +537,12 @@ func mcpListFindings(a mcpArgs) (mcp.Result, error) {
 		}
 		b.WriteString("\n")
 	}
-	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "findings": nonNil(findings)}}, nil
+	mcpAppendNote(&b, note)
+	var items any = nonNil(findings)
+	if !a.detailed() {
+		items = nonNil(mcpPick(findings, "id", "severity", "finding", "recommendation", "disposition", "code", "secret_kind", "secret_overridable"))
+	}
+	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "findings": items, "note": note}}, nil
 }
 
 func mcpListQuestions(a mcpArgs) (mcp.Result, error) {
@@ -829,7 +660,9 @@ func mcpGaps(a mcpArgs) (mcp.Result, error) {
 	} else {
 		fmt.Fprintf(&b, "%d gap(s): %s", report.Summary.Total, report.Summary.summaryLine())
 	}
-	for _, g := range report.Gaps {
+	lo, hi, note := mcpPage(a, "gaps", len(report.Gaps))
+	shown := report.Gaps[lo:hi]
+	for _, g := range shown {
 		subject := ""
 		if len(g.Nodes) > 0 {
 			subject = g.Nodes[0].Code
@@ -839,7 +672,33 @@ func mcpGaps(a mcpArgs) (mcp.Result, error) {
 			fmt.Fprintf(&b, "\n    → %s", g.Next)
 		}
 	}
-	return mcp.Result{Text: b.String(), Structured: map[string]any{"initiative_id": iniID, "gaps": report.Gaps, "summary": report.Summary}}, nil
+	if note != "" {
+		b.WriteString("\n[" + note + "]")
+	}
+	var items any = shown
+	if !a.detailed() {
+		type node struct {
+			Type string `json:"type"`
+			Code string `json:"code"`
+		}
+		type gap struct {
+			Kind     string `json:"kind"`
+			Severity string `json:"severity"`
+			Why      string `json:"why"`
+			Next     string `json:"next"`
+			Nodes    []node `json:"nodes"`
+		}
+		slim := make([]gap, 0, len(shown))
+		for _, g := range shown {
+			sg := gap{Kind: g.Kind, Severity: g.Severity, Why: g.Why, Next: g.Next, Nodes: []node{}}
+			for _, n := range g.Nodes {
+				sg.Nodes = append(sg.Nodes, node{Type: n.Type, Code: n.Code})
+			}
+			slim = append(slim, sg)
+		}
+		items = slim
+	}
+	return mcp.Result{Text: b.String(), Structured: map[string]any{"initiative_id": iniID, "gaps": items, "summary": report.Summary, "note": note}}, nil
 }
 
 func mcpChanged(a mcpArgs) (mcp.Result, error) {
@@ -855,6 +714,22 @@ func mcpChanged(a mcpArgs) (mcp.Result, error) {
 	if len(entries) == 0 {
 		b.WriteString("No changes yet.")
 	}
+	// The timeline reads oldest first, and what matters on rejoining is the
+	// recent end, so the bound keeps the tail rather than the head.
+	limit := mcpDefaultLimit
+	if a.Limit != nil {
+		limit = min(max(*a.Limit, 1), mcpMaxLimit)
+	}
+	omitted := 0
+	if len(entries) > limit {
+		omitted = len(entries) - limit
+		entries = entries[omitted:]
+		if limit < mcpMaxLimit {
+			fmt.Fprintf(&b, "[%d earlier entr(ies) omitted; call changed with a larger limit (up to %d) to see more]\n", omitted, mcpMaxLimit)
+		} else {
+			fmt.Fprintf(&b, "[%d earlier entr(ies) omitted and this tool cannot page further back; `idea status --changed` or the web UI shows the whole timeline]\n", omitted)
+		}
+	}
 	for _, e := range entries {
 		fmt.Fprintf(&b, "%s  %s", e.At, e.Title)
 		if e.Detail != "" {
@@ -862,7 +737,7 @@ func mcpChanged(a mcpArgs) (mcp.Result, error) {
 		}
 		b.WriteString("\n")
 	}
-	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "entries": nonNil(entries)}}, nil
+	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "entries": nonNil(entries), "omitted_earlier": omitted}}, nil
 }
 
 func mcpListChangeSets(a mcpArgs) (mcp.Result, error) {
@@ -884,14 +759,20 @@ func mcpListChangeSets(a mcpArgs) (mcp.Result, error) {
 	items := make([]item, 0, len(changes))
 	var b strings.Builder
 	if len(changes) == 0 {
-		b.WriteString("No change sets yet.")
+		b.WriteString("No change sets yet. status shows whether the initiative has reached implementation.")
 	}
-	for _, cs := range changes {
+	lo, hi, note := mcpPage(a, "list_change_sets", len(changes))
+	for _, cs := range changes[lo:hi] {
 		label := changeSetReviewStatusLabel(cs)
 		items = append(items, item{cliChangeSet: cs, Label: label})
 		fmt.Fprintf(&b, "%s  %s\n", cs.HumanID, label)
 	}
-	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "change_sets": items}}, nil
+	mcpAppendNote(&b, note)
+	var out any = items
+	if !a.detailed() {
+		out = nonNil(mcpPick(items, "id", "human_id", "status", "label", "task_id"))
+	}
+	return mcp.Result{Text: strings.TrimRight(b.String(), "\n"), Structured: map[string]any{"initiative_id": iniID, "change_sets": out, "note": note}}, nil
 }
 
 // mcpMaxPatchBytes bounds the patch text a single tool result carries. A
@@ -912,10 +793,11 @@ func mcpShowChangeSet(a mcpArgs) (mcp.Result, error) {
 	if err := c.do("GET", changeSetResource(projectID, a.ChangeSet, "diff"), nil, &diff); err != nil {
 		return mcp.Result{}, err
 	}
-	patch, patchTruncated := diff.Patch, false
-	if len(patch) > mcpMaxPatchBytes {
-		patch, patchTruncated = patch[:mcpMaxPatchBytes], true
+	limit := mcpConcisePatchBytes
+	if a.detailed() {
+		limit = mcpMaxPatchBytes
 	}
+	patch, patchTruncated := mcpClip(diff.Patch, limit)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s  %s  (%d file(s))\n", cs.HumanID, changeSetReviewStatusLabel(cs), diff.TotalFiles)
 	if diff.Truncated {
@@ -923,7 +805,11 @@ func mcpShowChangeSet(a mcpArgs) (mcp.Result, error) {
 	}
 	b.WriteString(patch)
 	if patchTruncated {
-		fmt.Fprintf(&b, "\n[patch truncated at %d KiB; `idea show change %s` and the web UI show it whole]", mcpMaxPatchBytes>>10, cs.HumanID)
+		fmt.Fprintf(&b, "\n[patch truncated at %d KiB of %d KiB. ", limit>>10, mcpKiBCeil(len(diff.Patch)))
+		if !a.detailed() {
+			fmt.Fprintf(&b, "Call show_change_set again with response_format \"detailed\" for up to %d KiB; ", mcpMaxPatchBytes>>10)
+		}
+		fmt.Fprintf(&b, "`idea show change %s` and the web UI show it whole]", cs.HumanID)
 	}
 	return mcp.Result{Text: b.String(), Structured: map[string]any{
 		"change_set":      cs,
@@ -1025,7 +911,7 @@ func mcpListMetrics(a mcpArgs) (mcp.Result, error) {
 
 func mcpRecordMetric(a mcpArgs) (mcp.Result, error) {
 	if strings.TrimSpace(a.Metric) == "" || a.Value == nil {
-		return mcp.Result{}, errors.New("metric and value are required")
+		return mcp.Result{}, &mcpUsageError{Msg: "metric and value are required", Hint: "call list_metrics for a valid metric code (MET-n), then call record_metric with metric and a numeric value you or the human observed."}
 	}
 	c, projectID, iniID, err := mcpInitiative(a.Initiative)
 	if err != nil {
@@ -1052,7 +938,7 @@ func mcpRecordMetric(a mcpArgs) (mcp.Result, error) {
 func mcpNewInitiative(a mcpArgs) (mcp.Result, error) {
 	idea := strings.TrimSpace(a.Idea)
 	if idea == "" {
-		return mcp.Result{}, errors.New("idea must not be empty")
+		return mcp.Result{}, &mcpUsageError{Msg: "idea must not be empty", Hint: "call new_initiative again with `idea` set to a sentence or paragraph describing the idea."}
 	}
 	c, projectID, err := connect()
 	if err != nil {
@@ -1112,7 +998,7 @@ func mcpReviewChangeSet(a mcpArgs) (mcp.Result, error) {
 	// The same verdict vocabulary as `idea review`, mapped the same way.
 	verdict := map[string]string{"approve": "approved", "reject": "rejected", "changes_requested": "changes_requested", "rerun": "rerun"}[a.Verdict]
 	if a.AcceptFindings && verdict != "approved" {
-		return mcp.Result{}, errors.New("accept_findings only applies to verdict approve")
+		return mcp.Result{}, &mcpUsageError{Msg: "accept_findings only applies to verdict approve", Hint: `call review_change_set again with verdict "approve" to sign the findings off, or drop accept_findings to record the other verdict.`}
 	}
 	c, projectID, err := connect()
 	if err != nil {

@@ -9,6 +9,15 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **An `idea` Agent Skill.** `skills/idea` is a skill in the open Agent Skills format that teaches
+  Claude Code, Codex or any compatible agent to drive the CLI: `idea doctor`, starting a project,
+  `run`/`status`/`inbox`, the approve and review gates, release, exit codes, and when to use the MCP
+  server instead. `make docs-lint` now covers `skills/`, and a test checks each flag it passes and
+  that its exit-code table equals the CLI's. Install steps for Claude Code and Codex are in
+  `docs/skill.md`.
+
 ### Changed
 
 - **Project memory forgets reversed decisions.** Reopening a decision now removes its old
@@ -19,6 +28,22 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   that matches no decision or several, or whose text was truncated, stays active, and can be retired
   with `UPDATE project_memory SET invalidated_at = <unix ms> WHERE id = '<id>'`.
   See `docs/decisions/project-memory-supersession.md`.
+- **MCP tools are easier for an agent to pick and recover with.** Every tool description now says
+  what it does, "Use when" it is the right tool and what it "Returns", with example values for
+  ids and codes. The list and document tools (`list_tasks`, `list_findings`, `gaps`,
+  `list_change_sets`, `show_prd`, `show_change_set`) take `response_format` (`concise` by default,
+  `detailed`), the list tools take `limit`/`offset`, and a cut result says how to fetch the rest.
+  Every tool error ends in a `Next:` step, and a daemon 409's `remedies` become the tool call that
+  does the same. Existing argument names are unchanged, but **default results are smaller**; pass
+  `response_format: "detailed"` for the old fields and larger limits. Specifically: list tools
+  (`list_tasks`, `list_findings`, `gaps`, `list_change_sets`) return at most 50 items (page with
+  `offset`, `limit` up to 200) and their concise `structuredContent` items keep only the fields
+  needed to decide (for example a task drops `statement`, `requirement_ids` and `depends_on`; a
+  change set drops digests and agent output; findings keep `code` and the secret fields);
+  `show_prd` is cut at 64 KiB (it was unbounded); `show_change_set`'s patch is cut at 16 KiB (it
+  was 100 KiB; `detailed` restores 100 KiB); `changed` returns the most recent 50 entries. A cut
+  result says how to fetch the rest. Deterministic evals (no model) hold the
+  description shape, an agent-task to tool table, and the next-step on every error path.
 
 ### Fixed
 

@@ -10,6 +10,9 @@ rest of the CLI: it auto-starts the daemon when none is running, authenticates t
 an approval needs a completed adversarial review, apply needs an approved change set — applies to a
 tool call because it is the same API call.
 
+An [Agent Skill](skill.md) (`skills/idea`) teaches an agent the loop and the order of commands, and
+says when to use these tools and when the CLI; install it alongside the server.
+
 ## Setup
 
 Run `idea init` in the project first. `idea mcp` works on the project registered for its working
@@ -110,7 +113,7 @@ to the most recently created initiative — the same default every `idea` comman
 | `list_metrics` | outcome metrics (`MET-n`) with their drift and its reasons, plus the "works but fails its objective" signals and objectives with no metric | `idea metrics` (needs `experimental.outcomes`) |
 | `changed` | the initiative's timeline | `idea status --changed` |
 | `list_change_sets` | change sets and their review/apply state | `idea show change` |
-| `show_change_set` | one change set and its redacted diff (patches over 100 KiB are truncated) | `idea show change CHG-n` |
+| `show_change_set` | one change set and its redacted diff (the patch is cut at 16 KiB, or 100 KiB with `response_format: "detailed"`) | `idea show change CHG-n` |
 | `get_operation` | a background operation's state, by the `operation_id` a tool returned | — |
 
 ### Judgment (default and `--allow-apply`)
@@ -172,6 +175,55 @@ idea://initiative/{initiative_id}/{kind}
 
 Every tool result carries a concise text answer for the model and the same data as
 `structuredContent` (always a JSON object — lists are wrapped, e.g. `{"decisions": [...]}`).
+
+### Tool descriptions
+
+Every description has the same three parts, because a model picks a tool from its description
+alone: what the tool does, **Use when** it is the right one (and which neighbouring tool to use
+otherwise), and **Returns** what comes back. Arguments carry an example value where the format is
+not obvious (`"CHG-1"`, `"REQ-1"`, `"ini-4c1e"`). A test (`TestMCPToolDescriptionsAreComplete`) holds
+the shape, and a table of agent tasks mapped to the expected tool and arguments
+(`TestMCPAgentTaskEval`) keeps the descriptions carrying the words that make each tool the obvious
+pick. Both run with no model in the loop.
+
+### `response_format`, `limit` and `offset`
+
+Tools that return lists or documents take `response_format`:
+
+- `concise` (default): the fields needed to decide the next step, plus ids to fetch more. A list item
+  is `{id, code/human_id, title/status, …}`; a gap is `{kind, severity, why, next, nodes}`.
+- `detailed`: every field the daemon holds, and larger size limits.
+
+It applies to `list_tasks`, `list_findings`, `gaps`, `list_change_sets` (list shape), `show_prd`
+(document cap: 64 KiB concise, 256 KiB detailed) and `show_change_set` (patch cap: 16 KiB concise,
+100 KiB detailed). The text answer is the same compact rendering in both.
+
+List tools (`list_tasks`, `list_findings`, `gaps`, `list_change_sets`) also take `limit` (default 50,
+maximum 200) and `offset`; `changed` takes `limit` and keeps the most recent entries. A result that
+was cut says so in its text and in `structuredContent.note` (`showing 1-50 of 120; call list_tasks
+again with offset 50`), and a clipped document names the resource URI or `idea show` command that
+returns it whole. `response_format`, `limit` and `offset` are additions: every argument name that
+shipped before is unchanged.
+
+### Errors end in a next step
+
+Every `isError` result ends with a line `Next: …` naming what to call or run, so an agent does not
+retry blindly:
+
+- a **409 with `remedies`** (the daemon's own list of commands that get out of the refusal) becomes
+  the tool call that does the same — `review_change_set {change_set: "CHG-1", verdict: "rerun"}`,
+  `verify`, `status` — when this server's tier offers it, else "a person runs `idea approve PRD` in a
+  terminal";
+- a **404 or a reference that does not resolve** names the list tool with the valid values
+  (`list_change_sets`, `list_questions`, `list_decisions`, `list_initiatives`, …) and the enumerated
+  argument values where there are any;
+- **no project registered** says to run `idea init` (or start the server with `--dir`);
+- an **unreachable daemon** or a **5xx** says to run `idea doctor`;
+- an **invalid argument** names the tool to call again and says `tools/list` has each argument's
+  type, allowed values and example.
+
+`TestMCPEveryToolErrorHasANextStep` fails every tool and asserts the hint, so a new tool cannot ship
+without one (`mcpToolHints` in `internal/cli/mcp_agent.go`).
 
 Failures are reported in one of two ways, following the specification:
 
