@@ -81,6 +81,24 @@ func TestReviewRigorAcceptsEachLevel(t *testing.T) {
 	}
 }
 
+// review.context_max_bytes: 0 (default) or within the documented range.
+func TestReviewContextMaxBytesRange(t *testing.T) {
+	for _, tc := range []struct {
+		val string
+		ok  bool
+	}{{"0", true}, {"8192", true}, {"400000", true}, {"67108864", true}, {"8191", false}, {"-1", false}, {"67108865", false}} {
+		dir := t.TempDir()
+		writeFile(t, dir, "harness.yaml", "review:\n  context_max_bytes: "+tc.val+"\n")
+		c, err := Load(dir)
+		if (err == nil) != tc.ok {
+			t.Fatalf("context_max_bytes %s: ok=%v err=%v", tc.val, tc.ok, err)
+		}
+		if tc.ok && tc.val == "400000" && c.Harness.Review.ContextMaxBytes != 400000 {
+			t.Fatalf("round-trip = %d", c.Harness.Review.ContextMaxBytes)
+		}
+	}
+}
+
 // TestReviewRigorRejectsUnknownValue is review B1's validation.
 func TestReviewRigorRejectsUnknownValue(t *testing.T) {
 	dir := t.TempDir()

@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	ccontext "github.com/devarispbrown/idea-harness/internal/context"
 )
 
 // Dir is the portable config directory name inside a project.
@@ -45,6 +47,12 @@ type ReviewConfig struct {
 	MaxCycles  int     `json:"max_cycles" yaml:"max_cycles"`
 	MaxTokens  int64   `json:"max_tokens" yaml:"max_tokens"`
 	MaxCostUSD float64 `json:"max_cost_usd" yaml:"max_cost_usd"`
+	// ContextMaxBytes caps the compiled context (policies, task, documents,
+	// findings) sent with every model call; 0 means the built-in default
+	// (internal/context.DefaultBudgetBytes). Over it, the lowest-priority
+	// material is cut first and the prompt says so. Input-side counterpart of
+	// MaxTokens; see docs/configuration.md.
+	ContextMaxBytes int64 `json:"context_max_bytes,omitempty" yaml:"context_max_bytes,omitempty"`
 	// Rigor calibrates how much scrutiny the PRD, plan and change-set reviews
 	// apply (review B1): one of "auto" (the default -- calibrated from
 	// project size and change size), "quick", "standard", or "thorough".
@@ -550,6 +558,10 @@ func (h HarnessConfig) validateStruct() error {
 	}
 	if h.Review.MaxCycles < 0 {
 		return fmt.Errorf("config: harness.review.max_cycles must be >= 0")
+	}
+	if v := h.Review.ContextMaxBytes; v != 0 && (v < ccontext.MinBudgetBytes || v > ccontext.MaxBudgetBytes) {
+		return fmt.Errorf("config: harness.review.context_max_bytes must be 0 (default %d) or between %d and %d, got %d",
+			ccontext.DefaultBudgetBytes, ccontext.MinBudgetBytes, ccontext.MaxBudgetBytes, v)
 	}
 	if !ValidRigor(h.Review.Rigor) {
 		return fmt.Errorf("config: harness.review.rigor must be one of %s, got %q", strings.Join(RigorLevels, "|"), h.Review.Rigor)

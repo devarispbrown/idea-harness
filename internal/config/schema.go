@@ -42,6 +42,7 @@ var harnessSchema = `{
         "max_cycles":   { "type": "integer", "minimum": 0 },
         "max_tokens":   { "type": "integer", "minimum": 0 },
         "max_cost_usd": { "type": "number",  "minimum": 0 },
+        "context_max_bytes": { "type": "integer", "minimum": 0 },
         "rigor":        { "enum": ["auto", "quick", "standard", "thorough"] },
         "convergence": {
           "type": "object",

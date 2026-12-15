@@ -18,6 +18,13 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   that its exit-code table equals the CLI's. Install steps for Claude Code and Codex are in
   `docs/skill.md`.
 
+- **A byte budget on the context sent with each model call.** New `review.context_max_bytes`
+  (default 400000, about 100k tokens; `idea config validate` accepts `0` or 8192 to 64 MiB). Over
+  it, the compiler cuts the lowest-priority material first, leaves a visible marker where it cut,
+  never cuts policy, role contract or the task, and records each cut (`truncated:orig=N` /
+  `omitted:orig=N`, with the bytes kept) in a context bundle for the run. A prompt under the
+  budget is byte-for-byte what it was. See "Context budget" in `docs/configuration.md`.
+
 ### Changed
 
 - **Project memory forgets reversed decisions.** Reopening a decision now removes its old

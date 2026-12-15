@@ -535,7 +535,11 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	snap := e.snapshotConfig()
 	inputs = e.injectProjectContext(ctx, inputs, snap.cfg)
 	inputs = e.injectRepoOverview(ctx, initiativeID, inputs)
-	bundle := ccontext.Compile(inputs)
+	bundle := ccontext.CompileBudget(inputs, snap.cfg.Review.ContextMaxBytes)
+	if cuts := bundle.Cuts(); len(cuts) > 0 {
+		e.log.Warn("context over budget; lowest-priority sections were cut", "stage", stageKey, "role", roleName,
+			"cuts", describeCuts(cuts), "still_over_bytes", bundle.Over)
+	}
 	modelSpec := e.modelSpecFor(initiativeID, roleName)
 	prov, modelName, err := snap.registry.Resolve(modelSpec)
 	if err != nil {
@@ -766,6 +770,14 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	}
 
 	contextDigest := e.storeBlob(bundle.System)
+	// A cut is recorded as a context bundle (context_bundles/context_entries,
+	// per-entry transformation and kept size). Only when something was cut:
+	// an uncut prompt is fully described by the blob the manifest references.
+	if len(bundle.Cuts()) > 0 {
+		if err := e.db.CreateContextBundle(ctx, "", runID, contextDigest, bundle.Entries); err != nil {
+			e.log.Warn("could not record context bundle", "run", runID, "err", err)
+		}
+	}
 	resultDigest := e.storeBlob(string(decoded.Raw))
 
 	if sink := contractOutcomeFrom(ctx); sink != nil {
@@ -2255,6 +2267,16 @@ func truncateRunesForContext(s string, n int) string {
 		return s
 	}
 	return string(runes[:n]) + "\n…[truncated]"
+}
+
+// describeCuts renders the context entries cut to fit the budget as
+// "selector:transformation(kept=N)" for the log line.
+func describeCuts(cuts []domain.ContextEntry) string {
+	parts := make([]string, 0, len(cuts))
+	for _, c := range cuts {
+		parts = append(parts, fmt.Sprintf("%s:%s(kept=%d)", c.Selector, c.Transformation, c.Size))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // contextDocs assembles the initiative's uploaded context documents as a single
