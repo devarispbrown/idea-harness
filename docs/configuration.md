@@ -569,9 +569,11 @@ cap the prompt is sent over budget rather than with a rule missing, and the daem
 result depends only on the inputs and the cap.
 
 A cut is visible in three places: the marker in the prompt (stored as the run's context blob), a
-`context over budget` warning in the daemon log, and a context bundle recorded for the run whose
-entries carry `transformation` (`truncated:orig=N` or `omitted:orig=N`) and `size` (the bytes kept).
-Nothing is recorded for a prompt that fit. There is no model-based summarisation: a section is
+`context over budget` warning in the daemon log (also logged when only the protected sections are
+over), and a context bundle recorded for the run, before the model call so a run that then fails
+still has it. Its entries carry `transformation` (`truncated:orig=N` or `omitted:orig=N`) and `size`
+(the bytes kept). The bundle is in the database only (`context_bundles`, `context_entries`):
+nothing in the API or CLI reads it yet. Nothing is recorded for a prompt that fit. There is no model-based summarisation: a section is
 shortened to its head, never rewritten. The loop history that does recur (the previous cycle's
 findings) is already limited to one cycle, so no separate compaction is applied to it.
 

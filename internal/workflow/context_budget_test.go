@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -106,5 +107,33 @@ func TestDefaultBudgetLeavesRunPromptsByteIdentical(t *testing.T) {
 		if def[i] != unbounded[i] || strings.Contains(def[i], "[context budget:") {
 			t.Fatalf("call %d differs under the default budget", i)
 		}
+	}
+}
+
+// A call that fails after a cut still has its bundle recorded.
+func TestCutIsRecordedWhenTheCallFails(t *testing.T) {
+	fp := scriptedProvider()
+	fp.EnqueueError("idea_brief", errors.New("invalid api key"))
+	eng, db := newTestEngine(t, fp, config.HarnessConfig{
+		Network: config.NetworkDisabled,
+		Review:  config.ReviewConfig{MaxCycles: 3, ContextMaxBytes: ccontext.MinBudgetBytes},
+	})
+	ctx := context.Background()
+	ini := &domain.Initiative{Title: "x", Description: "x"}
+	if err := db.CreateInitiative(ctx, ini); err != nil {
+		t.Fatal(err)
+	}
+	inputs := []ccontext.Input{
+		{Selector: "immutable_policy", Content: "P"},
+		{Selector: "task", Content: "T"},
+		{Selector: "context_docs", Content: strings.Repeat("doc line\n", 5000)},
+	}
+	runID, _, err := eng.runModel(ctx, ini.ID, StageFraming, RoleOrchestrator, "idea_brief", schema.IdeaBrief, inputs, "go")
+	if err == nil {
+		t.Fatal("expected the call to fail")
+	}
+	var n int
+	if err := db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM context_bundles WHERE run_id = ?`, runID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("bundle not recorded on failure: n=%d err=%v", n, err)
 	}
 }

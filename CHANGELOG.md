@@ -23,7 +23,7 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
   it, the compiler cuts the lowest-priority material first, leaves a visible marker where it cut,
   never cuts policy, role contract or the task, and records each cut (`truncated:orig=N` /
   `omitted:orig=N`, with the bytes kept) in a context bundle for the run. A prompt under the
-  budget is byte-for-byte what it was. See "Context budget" in `docs/configuration.md`.
+  budget is byte-for-byte what an uncapped compile produces. See "Context budget" in `docs/configuration.md`.
 
 ### Changed
 

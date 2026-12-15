@@ -536,9 +536,20 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 	inputs = e.injectProjectContext(ctx, inputs, snap.cfg)
 	inputs = e.injectRepoOverview(ctx, initiativeID, inputs)
 	bundle := ccontext.CompileBudget(inputs, snap.cfg.Review.ContextMaxBytes)
-	if cuts := bundle.Cuts(); len(cuts) > 0 {
-		e.log.Warn("context over budget; lowest-priority sections were cut", "stage", stageKey, "role", roleName,
+	contextDigest := ""
+	if cuts := bundle.Cuts(); len(cuts) > 0 || bundle.Over > 0 {
+		e.log.Warn("context over budget", "stage", stageKey, "role", roleName,
 			"cuts", describeCuts(cuts), "still_over_bytes", bundle.Over)
+	}
+	if len(bundle.Cuts()) > 0 {
+		// Recorded before the call, so a run that then fails still shows what
+		// was cut (context_bundles/context_entries: per-entry transformation
+		// and kept size). Only when something was cut: an uncut prompt is
+		// fully described by the blob the manifest references.
+		contextDigest = e.storeBlob(bundle.System)
+		if err := e.db.CreateContextBundle(ctx, "", runID, contextDigest, bundle.Entries); err != nil {
+			e.log.Warn("could not record context bundle", "run", runID, "err", err)
+		}
 	}
 	modelSpec := e.modelSpecFor(initiativeID, roleName)
 	prov, modelName, err := snap.registry.Resolve(modelSpec)
@@ -769,14 +780,8 @@ func (e *Engine) runModel(ctx context.Context, initiativeID, stageKey, roleName,
 		return runID, nil, fmt.Errorf("workflow: %s structured output: %w", stageKey, lastErr)
 	}
 
-	contextDigest := e.storeBlob(bundle.System)
-	// A cut is recorded as a context bundle (context_bundles/context_entries,
-	// per-entry transformation and kept size). Only when something was cut:
-	// an uncut prompt is fully described by the blob the manifest references.
-	if len(bundle.Cuts()) > 0 {
-		if err := e.db.CreateContextBundle(ctx, "", runID, contextDigest, bundle.Entries); err != nil {
-			e.log.Warn("could not record context bundle", "run", runID, "err", err)
-		}
+	if contextDigest == "" {
+		contextDigest = e.storeBlob(bundle.System)
 	}
 	resultDigest := e.storeBlob(string(decoded.Raw))
 

@@ -137,3 +137,54 @@ func TestCutEntryRecordsOriginalAndKept(t *testing.T) {
 		t.Fatal("marker missing")
 	}
 }
+
+// The all-time findings list is cut before this cycle's labelled findings,
+// which the reviser must answer.
+func TestAllTimeFindingsCutBeforeReviewFindings(t *testing.T) {
+	b := CompileBudget([]Input{
+		{Selector: "immutable_policy", Content: strings.Repeat("P", 2000)},
+		{Selector: "task", Content: "T"},
+		{Selector: "requirements", Content: strings.Repeat("q", 3000)},
+		{Selector: "findings", Content: strings.Repeat("a", 2500)},
+		{Selector: "review_findings", Content: strings.Repeat("r", 2000)},
+	}, 8192)
+	got := map[string]string{}
+	for _, e := range b.Entries {
+		got[e.Selector] = e.Transformation
+	}
+	if got["review_findings"] != "none" || got["findings"] == "none" {
+		t.Fatalf("want findings cut and review_findings intact, got %v", got)
+	}
+}
+
+// A task big enough to be cut is still never cut (its trust is human_approved,
+// so only the selector list protects it).
+func TestLargeTaskIsNeverCut(t *testing.T) {
+	task := strings.Repeat("t", 5000)
+	b := CompileBudget([]Input{
+		{Selector: "task", Content: task},
+		{Selector: "context_docs", Content: strings.Repeat("d", 5000)},
+	}, 1)
+	for _, e := range b.Entries {
+		if e.Selector == "task" && e.Transformation != "none" {
+			t.Fatalf("task cut: %q", e.Transformation)
+		}
+	}
+	if !strings.Contains(b.System, task) {
+		t.Fatal("task content lost")
+	}
+}
+
+// Sweep budgets over mixed 2- and 3-byte runes: no cut may split a rune.
+func TestCutNeverSplitsRunesAcrossBudgets(t *testing.T) {
+	in := []Input{
+		{Selector: "immutable_policy", Content: "POLICY"},
+		{Selector: "context_docs", Content: strings.Repeat("é日", 4000)},
+	}
+	for budget := int64(1500); budget < 4000; budget += 7 {
+		b := CompileBudget(in, budget)
+		if !utf8.ValidString(b.System) {
+			t.Fatalf("budget %d split a rune", budget)
+		}
+	}
+}
