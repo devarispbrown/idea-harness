@@ -47,6 +47,16 @@ entry itself. Once 1.0 ships, this project follows semantic versioning.
 
 ### Fixed
 
+- **The context compiler put unregistered selectors first, and could render one input's text twice.**
+  A selector missing from the priority table got priority 0 and so sorted before
+  `immutable_policy`, although the table's own comment says unknown means lowest; seventeen
+  selectors the workflow passes (`project_scale`, `questions`, `change_set`, `prior_findings`, …)
+  were all in that state, so every stage prompt listed its data before its policy. They now have
+  explicit priorities and an unknown selector sorts last. **Behaviour change:** the order of
+  sections in the system prompt changes (policy and framing first, accumulated findings last); the
+  wording of each section does not. Separately, content was looked up by selector, so two inputs
+  sharing one rendered the first's text for both; no current caller does this, but each entry now
+  carries its own content.
 - **A hosted provider failure is a sentence, not a truncated JSON blob.** `idea new`, `run`, `next`
   and `status` printed `anthropic: status 400: {"type":"error","error":{… Plans & B`. The Anthropic,
   OpenAI-compatible and Gemini error bodies are now parsed and classified — out of credit / over

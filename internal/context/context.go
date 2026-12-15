@@ -12,8 +12,14 @@ import (
 	"github.com/devarispbrown/idea-harness/internal/security"
 )
 
+// lowestPriority is what a selector absent from priorityFor gets. It must sort
+// AFTER every listed selector: the map lookup's zero value (0) used to sort
+// unknown selectors BEFORE immutable_policy, the opposite of "lowest".
+const lowestPriority = 13
+
 // priorityFor maps a context selector to its priority (§12). Lower = higher
-// authority. Unknown selectors default to the lowest priority.
+// authority. Unknown selectors get lowestPriority; every selector the workflow
+// passes is listed, so that is only reached by a new, unregistered one.
 var priorityFor = map[string]int{
 	"immutable_policy":   1,
 	"project_policy":     2,
@@ -29,6 +35,33 @@ var priorityFor = map[string]int{
 	"history":            11,
 	"untrusted":          12,
 	"context_docs":       12,
+
+	// Selectors the workflow stages pass. Framing and rules come before the
+	// material they apply to; accumulated findings and discussion come last.
+	"project_scale":      4,
+	"convergence_policy": 4,
+	"tasks":              6,
+	"objectives":         6,
+	"decision":           7,
+	"questions":          7,
+	"open_questions":     7,
+	"human_note":         7,
+	"assertions":         8,
+	"change_set":         8,
+	"implements":         8,
+	"acceptance_verify":  8,
+	"findings":           11,
+	"review_findings":    11,
+	"prior_findings":     11,
+	"dissents":           11,
+	"discussion":         11,
+}
+
+func priorityOf(selector string) int {
+	if p, ok := priorityFor[selector]; ok {
+		return p
+	}
+	return lowestPriority
 }
 
 // Input is one context source supplied to the compiler.
@@ -56,7 +89,7 @@ func Compile(inputs []Input) Bundle {
 			trust = security.TrustFor(in.Selector)
 		}
 		entries = append(entries, domain.ContextEntry{
-			Priority:        priorityFor[in.Selector],
+			Priority:        priorityOf(in.Selector),
 			Source:          in.Selector,
 			Digest:          "", // set by caller when content is persisted
 			Trust:           trust,
@@ -66,28 +99,29 @@ func Compile(inputs []Input) Bundle {
 			Size:            int64(len(in.Content)),
 		})
 	}
-	// Stable sort: preserves relative order for equal priorities.
-	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Priority < entries[j].Priority })
+	// Stable sort of an index permutation: preserves relative order for equal
+	// priorities, and keeps each entry paired with its OWN content even when
+	// two inputs share a selector (content used to be looked up by selector,
+	// so the second of two rendered the first's text).
+	order := make([]int, len(entries))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return entries[order[a]].Priority < entries[order[b]].Priority })
+	sorted := make([]domain.ContextEntry, len(entries))
+	for k, i := range order {
+		sorted[k] = entries[i]
+	}
 
 	var b strings.Builder
-	for _, e := range entries {
-		content := contentFor(inputs, e.Source)
+	for k, e := range sorted {
+		content := inputs[order[k]].Content
 		if e.Trust == domain.TrustExternalUntrusted {
 			content = frameUntrusted(content)
 		}
 		fmt.Fprintf(&b, "\n\n--- %s (trust: %s) ---\n%s", e.Source, e.Trust, content)
 	}
-	return Bundle{Entries: entries, System: b.String()}
-}
-
-// contentFor returns the content for the first input matching a selector.
-func contentFor(inputs []Input, selector string) string {
-	for _, in := range inputs {
-		if in.Selector == selector {
-			return in.Content
-		}
-	}
-	return ""
+	return Bundle{Entries: sorted, System: b.String()}
 }
 
 // frameUntrusted wraps content in the data-only markers. A marker inside the
